@@ -1,0 +1,4 @@
+# The font licence is LF on every checkout, as it is in the kit. tools/sync_okstudio.py copies
+# the kit's data files byte for byte and compares them the same way, so a CRLF working copy on
+# a Windows clone reads as drift on every --check.
+ThirdParty/okstudio/data/fonts/OFL.txt text eol=lf

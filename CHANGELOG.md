@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
+  comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
+  opened by right-click may be the only path to what it holds, while a right-click that acts
+  directly stays an optional accelerator. No code changes.
+- build: `ThirdParty/okstudio/data/fonts/OFL.txt` is LF on every checkout, as it is in the kit.
+  `tools/sync_okstudio.py` compares the font files byte for byte, so on a Windows clone the CRLF
+  working copy read as drift on every `--check`.
+
 ## [1.2.1] - 2026-11-24
 
 ### Fixed
