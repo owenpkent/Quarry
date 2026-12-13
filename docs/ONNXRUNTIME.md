@@ -1,7 +1,38 @@
 # Building ONNX Runtime ourselves
 
-Investigation only, 2026-12-12. Nothing here has been built or tested. Anything marked
-*unconfirmed* was not found in a source or was inferred.
+Investigated and trial-built on 2026-12-12. The trial is described first; the rest is the
+investigation it came from. Anything marked *unconfirmed* was not found in a source or was
+inferred. Quarry itself still builds against the 1.14.1 archive: nothing in the build scripts has
+changed.
+
+## Trial build: it works
+
+ONNX Runtime 1.32.0 (tag `v1.32.0`, commit `fab30a4`) was built from Microsoft's source with
+MSVC 19.44, outside this repo, and Quarry's unit tests pass against it with no source changes.
+
+| | 1.14.1 prebuilt | 1.32.0 trial |
+| --- | --- | --- |
+| `onnxruntime.lib` | 2.9 GB, `/GL` objects | 435 MB, no `/GL` |
+| `py run.py --tests` | passes | passes |
+| Features test, errors over 578,688 values | 0 | 0 |
+| Features test, largest error (limit 0.001) | 0.000828624 | 0.000828624 |
+| Features time in the perf test, one run each | 0.035 s | 0.032 s |
+
+- **Flags:** the 1.14.1 set, unchanged, plus `onnxruntime_BUILD_UNIT_TESTS=OFF`. ONNX Runtime's
+  own unit tests do not compile with `--disable_exceptions` at this tag
+  (`test/platform/env_test.cc` uses `gsl::narrow`); every runtime library does.
+- **Time:** about 14 minutes for the first pass at 16 of 32 logical cores and below-normal
+  priority, dependency downloads and the failing test target included. The trial folder is 4.4 GB.
+- **Model:** regenerated from `Lib/ModelData/features_model.onnx` with `onnxruntime==1.32.0`
+  and `onnx==1.23.2`. 24 operators, 176,488 bytes.
+- **Merge:** 100 libraries into one with `lib.exe`: ONNX Runtime's ten, ONNX, protobuf-lite and
+  its utf8_range, RE2, FlatBuffers, cpuinfo and Abseil. No test, protoc or full-protobuf libraries.
+- **Dependencies** are fetched at configure time from the URLs in ONNX Runtime's
+  `cmake/deps.txt`, each pinned there by SHA-1.
+
+Not done yet: the standalone and the VST3 running on it, the bench in `docs/BENCH.md`, a build
+with LTO back on, and packing and hosting the archive. The trial lives in `ort-trial` beside this
+repo (`build_trial.py`, `merge_libs.py`, the logs); it is not checked in anywhere.
 
 ## Why it is worth doing
 
@@ -53,18 +84,18 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
   to come from the same version as the build.
 - **No single static library is produced.** There is still no official merge step, so the
   `lib.exe` merge stays, minus the test libraries.
-- **Build time and disk use:** no source states them. The first trial build answers it.
+- **Build time and disk use:** no source states them. Measured in the trial above.
 
 ## The work
 
-1. **Trial build, outside the repo.** Clone `microsoft/onnxruntime` at the `v1.32.0` tag, convert
+1. **Trial build, outside the repo. Done.** Clone `microsoft/onnxruntime` at the `v1.32.0` tag, convert
    the model, build at half the cores, merge the libraries. Pass or fail, this settles most of the
    unknowns below.
-2. **Link Quarry against it.** Swap `ThirdParty/onnxruntime` for the trial output. `Features.cpp`
+2. **Link Quarry against it. Done for the unit tests, with no source changes.** Swap `ThirdParty/onnxruntime` for the trial output. `Features.cpp`
    uses a small, old part of the C++ API (`Env`, `SessionOptions`, `Session` from memory,
    `MemoryInfo`, `Value::CreateTensor`, `Run`), so few or no source changes are expected
    (*unconfirmed*).
-3. **Prove it.** `py run.py --tests` (the features test compares the transform against the Python
+3. **Prove it. Unit tests done; the rest is open.** `py run.py --tests` (the features test compares the transform against the Python
    reference in `Tests`), then the bench in `docs/BENCH.md`, then the standalone and the VST3.
 4. **Make it a script.** One checked-in script that pins the ONNX Runtime commit and the Python
    packages by hash and packs the archive in the layout the current one has (`include/`,
@@ -72,15 +103,18 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
 5. **Publish and repoint.** Host the archive in a release Owen controls, then change the version,
    URL and SHA-256 in `run.py`, `build.bat`, `build.sh` and the kit's
    `cmake/OKStudioBasicPitch.cmake`. `tools/release/release.py` and CI read theirs from `run.py`.
+   `NOTICE` lists what is inside the 1.14.1 library and has to be redone for the new one: the
+   versions all move, and cpuinfo and utf8_range are new.
 6. **Revisit LTO.** A library built without `/GL` links with any MSVC, so `-DLTO=OFF` can go.
 
-Rough size, as an estimate and not a measurement: step 1 is an afternoon if the build goes
-through; the whole list is one to two days.
+Steps 1 and 2 took under an hour on 2026-12-12. The rest is an estimate, not a measurement:
+about a day.
 
 ## Unknowns
 
-- Whether the 1.32.0 minimal build with `--disable_exceptions` compiles cleanly on MSVC 19.44.
-- Whether the transform's output stays inside the features test's tolerance.
+- Whether transcription scores move on the bench. The unit tests say the transform does not.
+- Whether Quarry links with LTO on once the library has no `/GL` objects.
+- How big the packed archive is.
 - macOS. `build.sh` takes a different upstream archive there (`.2`). Quarry ships on Windows only,
   so it is out of scope here.
 
