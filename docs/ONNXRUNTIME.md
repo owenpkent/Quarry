@@ -30,9 +30,14 @@ MSVC 19.44, outside this repo, and Quarry's unit tests pass against it with no s
 - **Dependencies** are fetched at configure time from the URLs in ONNX Runtime's
   `cmake/deps.txt`, each pinned there by SHA-1.
 
+The trial became a repo the same day: `owenpkent/libonnxruntime-okstudio`, public, MIT. Its
+`build.py` does every step from an empty folder, with the ONNX Runtime commit and the Python
+wheels pinned by hash. A from-scratch run of it took 13 minutes and gave a 427 MB library in an
+83 MB archive (`onnxruntime-v1.32.0-okstudio.1-windows-x86_64.tar.gz`); Quarry's unit tests pass
+against that output as well, with the same largest error.
+
 Not done yet: the standalone and the VST3 running on it, the bench in `docs/BENCH.md`, a build
-with LTO back on, and packing and hosting the archive. The trial lives in `ort-trial` beside this
-repo (`build_trial.py`, `merge_libs.py`, the logs); it is not checked in anywhere.
+with LTO back on, and publishing the archive as a release.
 
 ## Why it is worth doing
 
@@ -97,7 +102,7 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
    (*unconfirmed*).
 3. **Prove it. Unit tests done; the rest is open.** `py run.py --tests` (the features test compares the transform against the Python
    reference in `Tests`), then the bench in `docs/BENCH.md`, then the standalone and the VST3.
-4. **Make it a script.** One checked-in script that pins the ONNX Runtime commit and the Python
+4. **Make it a script. Done, in `owenpkent/libonnxruntime-okstudio`.** One checked-in script that pins the ONNX Runtime commit and the Python
    packages by hash and packs the archive in the layout the current one has (`include/`,
    `lib/onnxruntime.lib`, `model.with_runtime_opt.ort`).
 5. **Publish and repoint.** Host the archive in a release Owen controls, then change the version,
@@ -114,7 +119,6 @@ about a day.
 
 - Whether transcription scores move on the bench. The unit tests say the transform does not.
 - Whether Quarry links with LTO on once the library has no `/GL` objects.
-- How big the packed archive is.
 - macOS. `build.sh` takes a different upstream archive there (`.2`). Quarry ships on Windows only,
   so it is out of scope here.
 
