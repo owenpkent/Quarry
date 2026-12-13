@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
+  statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
+  and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
+  ONNX Runtime's build draws on, and reproduces the MIT and BSD-3-Clause texts, which those
+  licences ask to travel with a binary. The installer already ships `NOTICE`, so nothing else
+  changes.
+
 ### Changed
 
 - build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
