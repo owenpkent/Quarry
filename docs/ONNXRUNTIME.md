@@ -8,7 +8,9 @@ changed.
 ## Trial build: it works
 
 ONNX Runtime 1.32.0 (tag `v1.32.0`, commit `fab30a4`) was built from Microsoft's source with
-MSVC 19.44, outside this repo, and Quarry's unit tests pass against it with no source changes.
+MSVC 19.44, outside this repo, and Quarry's unit tests passed with it staged and no source
+changes. Which model ran alongside it was not recorded, so the 1.32.0 column below is
+unconfirmed until step 2 of "The work" is rerun with both files checked.
 
 | | 1.14.1 prebuilt | 1.32.0 trial |
 | --- | --- | --- |
@@ -96,10 +98,22 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
 1. **Trial build, outside the repo. Done.** Clone `microsoft/onnxruntime` at the `v1.32.0` tag, convert
    the model, build at half the cores, merge the libraries. Pass or fail, this settles most of the
    unknowns below.
-2. **Link Quarry against it. Done for the unit tests, with no source changes.** Swap `ThirdParty/onnxruntime` for the trial output. `Features.cpp`
+2. **Link Quarry against it. Done for the unit tests, with no source changes.** `Features.cpp`
    uses a small, old part of the C++ API (`Env`, `SessionOptions`, `Session` from memory,
-   `MemoryInfo`, `Value::CreateTensor`, `Run`), so few or no source changes are expected
-   (*unconfirmed*).
+   `MemoryInfo`, `Value::CreateTensor`, `Run`), and none of it needed a change.
+   To repeat the test, stage the library **and** the model, in a clean build tree:
+   - copy the trial `include/` and `lib/` into `ThirdParty/onnxruntime/`;
+   - copy the trial `model.with_runtime_opt.ort` to `Lib/ModelData/features_model.ort`;
+   - run `py run.py --tests`;
+   - then compare both staged files with the builder's output (`certutil -hashfile <file> SHA256`
+     on each side).
+
+   Both copies matter, and so does the last check. `run.py` calls `ensure_onnxruntime` before
+   every build. If the model is missing it extracts the pinned 1.14.1 archive over the trial
+   library; if a 1.14.1 model is already there it passes the presence check and runs paired with
+   the trial library. The tests pass either way, so a pass alone does not say which pair ran.
+   The 2026-12-12 runs did not record that comparison: until the steps above are rerun, read
+   the 1.32.0 column in the table at the top as unconfirmed.
 3. **Prove it. Unit tests done; the rest is open.** `py run.py --tests` (the features test compares the transform against the Python
    reference in `Tests`), then the bench in `docs/BENCH.md`, then the standalone and the VST3.
 4. **Make it a script. Done, in `owenpkent/libonnxruntime-okstudio`.** One checked-in script that pins the ONNX Runtime commit and the Python
@@ -107,7 +121,10 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
    `lib/onnxruntime.lib`, `model.with_runtime_opt.ort`).
 5. **Publish and repoint.** Host the archive in a release Owen controls, then change the version,
    URL and SHA-256 in `run.py`, `build.bat`, `build.sh` and the kit's
-   `cmake/OKStudioBasicPitch.cmake`. `tools/release/release.py` and CI read theirs from `run.py`.
+   `cmake/OKStudioBasicPitch.cmake`. `tools/release/release.py` and Windows CI read theirs from
+   `run.py`. The Linux compile job in `.github/workflows/ci.yml` does not: it hardcodes the macOS
+   `.2` archive, URL and digest for headers and the model, and would keep compiling against
+   1.14.1. Either repoint it too or note there that it stays on 1.14.1 headers on purpose.
    `NOTICE` lists what is inside the 1.14.1 library and has to be redone for the new one: the
    versions all move, and cpuinfo and utf8_range are new.
 6. **Revisit LTO.** A library built without `/GL` links with any MSVC, so `-DLTO=OFF` can go.

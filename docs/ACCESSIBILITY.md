@@ -119,8 +119,9 @@ itself must say what went wrong.
 `ThirdParty/okstudio/include/okstudio/MouseOnly.h` is the line-wide contract, and it
 outranks the rest of this section:
 
-> Every interaction must work with a single left-click, a drag, or a scroll. No keyboard
-> requirement, no double-click, no modifier keys, no fine-precision gestures.
+> Every interaction must work with a single left-click, a drag, or a scroll, or with a single
+> right-click that opens a menu on the control under the pointer. No keyboard requirement, no
+> double-click, no modifier keys, no fine-precision gestures.
 
 So, as a hard rule and one that WCAG agrees with:
 
@@ -130,7 +131,10 @@ So, as a hard rule and one that WCAG agrees with:
 - **Minimum hit target 34px** per `okstudio::ui::minHitPx`, not the 24px of SC 2.5.8.
   The kit's number is more generous; use the kit's. Extend the hit area rather than
   growing the graphic.
-- Right-click may exist only as an optional accelerator, never as the only route.
+- Right-click may exist only as an optional accelerator, never as the only route. This is
+  Quarry's own rule, stricter than the kit's: since 2026-12-07 the kit lets a menu opened by
+  right-click be the only path to what it holds. Quarry keeps the stricter rule until it
+  decides whether to adopt the kit's, so every Quarry action still needs a left-click path.
 
 ### 2.2 Keyboard, where it applies
 

@@ -244,11 +244,13 @@ whether or not this reduced build ends up using each one:
     Microsoft, MIT License.
   - WIL (https://github.com/microsoft/wil), Copyright (c) Microsoft
     Corporation, MIT License.
-  - date (https://github.com/HowardHinnant/date), by Howard Hinnant and
-    contributors, MIT License. Each of its files carries its own
-    copyright line.
-  - JSON for Modern C++ (https://github.com/nlohmann/json), Copyright
-    (c) 2013-2019 Niels Lohmann, MIT License.
+  - date (https://github.com/HowardHinnant/date) v2.4.1, MIT License.
+      Copyright (c) 2015, 2016, 2017 Howard Hinnant
+      Copyright (c) 2016 Adrian Colomitchi
+      Copyright (c) 2017 Florian Dang
+      Copyright (c) 2017 Paul Thompson
+  - JSON for Modern C++ (https://github.com/nlohmann/json) v3.10.5,
+    Copyright (c) 2013-2022 Niels Lohmann, MIT License.
   - Boost.Mp11 (https://github.com/boostorg/mp11), Boost Software
     License, Version 1.0.
 
