@@ -13,6 +13,7 @@
 #include "SourceAudioManager.h"
 #include "TakeNaming.h"
 #include "TranscriptionManager.h"
+#include "Views/SourceOrder.h"
 #include "Views/UrlDrop.h"
 #include <okstudio/Obsidian.h>
 
@@ -1244,57 +1245,56 @@ void SamplePageView::_refreshSources()
         found.push_back(std::move(row));
     }
 
-    // Loud first, then anything else with a session, then the rest by name. Sorted by process
-    // rather than row by row, so an application's windows stay together whatever their levels
-    // are doing: the grouped painting below reads them as adjacent and so does the eye.
-    struct Group
+    // Carry each row's meter position and when it was last heard over from the last
+    // enumeration. Without the first every refresh would restart the level from zero and the
+    // bar would tick rather than move; without the second a pause between notes would move it.
+    const auto now = Time::getMillisecondCounter();
+
+    for (auto& row : found)
     {
-        uint32 processId = 0;
-        float peak = 0.0f;
-        bool hasAudioSession = false;
-        String name;
-    };
+        for (const auto& previous : mSources)
+            if (previous.processId == row.processId && previous.windowHandle == row.windowHandle)
+            {
+                row.shownPeak   = previous.shownPeak;
+                row.lastHeardMs = previous.lastHeardMs;
+                row.everHeard   = previous.everHeard;
+                break;
+            }
 
-    std::vector<Group> groups;
-
-    for (const auto& row : found)
-    {
-        auto existing = std::find_if(groups.begin(), groups.end(),
-                                     [&](const Group& g) { return g.processId == row.processId; });
-
-        if (existing == groups.end())
+        if (row.peak > 0.0001f)
         {
-            groups.push_back({row.processId, row.peak, row.hasAudioSession, row.name.toLowerCase()});
-            continue;
+            row.lastHeardMs = now;
+            row.everHeard = true;
         }
-
-        existing->peak = jmax(existing->peak, row.peak);
-        existing->hasAudioSession |= row.hasAudioSession;
     }
 
-    std::stable_sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) {
-        const auto audibleA = a.peak > 0.0001f;
-        const auto audibleB = b.peak > 0.0001f;
+    // Audible first, then anything else with a session, then the rest by name, with each row
+    // kept where it was wherever it can be: SourceOrder.h says why. Applications stay together
+    // whatever their levels are doing: the grouped painting below reads them as adjacent and so
+    // does the eye.
+    std::vector<SourceOrder::Entry> entries;
+    entries.reserve(found.size());
 
-        if (audibleA != audibleB)
-            return audibleA;
+    for (const auto& row : found)
+        entries.push_back({row.processId, row.windowHandle,
+                           row.everHeard && now - row.lastHeardMs < audibleHoldMs,
+                           row.hasAudioSession, row.name});
 
-        if (audibleA && a.peak != b.peak)
-            return a.peak > b.peak;
+    std::vector<SourceOrder::Identity> previousOrder;
+    previousOrder.reserve(mSources.size());
 
-        if (a.hasAudioSession != b.hasAudioSession)
-            return a.hasAudioSession;
+    for (const auto& row : mSources)
+        previousOrder.emplace_back(row.processId, row.windowHandle);
 
-        return a.name < b.name;
-    });
+    // Held while the pointer is on the list, scrollbar included, so nothing it is about to
+    // click moves away from it.
+    const auto holdApplications = mSourceList != nullptr && mSourceList->isMouseOverOrDragging(true);
 
     std::vector<SourceRow> ordered;
     ordered.reserve(found.size());
 
-    for (const auto& group : groups)
-        for (const auto& row : found)
-            if (row.processId == group.processId)
-                ordered.push_back(row);
+    for (const auto index : SourceOrder::order(entries, previousOrder, holdApplications))
+        ordered.push_back(found[index]);
 
     // Which rows have to say a window title to be told apart, settled once the order is fixed.
     for (size_t i = 0; i < ordered.size(); ++i)
@@ -1305,16 +1305,6 @@ void SamplePageView::_refreshSources()
 
         ordered[i].oneOfSeveral = siblings > 1;
     }
-
-    // Carry each row's meter position over from the last enumeration. Without this every
-    // refresh would restart the level from zero and the bar would tick rather than move.
-    for (auto& row : ordered)
-        for (const auto& previous : mSources)
-            if (previous.processId == row.processId && previous.windowHandle == row.windowHandle)
-            {
-                row.shownPeak = previous.shownPeak;
-                break;
-            }
 
     mSources = std::move(ordered);
     _applySourceFilter();

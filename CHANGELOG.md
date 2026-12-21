@@ -15,6 +15,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ONNX Runtime's build draws on, and reproduces the MIT and BSD-3-Clause texts, which those
   licences ask to travel with a binary. The installer already ships `NOTICE`, so nothing else
   changes.
+- The Sample page's window list no longer reshuffles while you scroll it. It was re-sorted four
+  times a second by live level and window stacking order, so rows moved under the pointer
+  whenever two applications played, music paused between notes, or another window was clicked.
+  Applications now rank by whether they were heard in the last three seconds, windows keep their
+  rows inside an application, and nothing already listed moves while the pointer is on the list.
 
 ### Changed
 
