@@ -13,7 +13,6 @@
 #include "SourceAudioManager.h"
 #include "TakeNaming.h"
 #include "TranscriptionManager.h"
-#include "Views/SourceOrder.h"
 #include "Views/UrlDrop.h"
 #include <okstudio/Obsidian.h>
 
@@ -1245,55 +1244,54 @@ void SamplePageView::_refreshSources()
         found.push_back(std::move(row));
     }
 
-    // Carry each row's meter position and when it was last heard over from the last
-    // enumeration. Without the first every refresh would restart the level from zero and the
-    // bar would tick rather than move; without the second a pause between notes would move it.
+    // Carry each row's meter position and its sound history over from the last enumeration.
+    // Without the first every refresh would restart the level from zero and the bar would tick
+    // rather than move; without the second a pause between notes would move the row. Matched by
+    // SourceOrder::key, which is the window whichever pid reported it: a browser tab starting to
+    // play moves its window from the owner's pid to the audio child's, and it is the same row.
     const auto now = Time::getMillisecondCounter();
 
     for (auto& row : found)
     {
+        const auto rowKey = SourceOrder::key(row.processId, row.windowHandle);
+
         for (const auto& previous : mSources)
-            if (previous.processId == row.processId && previous.windowHandle == row.windowHandle)
+            if (SourceOrder::key(previous.processId, previous.windowHandle) == rowKey)
             {
-                row.shownPeak   = previous.shownPeak;
-                row.lastHeardMs = previous.lastHeardMs;
-                row.everHeard   = previous.everHeard;
+                row.shownPeak = previous.shownPeak;
+                row.hearing   = previous.hearing;
                 break;
             }
 
-        if (row.peak > 0.0001f)
-        {
-            row.lastHeardMs = now;
-            row.everHeard = true;
-        }
+        row.hearing = SourceOrder::hear(row.hearing, row.peak > 0.0001f, now);
     }
 
-    // Audible first, then anything else with a session, then the rest by name, with each row
-    // kept where it was wherever it can be: SourceOrder.h says why. Applications stay together
-    // whatever their levels are doing: the grouped painting below reads them as adjacent and so
-    // does the eye.
+    // Audible first, then the rest by name, with each row kept where it was wherever it can be:
+    // SourceOrder.h says why. Applications stay together whatever their levels are doing: the
+    // grouped painting below reads them as adjacent and so does the eye.
     std::vector<SourceOrder::Entry> entries;
     entries.reserve(found.size());
 
     for (const auto& row : found)
         entries.push_back({row.processId, row.windowHandle,
-                           row.everHeard && now - row.lastHeardMs < audibleHoldMs,
+                           SourceOrder::audible(row.hearing, now, audibleHoldMs),
                            row.hasAudioSession, row.name});
 
-    std::vector<SourceOrder::Identity> previousOrder;
+    std::vector<SourceOrder::Key> previousOrder;
     previousOrder.reserve(mSources.size());
 
     for (const auto& row : mSources)
-        previousOrder.emplace_back(row.processId, row.windowHandle);
+        previousOrder.push_back(SourceOrder::key(row.processId, row.windowHandle));
 
     // Held while the pointer is on the list, scrollbar included, so nothing it is about to
-    // click moves away from it.
-    const auto holdApplications = mSourceList != nullptr && mSourceList->isMouseOverOrDragging(true);
+    // click moves away from it. A row that is new while held is left out, and so is not in
+    // mSources either: it arrives on the first refresh after the pointer leaves.
+    const auto hold = mSourceList != nullptr && mSourceList->isMouseOverOrDragging(true);
 
     std::vector<SourceRow> ordered;
     ordered.reserve(found.size());
 
-    for (const auto index : SourceOrder::order(entries, previousOrder, holdApplications))
+    for (const auto index : SourceOrder::order(entries, previousOrder, hold))
         ordered.push_back(found[index]);
 
     // Which rows have to say a window title to be told apart, settled once the order is fixed.

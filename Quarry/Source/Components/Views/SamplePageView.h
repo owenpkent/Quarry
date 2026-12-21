@@ -12,6 +12,7 @@
 #include "Sampler/SampleLibrary.h"
 #include "UIDefines.h"
 #include "QuarryLookAndFeel.h"
+#include "SourceOrder.h"
 
 #if JUCE_WINDOWS
 
@@ -143,11 +144,9 @@ private:
             than stepping four times a second. */
         float shownPeak = 0.0f;
 
-        /** When the row last had a level above silence, by Time::getMillisecondCounter, and
-            whether it ever has. Carried across refreshes like shownPeak, so a pause between
-            notes does not move the row: see audibleHoldMs. */
-        uint32 lastHeardMs = 0;
-        bool everHeard = false;
+        /** Carried across refreshes like shownPeak, so a pause between notes does not move
+            the row: see audibleHoldMs. */
+        SourceOrder::Hearing hearing;
 
         /** Which window this row stands for, or 0 when the application showed none. */
         uint64 windowHandle = 0;
@@ -398,7 +397,7 @@ private:
     // the enumeration ever shows up in a profile, the fix is a cached enumerator in the kit.
     static constexpr int ticksPerSourceRefresh = 16;
 
-    // How long an application counts as audible after its last sound, for the list order. Long
+    // How long an application counts as audible once it goes quiet, for the list order. Long
     // enough that the gaps in music do not move its rows; short enough that something that has
     // stopped gives up the top of the list soon after.
     static constexpr uint32 audibleHoldMs = 3000;
