@@ -16,6 +16,7 @@
 
 #if JUCE_WINDOWS
 
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -155,13 +156,29 @@ private:
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
+
+        /** The process that owns the window, and its name; for a session with no window, the
+            session's own. Rows are grouped, ranked and banded by this, not by `processId`, which
+            is the audio process and can be a browser's child that comes and goes. */
+        uint32 ownerPid = 0;
+        String ownerName;
+
+        /** A stand-in for a row that closed while the pointer was on the list. It keeps the
+            slot, so the rows below it do not move, and it is drawn dimmed and cannot be picked.
+            It has no level and no session. */
+        bool gone = false;
     };
 
     void _refreshSources();
 
-    /** Fills mSources from mAllSources, keeping what the filter box matches. Split from the
-        enumeration so typing in the box costs a string compare rather than a round of COM. */
-    void _applySourceFilter();
+    /** Works out which rows of mSources are showing. Split from the enumeration so typing in the
+        box costs a string compare rather than a round of COM.
+
+        Not held, that is the rows the filter box matches. Held, which is the pointer on the
+        list, it is the rows it showed before, in their places, with the filter ignored: a row
+        that closed stays as a dimmed placeholder, and a row with no place waits for the pointer
+        to leave. See SourceOrder::shown. */
+    void _applySourceFilter(bool hold);
 
     void _toggleRecording();
 
@@ -169,7 +186,8 @@ private:
 
     void _chooseFolder();
 
-    /** The row currently selected, or nothing if the app it named has gone away. */
+    /** The row currently selected, or nothing if the app it named has gone away. Never a
+        placeholder. */
     const SourceRow* _selectedSource() const;
 
     /** The row at a list position, counting from zero past the "everything" row. */
@@ -349,18 +367,25 @@ private:
     std::unique_ptr<ThreadPool> mScanPool;
     std::atomic<bool> mScanRunning { false };
 
-    /** Every window and session the last enumeration found, before the filter box. The rows
-        live here and nowhere else, so the meter ballistics have one place to write to. */
+    /** Every window and session the last enumeration found, before the filter box, in rank
+        order, followed by a placeholder for each slot whose row closed while the pointer was on
+        the list. The rows live here and nowhere else, so the meter ballistics have one place to
+        write to. Anything that wants real sources skips `gone` rows. */
     std::vector<SourceRow> mSources;
 
     /** Indices into mSources, in list order: what the filter box left showing. Indices rather
         than copies, because the level on a copy would stop moving the moment it was taken. */
     std::vector<size_t> mShownSources;
 
-    /** The same rows named by what they are rather than by where they sit, so a refresh can
-        tell a list that changed from one that only moved. An index cannot: it outlives the
-        vector it points into. */
-    std::vector<std::pair<uint32, uint64>> mShownIdentities;
+    /** The same rows named by what they are rather than by where they sit (SourceOrder::key), so
+        a refresh can tell a list that changed from one that only moved. An index cannot: it
+        outlives the vector it points into. While the pointer is on the list this is the list of
+        slots, and it does not change. */
+    std::vector<SourceOrder::Key> mShownIdentities;
+
+    /** The last rows seen under each key while the pointer is on the list, so a row that closes
+        can be drawn as it was. Empty whenever the pointer is off the list. */
+    std::map<SourceOrder::Key, SourceRow> mLastKnownSources;
 
     // A pid alone no longer names a row: one application can be several of them. The window
     // is what separates two rows that share a process.

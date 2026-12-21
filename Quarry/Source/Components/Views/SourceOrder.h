@@ -17,18 +17,26 @@
  *
  * The list is re-enumerated four times a second and used to be re-sorted from scratch each time:
  * by live peak, and within an application in z-order. With the whole desktop in the list, that
- * moved rows under the pointer while it scrolled. So the order now has memory:
+ * moved rows under the pointer while it scrolled. So the order now has memory, and the list the
+ * pointer is on does not move at all:
  *
  *  - Applications rank audible first, then by name. Audible is a yes or no the caller holds for a
  *    few seconds after the sound stops, not a level, so two playing applications do not trade
  *    places and a gap between notes moves nothing. Holding an audio session ranks only among the
  *    silent ones: a session can drop for a refresh while its application is still audible.
+ *  - An application is the process that owns the window, and its name is that process's name. Not
+ *    the process holding the audio session: a browser's windows are reported under its audio child
+ *    while a tab plays and under the browser itself when the child's session drops for a refresh,
+ *    and ranking by the reporter would swap two applications with it.
  *  - Inside an application, a window keeps the place it had. Only a window not seen before goes
  *    to the end of its application's rows.
- *  - While the pointer is over the list (`hold`), the list is exactly what it was, minus anything
- *    that closed. A row not seen before is left out until the pointer leaves, because adding it
- *    anywhere but the end would push down the row under the pointer, and adding it at the end
- *    would split its application.
+ *  - While the pointer is over the list, the visible rows are frozen (shown()). The order above is
+ *    computed on every refresh regardless; what the pointer sees is a list of slots, each naming
+ *    the row that was in that position, so nothing the refresh does to the ranking, the filter or
+ *    the keys can change which window a position selects. It is applied to the visible rows and
+ *    not to the ordering because those are rebuilt after it (filter, merged sessions, a key
+ *    changing when a windowless session gets its first window), and each of those used to shift
+ *    indices under the pointer.
  *
  * Rows are matched across refreshes by key(), not by process. One window can be reported under
  * two pids: the desktop pass gives its owner, and the session pass gives the child process that
@@ -85,15 +93,18 @@ struct Entry
     bool audible = false;
 
     bool hasAudioSession = false;
-    juce::String name;
+
+    /** The process that owns the window, or for a session with no window the session's own. This
+        is what rows are grouped and ranked by, not `processId`, which is who makes the sound. */
+    juce::uint32 ownerPid = 0;
+    juce::String ownerName;
 };
 
 /**
  * The rows in list order, as indices into `rows`. `previous` is the last refresh's order as keys;
- * empty on the first one. Not held, every index appears once and an application's rows are
- * adjacent. Held, only the rows `previous` already had appear, in its order.
+ * empty on the first one. Every index appears once and an application's rows are adjacent.
  */
-inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vector<Key>& previous, bool hold)
+inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vector<Key>& previous)
 {
     constexpr auto unseen = std::numeric_limits<size_t>::max();
 
@@ -105,21 +116,9 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
     std::vector<size_t> ordered;
     ordered.reserve(rows.size());
 
-    if (hold)
-    {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (previousIndexOf(rows[i]) != unseen)
-                ordered.push_back(i);
-
-        std::sort(ordered.begin(), ordered.end(),
-                  [&](size_t a, size_t b) { return previousIndexOf(rows[a]) < previousIndexOf(rows[b]); });
-
-        return ordered;
-    }
-
     struct Application
     {
-        juce::uint32 processId = 0;
+        juce::uint32 ownerPid = 0;
         bool audible = false;
         bool hasAudioSession = false;
         juce::String name;
@@ -133,11 +132,11 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
         const auto& row = rows[i];
 
         auto existing = std::find_if(applications.begin(), applications.end(),
-                                     [&](const Application& a) { return a.processId == row.processId; });
+                                     [&](const Application& a) { return a.ownerPid == row.ownerPid; });
 
         if (existing == applications.end())
         {
-            applications.push_back({row.processId, false, false, row.name.toLowerCase(), {}});
+            applications.push_back({row.ownerPid, false, false, row.ownerName.toLowerCase(), {}});
             existing = std::prev(applications.end());
         }
 
@@ -157,7 +156,7 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
         if (a.name != b.name)
             return a.name < b.name;
 
-        return a.processId < b.processId;
+        return a.ownerPid < b.ownerPid;
     });
 
     for (auto& application : applications)
@@ -170,6 +169,41 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
     }
 
     return ordered;
+}
+
+/** A slot whose row is no longer there. */
+constexpr size_t gone = std::numeric_limits<size_t>::max();
+
+/**
+ * The visible list as indices into the (already ordered) rows. Not held: every row whose
+ * `matches` is true, in order. Held: one entry per slot in `heldSlots`, in that order, being the
+ * first row whose key equals the slot, or `gone` when no row has it. The filter is ignored while
+ * held, and a row with no slot is left out until release. So a position names one window for as
+ * long as the pointer is on the list, whatever opens, closes, matches or re-ranks meanwhile.
+ */
+inline std::vector<size_t> shown(const std::vector<Key>& rowKeys, const std::vector<bool>& matches,
+                                 const std::vector<Key>& heldSlots, bool hold)
+{
+    std::vector<size_t> out;
+
+    if (! hold)
+    {
+        for (size_t i = 0; i < rowKeys.size(); ++i)
+            if (i < matches.size() && matches[i])
+                out.push_back(i);
+
+        return out;
+    }
+
+    out.reserve(heldSlots.size());
+
+    for (const auto& slot : heldSlots)
+    {
+        const auto found = std::find(rowKeys.begin(), rowKeys.end(), slot);
+        out.push_back(found == rowKeys.end() ? gone : (size_t) std::distance(rowKeys.begin(), found));
+    }
+
+    return out;
 }
 
 } // namespace SourceOrder

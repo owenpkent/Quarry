@@ -29,14 +29,21 @@ using Shown = std::pair<juce::uint32, juce::uint64>;
 
 static Entry row(juce::uint32 pid, juce::uint64 window, const char* name, bool audible = false, bool session = false)
 {
-    return {pid, window, audible, session, name};
+    return {pid, window, audible, session, pid, name};
 }
 
-static std::vector<Shown> ordered(const std::vector<Entry>& rows, const std::vector<Key>& previous, bool hold)
+/** A row reported under `pid` whose window is owned by `ownerPid`. */
+static Entry owned(juce::uint32 pid, juce::uint64 window, const char* name, juce::uint32 ownerPid,
+                   const char* ownerName, bool audible = false, bool session = false)
+{
+    return {pid, window, audible, session, ownerPid, ownerName};
+}
+
+static std::vector<Shown> ordered(const std::vector<Entry>& rows, const std::vector<Key>& previous)
 {
     std::vector<Shown> out;
 
-    for (const auto index : SourceOrder::order(rows, previous, hold))
+    for (const auto index : SourceOrder::order(rows, previous))
         out.emplace_back(rows[index].processId, rows[index].windowHandle);
 
     return out;
@@ -90,7 +97,7 @@ inline bool source_order_test()
             row(4, 40, "radio", true, true),
         };
 
-        expect(ordered(rows, {}, false), {{4, 40}, {3, 30}, {2, 20}, {1, 10}},
+        expect(ordered(rows, {}), {{4, 40}, {3, 30}, {2, 20}, {1, 10}},
                "first refresh ranks audible, then session, then name");
     }
 
@@ -101,9 +108,9 @@ inline bool source_order_test()
             row(6, 60, "alpha", true, true),
         };
 
-        const auto first = ordered(rows, {}, false);
+        const auto first = ordered(rows, {});
         expect(first, {{6, 60}, {5, 50}}, "two audible applications rank by name");
-        expect(ordered(rows, keys(first), false), first, "and stay put on the next refresh");
+        expect(ordered(rows, keys(first)), first, "and stay put on the next refresh");
     }
 
     // An audible application whose session drops for a refresh does not fall below another
@@ -112,9 +119,9 @@ inline bool source_order_test()
         const std::vector<Entry> withSession    { row(1, 10, "browser", true, true), row(2, 20, "player", true, true) };
         const std::vector<Entry> sessionDropped { row(1, 10, "browser", true, false), row(2, 20, "player", true, true) };
 
-        const auto before = ordered(withSession, {}, false);
+        const auto before = ordered(withSession, {});
         expect(before, {{1, 10}, {2, 20}}, "two audible applications by name");
-        expect(ordered(sessionDropped, keys(before), false), before, "losing a session while audible moves nothing");
+        expect(ordered(sessionDropped, keys(before)), before, "losing a session while audible moves nothing");
     }
 
     // Windows of one application keep their places when the z-order they arrive in changes, as it
@@ -128,13 +135,13 @@ inline bool source_order_test()
             row(7, 72, "browser"),
         };
 
-        expect(ordered(raisedLast, keys(before), false), before, "a window raised to the top keeps its row");
+        expect(ordered(raisedLast, keys(before)), before, "a window raised to the top keeps its row");
 
         // A new window goes after its siblings, not wherever the z-order put it.
         auto withNew = raisedLast;
         withNew.insert(withNew.begin(), row(7, 74, "browser"));
 
-        expect(ordered(withNew, keys(before), false), {{7, 71}, {7, 72}, {7, 73}, {7, 74}},
+        expect(ordered(withNew, keys(before)), {{7, 71}, {7, 72}, {7, 73}, {7, 74}},
                "a new window joins the end of its application");
     }
 
@@ -147,7 +154,7 @@ inline bool source_order_test()
             row(8, 82, "mixer"),
         };
 
-        expect(ordered(rows, {}, false), {{8, 81}, {8, 82}, {9, 91}}, "an application's windows are adjacent");
+        expect(ordered(rows, {}), {{8, 81}, {8, 82}, {9, 91}}, "an application's windows are adjacent");
     }
 
     // Two processes with the same name cannot swap on a refresh: the pid settles the tie.
@@ -155,65 +162,133 @@ inline bool source_order_test()
         const std::vector<Entry> oneWay   { row(11, 110, "notepad"), row(10, 100, "notepad") };
         const std::vector<Entry> otherWay { row(10, 100, "notepad"), row(11, 110, "notepad") };
 
-        expect(ordered(oneWay, {}, false), ordered(otherWay, {}, false), "same-named processes order by pid");
+        expect(ordered(oneWay, {}), ordered(otherWay, {}), "same-named processes order by pid");
     }
 
-    // A browser's windows are listed under the browser's pid until a tab plays, when the session
-    // pass reports the same windows under the audio child's pid. Held, they stay where they were,
-    // in their order, even with the z-order reversed in the same refresh.
+    // A browser's windows are reported under the audio child's pid while a tab plays and under
+    // the browser's own when the child's session drops for a refresh. The rank follows the owner,
+    // so two audible apps both named "Browser" do not trade places when that happens.
     {
-        const std::vector<Shown> before {{100, 1}, {100, 2}, {200, 3}, {300, 4}}; // browser x2, editor, player
+        // HWND 1 is owned by 100 and reported by the audio child 150; HWND 8 is owned by 120.
+        const auto childOn  = std::vector<Entry> { owned(150, 1, "browser", 100, "Browser", true, true),
+                                                   owned(120, 8, "browser", 120, "Browser", true, true) };
+        const auto childOff = std::vector<Entry> { owned(100, 1, "browser", 100, "Browser", true, false),
+                                                   owned(120, 8, "browser", 120, "Browser", true, true) };
 
-        const std::vector<Entry> childPlays {
-            row(150, 2, "browser", true, true),
-            row(150, 1, "browser", true, true),
-            row(200, 3, "editor"),
-            row(300, 4, "player", false, true),
+        const auto windows = [](const std::vector<Shown>& s) {
+            std::vector<juce::uint64> out;
+
+            for (const auto& x : s)
+                out.push_back(x.second);
+
+            return out;
         };
 
-        expect(ordered(childPlays, keys(before), true), {{150, 1}, {150, 2}, {200, 3}, {300, 4}},
-               "held: a browser's windows keep their rows when its audio child takes them over");
+        // Starting from either side, toggling the session off and on moves nothing.
+        for (const auto startOn : { true, false })
+        {
+            const auto& start = startOn ? childOn : childOff;
+            const auto& other = startOn ? childOff : childOn;
 
-        // And back again once the tab stops and the session goes.
-        const std::vector<Shown> during {{150, 1}, {150, 2}, {200, 3}, {300, 4}};
-        const std::vector<Entry> childGone {
-            row(200, 3, "editor"),
-            row(100, 1, "browser"),
-            row(300, 4, "player", false, true),
-            row(100, 2, "browser"),
-        };
+            const auto first = ordered(start, {});
+            const auto base = windows(first);
 
-        expect(ordered(childGone, keys(during), true), before,
-               "held: and keep them when the windows go back to the browser's pid");
+            const auto second = ordered(other, keys(first));
+            const auto third = ordered(start, keys(second));
+
+            check(windows(second) == base, "a child session toggling off or on keeps the window order");
+            check(windows(third) == base, "and toggling back keeps it too");
+        }
     }
 
-    // Held, which is the pointer on the list: nothing already listed moves, and nothing new is
-    // shown, because adding a row anywhere but the end pushes down the one under the pointer.
+    // The rank follows the owner's name, not the child's: a browser whose audio process is called
+    // "audiohelper" still ranks as "browser", ahead of "player" and not after it.
     {
-        const std::vector<Shown> before {{1, 10}, {2, 20}, {3, 30}}; // browser, editor, player
-
         const std::vector<Entry> rows {
-            row(1, 10, "browser"),
-            row(1, 11, "browser"), // a second browser window opens
-            row(2, 20, "editor"),
-            row(3, 30, "player", true, true), // and the player starts
-            row(4, 40, "aardvark", true, true), // and a new application appears
+            owned(300, 4, "player", 300, "player", true, true),
+            owned(150, 1, "audiohelper", 100, "browser", true, true),
         };
 
-        const auto held = ordered(rows, keys(before), true);
-        expect(held, before, "held: nothing moves and nothing new appears");
-        check(held.size() > 1 && held[1] == Shown(2, 20), "held: the editor is still the second row");
-
-        expect(ordered(rows, keys(held), false), {{4, 40}, {3, 30}, {1, 10}, {1, 11}, {2, 20}},
-               "released: the new rows arrive and the list re-ranks");
+        expect(ordered(rows, {}), {{150, 1}, {300, 4}}, "rank follows the owner's name, not the audio child's");
     }
 
-    // A closed window leaves, and nothing else changes order.
+    // Held, which is the pointer on the list: the visible rows are slots, and a position names one
+    // window whatever the refresh finds. Each case checks the key at the position a click lands on.
     {
-        const std::vector<Shown> before {{1, 10}, {2, 20}, {3, 30}};
-        const std::vector<Entry> rows { row(3, 30, "c"), row(1, 10, "a") };
+        const Key browserA = SourceOrder::key(1, 10), editor = SourceOrder::key(2, 20), player = SourceOrder::key(3, 30);
+        const std::vector<Key> slots { browserA, editor, player };
 
-        expect(ordered(rows, keys(before), true), {{1, 10}, {3, 30}}, "a window closing leaves the rest in order");
+        // A new window of an application above the editor opens.
+        const std::vector<Key> withSibling { browserA, SourceOrder::key(1, 11), editor, player };
+        const auto sib = SourceOrder::shown(withSibling, {true, true, true, true}, slots, true);
+
+        check(sib.size() == 3, "held: the new sibling is absent");
+        check(sib.size() == 3 && withSibling[sib[1]] == editor, "held: the editor keeps its index with a sibling opened");
+        check(sib.size() == 3 && withSibling[sib[2]] == player, "held: the player keeps its index with a sibling opened");
+
+        const auto released = SourceOrder::shown(withSibling, {true, true, true, true}, slots, false);
+        check(released.size() == 4 && withSibling[released[1]] == SourceOrder::key(1, 11),
+              "released: the sibling appears, grouped with its application");
+
+        // The same, through order(): after release the new window sits with its siblings.
+        const std::vector<Entry> rows {
+            row(2, 20, "editor"), row(1, 11, "browser"), row(3, 30, "player", false, true), row(1, 10, "browser"),
+        };
+
+        expect(ordered(rows, {browserA, editor, player}), {{3, 30}, {1, 10}, {1, 11}, {2, 20}},
+               "released: the re-ranked list has the new window beside its siblings");
+    }
+
+    // A windowless session (keyed by pid) above the editor and player opens its first window, so
+    // its key changes from pid to window. The old slot is gone; nothing else moves.
+    {
+        const Key session = SourceOrder::key(9, 0), editor = SourceOrder::key(2, 20), player = SourceOrder::key(3, 30);
+        const std::vector<Key> slots { session, editor, player };
+        const std::vector<Key> now { SourceOrder::key(9, 90), editor, player };
+
+        const auto s = SourceOrder::shown(now, {true, true, true}, slots, true);
+
+        check(s.size() == 3 && s[0] == SourceOrder::gone, "held: a session's old key resolves to gone");
+        check(s.size() == 3 && now[s[1]] == editor, "held: the editor keeps its index");
+        check(s.size() == 3 && now[s[2]] == player, "held: the player keeps its index");
+    }
+
+    // A filter showing only the editor and player; a third row's title starts to match.
+    {
+        const Key editor = SourceOrder::key(2, 20), player = SourceOrder::key(3, 30), other = SourceOrder::key(4, 40);
+        const std::vector<Key> slots { editor, player };
+        const std::vector<Key> now { other, editor, player };
+
+        const auto s = SourceOrder::shown(now, {true, true, true}, slots, true);
+
+        check(s.size() == 2 && now[s[0]] == editor && now[s[1]] == player,
+              "held: a row that starts matching the filter does not appear");
+
+        const auto filtered = SourceOrder::shown(now, {false, true, true}, slots, false);
+        check(filtered.size() == 2 && now[filtered[0]] == editor, "not held, the filter decides");
+    }
+
+    // Two sessions for one window arrive as duplicate rows: each slot resolves once, to the first.
+    {
+        const Key a = SourceOrder::key(1, 10), b = SourceOrder::key(2, 20);
+        const std::vector<Key> slots { a, b };
+        const std::vector<Key> now { a, a, b };
+
+        const auto s = SourceOrder::shown(now, {true, true, true}, slots, true);
+
+        check(s.size() == 2 && s[0] == 0 && s[1] == 2, "held: duplicate rows resolve each slot once");
+    }
+
+    // A closed window leaves a gone slot and nothing else changes position.
+    {
+        const Key a = SourceOrder::key(1, 10), b = SourceOrder::key(2, 20), c = SourceOrder::key(3, 30);
+        const std::vector<Key> slots { a, b, c };
+        const std::vector<Key> now { a, c };
+
+        const auto s = SourceOrder::shown(now, {true, true}, slots, true);
+
+        check(s.size() == 3 && s[0] == 0 && s[1] == SourceOrder::gone && s[2] == 1,
+              "held: a closed window leaves a gone slot, the rest keep their places");
     }
 
     // The audible hold is timed from the first silent refresh, so a pause just under the hold

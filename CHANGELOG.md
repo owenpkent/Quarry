@@ -18,10 +18,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Sample page's window list no longer reshuffles while you scroll it. It was re-sorted four
   times a second by live level and window stacking order, so rows moved under the pointer
   whenever two applications played, music paused between notes, or another window was clicked.
-  Applications now rank by whether they have been quiet for less than three seconds, windows keep
-  their rows inside an application (also when a browser tab starts playing and its audio process
-  takes the window over), and while the pointer is on the list nothing moves: windows that open
-  meanwhile are added once the pointer leaves.
+  Applications now rank by whether they have been quiet for less than three seconds, then by
+  name, and windows keep their rows inside an application. An application is the process that
+  owns the window, so a browser does not change places when the audio process behind one of its
+  tabs comes and goes. While the pointer is on the list the visible rows are frozen: a window
+  that opens waits until the pointer leaves, and one that closes stays as a dimmed row that
+  cannot be picked. The list re-ranks once, when the pointer leaves it.
 
 ### Changed
 
