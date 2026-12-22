@@ -26,6 +26,15 @@ constexpr int contentMargin = 29;
 constexpr int wideContentWidth = 941;
 constexpr int windowHeight = 755;
 
+/** How wide the Sample page's content is with its captures showing: a 1300 window. The list of
+    takes has a navigation panel on one side and the picked take on the other, and at the width
+    Transcribe has always had a title in it was cut to a few characters. Transcribe keeps its
+    own width, being laid out in absolute coordinates against it. */
+constexpr int sampleContentWidth = 1242;
+
+/** What a title bar's frame and a little air cost a window that is as wide as its display. */
+constexpr int displaySlack = 24;
+
 /** Where the content starts, under the wordmark and the toolbar. */
 constexpr int contentTop = 86;
 
@@ -38,6 +47,24 @@ constexpr int wideContentHeight = 625;
 // is only worth anything if the copy is this number.
 static_assert(SampleBarLayout::X == contentMargin && SampleBarLayout::WIDTH == wideContentWidth,
               "SampleBarLayout no longer describes the bar this view places");
+
+/** The Sample page's content width on the display this view is on: the wider one where it
+    fits, and never under the width the page had before there was a wider one, so a small
+    display gets what it always got. */
+int sampleContentWidthFor(const juce::Component& inView)
+{
+    const auto& displays = juce::Desktop::getInstance().getDisplays();
+    const auto* display = displays.getDisplayForRect(inView.getScreenBounds());
+
+    if (display == nullptr)
+        display = displays.getPrimaryDisplay();
+
+    if (display == nullptr)
+        return wideContentWidth;
+
+    const auto room = display->userArea.getWidth() - displaySlack - 2 * contentMargin;
+    return juce::jlimit(wideContentWidth, sampleContentWidth, room);
+}
 } // namespace
 
 
@@ -500,9 +527,10 @@ void QuarryMainView::resized()
     mSamplePage->setBounds(contentMargin, contentTop, content,
                            narrow ? getHeight() - contentTop - contentMargin : wideContentHeight);
 
-    // The settings gear is the other thing that survives into a narrow window, and its place
-    // in the wide one was chosen to sit left of a transport that is not there.
-    if (narrow)
+    // The settings gear is the other thing that survives into a window of another width, and
+    // its place at Transcribe's width was chosen to sit left of a transport that is not there.
+    // Only the Sample page is ever another width, narrower or wider.
+    if (getWidth() != wideContentWidth + 2 * contentMargin)
         mSettingsButton->setBounds(getWidth() - 65, 43, 35, 35);
 #endif
 }
@@ -537,12 +565,17 @@ void QuarryMainView::_applyWindowSize()
     if (mSamplePage == nullptr)
         return;
 
-    // Only the Sample page can be narrow. Transcribe is laid out in absolute coordinates that
-    // assume the full width, so anything putting it back on screen puts the width back too.
-    const auto narrow = mSamplePage->isVisible() && mSamplePage->wantsNarrowWindow();
+    // Only the Sample page is any width but Transcribe's: narrow with its captures hidden, and
+    // wider than Transcribe with them showing. Transcribe is laid out in absolute coordinates
+    // that assume its own width, so anything putting it back on screen puts the width back too.
+    const auto sampling = mSamplePage->isVisible();
+    const auto narrow = sampling && mSamplePage->wantsNarrowWindow();
 
-    const auto width = (narrow ? mSamplePage->narrowContentWidth() : wideContentWidth)
-                     + 2 * contentMargin;
+    const auto content = narrow ? mSamplePage->narrowContentWidth()
+                       : sampling ? sampleContentWidthFor(*this)
+                                  : wideContentWidth;
+
+    const auto width = content + 2 * contentMargin;
 
     // The toolbar above the page, the page, and the margin under it. Full height otherwise,
     // where the number covers a transcribe layout laid out against it.

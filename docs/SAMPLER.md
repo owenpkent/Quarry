@@ -374,7 +374,9 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   tell a centred signal from one that has quietly lost a channel.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.
-  Shown, it is one list of every take, read from the sidecars under the captures root on a
+  Shown, the window is wider than Transcribe's (about 1300, or the old width on a display
+  too small for that) and goes back when you leave the page. It is one list of every take,
+  read from the sidecars under the captures root on a
   background thread and published back to the message thread. The design and the reasons are
   in [design/library-browser.md](design/library-browser.md); in short:
 

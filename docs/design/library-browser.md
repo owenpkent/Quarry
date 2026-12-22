@@ -51,6 +51,13 @@ is right for pull request 1.
 - Navigation panel: 190 wide. Detail pane: 250 wide. The list takes the rest. Below a library
   width of 700 the detail pane is hidden and its three buttons move to a row under the list,
   where they are today.
+- **The window is about 1300 wide on this page** (chosen 2026-12-22 from
+  [library-redesign-7.html](library-redesign-7.html), which draws the whole window at the
+  app's true size). At Transcribe's width, about 1000, the library is under 700 wide while the
+  sources rail is still beside it, so the detail pane never showed and a title was cut to a few
+  characters. The window goes back to Transcribe's width when you leave the page, and a
+  display too small for 1300 keeps the old width. Rounds 1 to 6 were drawn about one and a
+  half times too wide, with type too small: read their layout, not their sizes.
 - **Nothing a pointer has to hit is shorter than 34 px.** That is this page's existing rule
   (`rowHeight` in `SamplePageView.cpp`). Navigation rows, tabs, the search box, the arrows and
   the chips are all 34. List rows are 44 (two lines of text).
