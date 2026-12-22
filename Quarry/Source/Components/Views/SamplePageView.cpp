@@ -229,13 +229,11 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mFixVolumeButton->onClick = [this]() { _fixSelectedVolume(); };
     addAndMakeVisible(*mFixVolumeButton);
 
-    // A switch, built like the audio / video / both buttons beside the library: toggle state,
-    // token colours, and a title that stays put because the text does. Remembered between
+    // An on/off switch (quarry::lnf::setSwitch). It was a toggled button, which lit up like any
+    // other and did not read as on. The whole row is the hit target. Remembered between
     // launches, and only changeable between takes (see _updateEnablements).
-    mPictureButton = std::make_unique<TextButton>("WITH PICTURE");
-    mPictureButton->setClickingTogglesState(true);
-    mPictureButton->setColour(TextButton::buttonColourId, CONTROL_BG);
-    mPictureButton->setColour(TextButton::textColourOffId, TEXT_MAIN);
+    mPictureButton = std::make_unique<ToggleButton>("Record the picture");
+    quarry::lnf::setSwitch(*mPictureButton);
     mPictureButton->setTitle("Record the picture too");
     mPictureButton->setTooltip("Also record the window's picture to an mp4 next to the wav");
     mPictureButton->setToggleState(TakeNaming::samplePicture(mProcessor.getValueTree()), dontSendNotification);

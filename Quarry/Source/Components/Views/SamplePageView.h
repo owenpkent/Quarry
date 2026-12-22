@@ -407,8 +407,9 @@ private:
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
-    /** "With picture": also film the window to an mp4 beside the wav. Persisted. */
-    std::unique_ptr<TextButton> mPictureButton;
+    /** "Record the picture": a switch that also films the window to an mp4 beside the wav.
+        Persisted. */
+    std::unique_ptr<ToggleButton> mPictureButton;
     std::unique_ptr<TextButton> mFolderButton;
 
     std::unique_ptr<LibraryModel> mLibraryModel;

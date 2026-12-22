@@ -241,6 +241,34 @@ inline bool shouldShowFocus(const juce::Component& c)
     return c.isEnabled() && c.hasKeyboardFocus(false);
 }
 
+inline const juce::Identifier& switchPropertyId()
+{
+    static const juce::Identifier id("quarrySwitch");
+    return id;
+}
+
+/** Draw a ToggleButton as an on/off switch rather than a check box. For a setting that stays
+    put between takes: a toggled TextButton lit up like any other button, and on read as
+    "pressed" or "primary" as much as "on". The state is in the knob's position and the check
+    inside it first, the colour second (docs/ACCESSIBILITY.md: never colour alone). */
+inline void setSwitch(juce::ToggleButton& b)
+{
+    b.getProperties().set(switchPropertyId(), true);
+}
+
+inline bool isSwitch(const juce::Component& c)
+{
+    return static_cast<bool>(c.getProperties().getWithDefault(switchPropertyId(), false));
+}
+
+/** The switch's track: a 40 x 22 pill at the left edge of the button, centred on the row. The
+    label runs to its right, so the whole row is the hit target. */
+inline juce::Rectangle<float> switchTrack(juce::Rectangle<float> inBounds)
+{
+    constexpr float width = 40.0f, height = 22.0f;
+    return { inBounds.getX() + 1.0f, inBounds.getCentreY() - height * 0.5f, width, height };
+}
+
 class LookAndFeel : public okstudio::obsidian::LookAndFeel
 {
 public:
@@ -385,6 +413,12 @@ public:
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
                           bool highlighted, bool down) override
     {
+        if (isSwitch(button))
+        {
+            drawSwitch(g, button, highlighted);
+            return;
+        }
+
         okstudio::obsidian::LookAndFeel::drawToggleButton(g, button, highlighted, down);
 
         if (shouldShowFocus(button))
@@ -397,6 +431,80 @@ public:
                                  .withCentre({ bounds.getX() + boxS * 0.5f + 1.0f, bounds.getCentreY() });
             focusRing(g, box, 5.0f, okstudio::obsidian::accentOf(button).base);
         }
+    }
+
+    // An on/off switch (see setSwitch). Off: a dark well with a dim knob on the left. On: the
+    // accent track with a dark knob on the right carrying a check, the same dark-on-accent pair
+    // as a primary button (9.15:1). The label does not move or change with the state.
+    void drawSwitch(juce::Graphics& g, juce::ToggleButton& button, bool highlighted)
+    {
+        using namespace juce;
+        namespace ob = okstudio::obsidian;
+
+        const bool enabled = button.isEnabled();
+        const bool on = button.getToggleState();
+        const auto accent = ob::accentOf(button);
+        const auto track = switchTrack(button.getLocalBounds().toFloat());
+        const float radius = track.getHeight() * 0.5f;
+
+        Colour fill, border, knobColour, checkColour;
+        if (! enabled)
+        {
+            fill = CONTROL_BG;
+            border = DISABLED_BORDER;
+            knobColour = DISABLED_TEXT;
+            checkColour = CONTROL_BG;
+        }
+        else if (on)
+        {
+            fill = accent.base;
+            border = highlighted ? accent.hot : accent.base;
+            knobColour = VOID_BG;
+            checkColour = accent.hot;
+        }
+        else
+        {
+            fill = WELL_BG;
+            border = highlighted ? TEXT_MAIN : CONTROL_BORDER;
+            knobColour = highlighted ? TEXT_MAIN : TEXT_DIM;
+        }
+
+        g.setColour(fill);
+        g.fillRoundedRectangle(track, radius);
+
+        if (enabled && on)
+            ob::glowRect(g, track, radius, accent.base, 0.9f);
+
+        g.setColour(border);
+        g.drawRoundedRectangle(track.reduced(0.5f), radius - 0.5f, 1.0f);
+
+        const float inset = 3.0f;
+        const float side = track.getHeight() - inset * 2.0f;
+        const float centreX = on ? track.getRight() - inset - side * 0.5f
+                                 : track.getX() + inset + side * 0.5f;
+        const auto knob = Rectangle<float>(side, side).withCentre({ centreX, track.getCentreY() });
+
+        g.setColour(knobColour);
+        g.fillEllipse(knob);
+
+        if (on)
+        {
+            Path check;
+            check.startNewSubPath(knob.getX() + side * 0.28f, knob.getY() + side * 0.52f);
+            check.lineTo(knob.getX() + side * 0.44f, knob.getY() + side * 0.68f);
+            check.lineTo(knob.getX() + side * 0.74f, knob.getY() + side * 0.34f);
+            g.setColour(checkColour);
+            g.strokePath(check, { 2.0f, PathStrokeType::curved, PathStrokeType::rounded });
+        }
+
+        if (shouldShowFocus(button))
+            focusRing(g, track, radius, accent.base);
+
+        g.setColour(enabled ? TEXT_MAIN : DISABLED_TEXT);
+        g.setFont(ob::uiSemi(14.0f));
+        g.drawText(button.getButtonText(),
+                   button.getLocalBounds().withTrimmedLeft(static_cast<int>(track.getRight()) + 10),
+                   Justification::centredLeft, true);
     }
 
     // The one number this class copies from Obsidian, whose popup menu draws every row's text
