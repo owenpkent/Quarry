@@ -513,6 +513,44 @@ inline bool library_browse_test()
           "an action that fits beside the text stays beside it");
     check(planHeading(-5, 110, 0).textWidth == 0, "no room is no room, not a negative width");
 
+    // A list rebuilt in place, at the sizes the narrow layout really has: rows 44 high in a
+    // 390 px list. Row 7 is picked and on screen; a rescan finds two newer takes above it.
+    check(rowInView(0, 390, 44, 7) && ! rowInView(0, 390, 44, 9), "row 9 would be out of sight at the old offset");
+    check(viewAfterRebuild(0, 390, 44, 7, 9) == 88, "so the list moves down by the two rows that arrived");
+    check(rowInView(viewAfterRebuild(0, 390, 44, 7, 9), 390, 44, 9), "and the picked take is still on screen");
+    check(9 * 44 - viewAfterRebuild(0, 390, 44, 7, 9) == 7 * 44, "at the height it was");
+
+    // The last of 32 rows is picked with the list at its end, and the row above it leaves.
+    {
+        const auto end = 32 * 44 - 390;
+        const auto after = viewAfterRebuild(end, 390, 44, 31, 30);
+
+        check(after == end - 44, "a row leaving above moves the list up by one row, once");
+        check(after <= 31 * 44 - 390, "which the shorter list can still scroll to");
+        check(rowInView(after, 390, 44, 30) && 30 * 44 - after + 44 <= 390, "and the picked take is whole on screen");
+    }
+
+    check(viewAfterRebuild(880, 390, 44, 2, 4) == 880, "a picked take already scrolled away is left there");
+    check(viewAfterRebuild(0, 390, 44, 7, -1) == 0, "a picked take that has gone moves nothing");
+    check(viewAfterRebuild(0, 390, 44, -1, 3) == 0, "nor does there having been none");
+    check(viewAfterRebuild(0, 390, 44, 3, 1) == 0, "the offset is never negative");
+    check(! rowInView(0, 390, 0, 3), "a list with no row height has nothing in view");
+
+    // The heading's name and count in the room the text really gets: 28 px in a 700 px library
+    // with the arrows showing, 88 in a 760 one, 212 at the default window.
+    {
+        const auto tight = splitHeadingText(28, 45, 66);
+        check(tight.nameWidth == 28 && tight.countWidth == 0, "the name takes what there is before the count takes any");
+
+        const auto middling = splitHeadingText(88, 45, 66);
+        check(middling.nameWidth == 45 && middling.countWidth == 0, "the name is whole, and the count is not drawn in part");
+
+        const auto roomy = splitHeadingText(212, 45, 66);
+        check(roomy.nameWidth == 45 && roomy.countWidth == 66, "with room for both, both are whole");
+
+        check(splitHeadingText(-4, 45, 66).nameWidth == 0, "no room is no room");
+    }
+
     if (failures == 0)
         std::cout << "  all library browse checks passed" << std::endl;
 

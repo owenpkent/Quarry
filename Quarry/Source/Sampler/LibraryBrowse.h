@@ -724,6 +724,50 @@ inline int selectionFromTop(int keptRow, int pageRows) noexcept
     return pageRows > 0 && keptRow >= pageRows ? 0 : keptRow;
 }
 
+/** True when any part of `row` is on screen in a list scrolled to `viewY`. */
+inline bool rowInView(int viewY, int viewHeight, int rowHeight, int row) noexcept
+{
+    if (row < 0 || rowHeight <= 0)
+        return false;
+
+    const auto top = row * rowHeight - viewY;
+    return top + rowHeight > 0 && top < viewHeight;
+}
+
+/**
+ * Where a list rebuilt in place should be scrolled to. `rowBefore` is the picked take's row
+ * before the rebuild and `rowAfter` its row now (-1 when it has gone). A picked take that was
+ * on screen stays at the same height on screen, however many rows arrived or left above it,
+ * so it cannot be carried out of sight by a change the person did not make. One that was
+ * already out of sight was left there on purpose, and the list keeps its offset.
+ */
+inline int viewAfterRebuild(int viewY, int viewHeight, int rowHeight, int rowBefore, int rowAfter) noexcept
+{
+    if (rowAfter < 0 || ! rowInView(viewY, viewHeight, rowHeight, rowBefore))
+        return viewY;
+
+    return juce::jmax(0, rowAfter * rowHeight - (rowBefore * rowHeight - viewY));
+}
+
+/** How the heading's name ("Today") and count ("16 takes") share the text's width. */
+struct HeadingText
+{
+    int nameWidth = 0;
+    int countWidth = 0; // 0 when the count is not drawn
+};
+
+/**
+ * The name comes first, because it says where you are and the navigation panel already shows
+ * the count. The count is drawn whole or not at all: half a number is worse than none.
+ */
+inline HeadingText splitHeadingText(int room, int nameWanted, int countWanted) noexcept
+{
+    room = juce::jmax(0, room);
+
+    const auto name = juce::jmin(nameWanted, room);
+    return { name, room - name >= countWanted ? countWanted : 0 };
+}
+
 /** How the heading's text and its two actions (SHOW ALL, CLEAR FILTERS) share the line. */
 struct HeadingPlan
 {
