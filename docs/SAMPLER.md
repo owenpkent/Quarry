@@ -217,8 +217,14 @@ that hour, the first deleted before the second is made, share a name.
 The title is the media title if the page reported one, else the window title, with the leading
 notification count taken off, then the last segment if it names the application, then one
 segment if it is the site (when the URL is known), so
-`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. Only whole segments count:
-`Band - YouTube Star - YouTube - Google Chrome` keeps `Band - YouTube Star`. It keeps its case,
+`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. A segment goes only when the
+whole of it, as written, is a name and nothing else, compared character for character in any
+script: `Band - YouTube Star - YouTube - Google Chrome` keeps `Band - YouTube Star`, and a last
+segment of the site's name followed by a word in Japanese is kept whole. The application's name
+is its process name (`Spotify`) or, for Chrome, Firefox and Edge, what that browser signs with
+(`Google Chrome`); another browser's name stays in the title. A download's title is the item's
+own and is not tidied at all. One case cannot be told apart: a title that itself begins with a
+number in brackets reads as a notification count and loses it. It keeps its case,
 spaces and Unicode letters; only characters a file name cannot hold (`<>:"/\|?*` and control
 characters) become spaces, a run of dots becomes one dot (`Wait... What` is `Wait. What`, because
 the library refuses a companion file with `..` in its name), and it is capped at 60 characters on
@@ -320,7 +326,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
     "windowTitle": "Rick Astley - Never Gonna Give You Up - YouTube",
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "sessionVolume": 1.0,            // warn on capture if < 1.0
-    "screenshot": "Never Gonna Give You Up 2026-08-16 1430.png"
+    "screenshot": "Never Gonna Give You Up 2026-08-16 143052.png"
   },
   "media": {                          // null when no SMTC session matched
     "title": "Never Gonna Give You Up",
@@ -339,7 +345,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "trim": { "startSec": 0.31, "endSec": 12.75, "originalDurationSec": 13.02 },
   "video": {                          // only when the take was filmed, see "The picture"
-    "file": "Never Gonna Give You Up 2026-08-16 1430.mp4",
+    "file": "Never Gonna Give You Up 2026-08-16 143052.mp4",
     "width": 1920, "height": 1080, "fps": 60, "durationSec": 13.05
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request

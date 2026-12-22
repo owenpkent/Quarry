@@ -266,6 +266,7 @@ private:
     void _paintNavRow(Graphics& g, int inRow, int inWidth, int inHeight);
     void _paintHeading(Graphics& g);
     void _paintDetail(Graphics& g);
+    void _paintPicked(Graphics& g);
     void _paintWaveform(Graphics& g, juce::Rectangle<int> inBounds);
 
     //==========================================================================
@@ -319,6 +320,7 @@ private:
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     juce::Rectangle<int> mNavBounds, mCentreBounds, mListBounds, mHeadingRow, mHeadingTextBounds, mDetailBounds;
     juce::Rectangle<int> mDetailPicture, mDetailTitle, mDetailWhen, mDetailFrom, mDetailWave, mDetailTags;
+    juce::Rectangle<int> mPickedBounds; // the narrow layout's line naming the picked take
     String mHeadingName, mHeadingCount;
     bool mWide = true;
 

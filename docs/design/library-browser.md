@@ -55,13 +55,16 @@ is right for pull request 1.
 
 - Navigation panel: 190 wide. Detail pane: 250 wide. The list takes the rest. Below a library
   width of 700 the detail pane is hidden and its three buttons move to a row under the list,
-  where they are today.
+  where they are today, with one line above them naming the picked take (title, length and
+  when). That line is what says which take DELETE will remove: the row in the list can be
+  scrolled out of sight, the line cannot.
 - **The window is about 1300 wide on this page** (chosen 2026-12-22 from
   [library-redesign-7.html](library-redesign-7.html), which draws the whole window at the
   app's true size). At Transcribe's width, about 1000, the library is under 700 wide while the
   sources rail is still beside it, so the detail pane never showed and a title was cut to a few
-  characters. The window goes back to Transcribe's width when you leave the page, and a
-  display too small for 1300 keeps the old width. Rounds 1 to 6 were drawn about one and a
+  characters. The window goes back to Transcribe's width when you leave the page. A display
+  too small for 1300 gets as much as it has (a 1200 px work area gives about 1176), and never
+  less than Transcribe's width. Rounds 1 to 6 were drawn about one and a
   half times too wide, with type too small: read their layout, not their sizes.
 - **Nothing a pointer has to hit is shorter than 34 px.** That is this page's existing rule
   (`rowHeight` in `SamplePageView.cpp`). Navigation rows, tabs, the search box, the arrows and
@@ -89,7 +92,9 @@ list will not show.
   Yesterday count as days) and to the older or newer month when a month is showing. They are
   hidden otherwise. An arrow with nowhere to go is disabled, not hidden.
 - Then where you are and how many takes: "Today . 5 takes". With a search in the box:
-  `Search: "piano" . 5 takes`.
+  `Search: "piano" . 5 takes`. In a narrow column the name comes first and the count is left
+  out when it does not fit whole; the panel still shows it. In a library of 700 to about 750
+  wide with the arrows showing, even the name is cut short.
 - "show all" returns to All takes. "clear filters" appears while VIDEO or LENGTH is on. When
   the column is too narrow for the text and these two side by side (it is, at the default window
   width, when both show), they take a line of their own under the heading and the
@@ -124,9 +129,14 @@ list will not show.
 - A take recorded in this session is tagged NEW until the page is closed.
 - Selection is kept by file, not by row, so a rescan or a new filter does not lose it. If the
   selected take is filtered out, the first row is selected.
-- The selected take is always a row that can be seen after the list changes, because DELETE
-  acts on it. A search, a filter or a place in the panel shows the list from its top: a
-  selection on the first screen stays, and one further down gives way to the first row.
+- **The take DELETE will remove is always named on screen.** The detail pane names it, and
+  without the pane the line above the buttons does. That holds whatever the list does, so it
+  does not depend on each way the list can change remembering to scroll.
+- The list also keeps the selected row in sight where it can. A search, a filter or a place in
+  the panel shows the list from its top: a selection on the first screen stays, and one
+  further down gives way to the first row. A list rebuilt in place (a rescan, a take leaving)
+  keeps the selected row at the same height on screen, however many rows arrived or left above
+  it; a selected take the person had scrolled away from is left where it was.
 - Rows can still be dragged out to another application as a copy (`TakeDrag.h`).
 - Each row has an accessible name: title, when, length.
 

@@ -212,6 +212,35 @@ inline bool sampler_test()
               "the application's name has to be a whole word");
         check(tidyWindowTitle("Page - Mozilla Firefox Private Browsing", "firefox.exe") == "Page",
               "a browser that says more than its name is still the browser");
+
+        // A segment goes only when the whole of it is a name. The comparison is on the text as
+        // written, so a word in a script the old slug threw away is still a word.
+        const auto nyumon = juce::String::fromUTF8("Band - YouTube \xe5\x85\xa5\xe9\x96\x80");
+
+        check(tidyWindowTitle(nyumon + " - Google Chrome", "chrome.exe", yt) == nyumon,
+              "the site's name beside a word in another script is part of the title");
+        check(tidyWindowTitle(nyumon, "chrome.exe", yt) == nyumon,
+              "and with no browser after it");
+        check(tidyWindowTitle(juce::String::fromUTF8("\xe5\x85\xa5\xe9\x96\x80 - YouTube - Google Chrome"), "chrome.exe", yt)
+                  == juce::String::fromUTF8("\xe5\x85\xa5\xe9\x96\x80"),
+              "a title in another script still loses the site and the browser");
+        check(tidyWindowTitle("Band - Chrome Hearts", "chrome.exe") == "Band - Chrome Hearts",
+              "a last segment that only holds the application's name as one of its words is kept");
+        check(tidyWindowTitle("Artist - Spotify Sessions", "Spotify.exe") == "Artist - Spotify Sessions",
+              "for any application");
+        check(tidyWindowTitle("Song - Google  Chrome", "chrome.exe") == "Song",
+              "spacing inside the name does not matter");
+        check(tidyWindowTitle(juce::String::fromUTF8("Page - Microsoft\xe2\x80\x8b Edge"), "msedge.exe") == "Page",
+              "nor does the zero width space Edge puts in its own name");
+        check(tidyWindowTitle("Song - YouTube!", "chrome.exe", yt) == "Song - YouTube!",
+              "anything beside the site's name keeps the segment");
+
+        // A download's title is the item's own, not a window's: nothing in it is branding.
+        check(tidyWindowTitle(nyumon, "download", yt) == nyumon, "a download keeps its title");
+        check(tidyWindowTitle("(1) Song - YouTube", "download", yt) == "(1) Song - YouTube",
+              "all of it, count and site included");
+        check(tidyWindowTitle("Free Song - Download", "download") == "Free Song - Download",
+              "and the word download is not an application");
     }
 
     {
@@ -239,6 +268,10 @@ inline bool sampler_test()
         check(sampleStem(when, "chrome.exe", "(273) 18+ / Demo - YouTube - Google Chrome", "https://youtube.com/watch?v=1")
                   == "18+ Demo 2026-11-21 130038",
               "the stem is title, date and time to the second");
+        check(sampleStem(when, "chrome.exe", juce::String::fromUTF8("Band - YouTube \xe5\x85\xa5\xe9\x96\x80 - Google Chrome"),
+                         "https://youtube.com/watch?v=1")
+                  == juce::String::fromUTF8("Band - YouTube \xe5\x85\xa5\xe9\x96\x80 2026-11-21 130038"),
+              "the file name keeps the whole title too");
         check(sampleStem(when, "chrome.exe", "Never Gonna Give You Up - YouTube")
                   == "Never Gonna Give You Up - YouTube 2026-11-21 130038",
               "a hyphen is a legal character and is kept as typed");

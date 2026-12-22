@@ -49,6 +49,7 @@ constexpr int dayIndent = 34;
 constexpr int sortWidth = 128;
 constexpr int showAllWidth = 90;
 constexpr int clearFiltersWidth = 130;
+constexpr int pickedLineHeight = 18;
 
 constexpr int peakBuckets = 220;
 constexpr int peakFramesPerBucket = 4096;
@@ -573,9 +574,14 @@ void SampleLibraryView::resized()
     else
     {
         // Without the pane the buttons go where the page's footer had them, with TAGS beside them
-        // because the pills are on the pane that is not there.
+        // because the pills are on the pane that is not there, and the take they act on is named
+        // on a line above them. The row in the list is not enough to say which that is: a list
+        // can be scrolled, re-sorted or added to until the row is out of sight, and DELETE would
+        // then be aimed at a take nothing on screen names.
         auto row = area.removeFromBottom(hitHeight);
-        area.removeFromBottom(6);
+        area.removeFromBottom(4);
+        mPickedBounds = area.removeFromBottom(pickedLineHeight);
+        area.removeFromBottom(4);
 
         const auto quarter = (row.getWidth() - 18) / 4;
         mTranscribeButton.setBounds(row.removeFromLeft(quarter));
@@ -635,6 +641,9 @@ void SampleLibraryView::resized()
     {
         mDetailPicture = mDetailTitle = mDetailWhen = mDetailFrom = mDetailWave = mDetailTags = {};
     }
+
+    if (mWide)
+        mPickedBounds = {};
 
     _updateButtons();
     _layoutHeading();
@@ -721,6 +730,37 @@ void SampleLibraryView::paint(Graphics& g)
 {
     _paintHeading(g);
     _paintDetail(g);
+    _paintPicked(g);
+}
+
+void SampleLibraryView::_paintPicked(Graphics& g)
+{
+    if (mWide || mPickedBounds.isEmpty())
+        return;
+
+    const auto* entry = selectedEntry();
+
+    if (entry == nullptr)
+        return;
+
+    const auto& info = mInfos[(size_t) mSelectedIndex];
+    const auto when = info.length + dotSeparator() + browse::whenText(entry->capturedAt, mNow);
+
+    auto bounds = mPickedBounds;
+
+    // When and how long are what tell two takes of one title apart, so they are shown whole and
+    // the title is the part that ends in an ellipsis.
+    const auto metaFont = UIDefines::ROW_META_FONT();
+    const auto whenWidth = jmin(bounds.getWidth() / 2, GlyphArrangement::getStringWidthInt(metaFont, when) + 2);
+
+    g.setColour(TEXT_DIM);
+    g.setFont(metaFont);
+    g.drawText(when, bounds.removeFromRight(whenWidth), Justification::centredRight, true);
+    bounds.removeFromRight(8);
+
+    g.setColour(TEXT_MAIN);
+    g.setFont(UIDefines::ROW_TITLE_FONT());
+    g.drawText(info.title, bounds, Justification::centredLeft, true);
 }
 
 void SampleLibraryView::_paintHeading(Graphics& g)
@@ -731,17 +771,22 @@ void SampleLibraryView::_paintHeading(Graphics& g)
         return;
 
     const auto font = UIDefines::ROW_TITLE_FONT();
-    const auto countWidth = GlyphArrangement::getStringWidthInt(font, mHeadingCount) + 2;
-    const auto nameWidth = jmin(GlyphArrangement::getStringWidthInt(font, mHeadingName) + 2,
-                                jmax(0, bounds.getWidth() - countWidth));
+
+    // Where you are comes before how many: the panel beside the list already has the count.
+    const auto split = browse::splitHeadingText(bounds.getWidth(),
+                                                GlyphArrangement::getStringWidthInt(font, mHeadingName) + 2,
+                                                GlyphArrangement::getStringWidthInt(font, mHeadingCount) + 2);
 
     g.setFont(font);
 
     g.setColour(TEXT_MAIN);
-    g.drawText(mHeadingName, bounds.removeFromLeft(nameWidth), Justification::centredLeft, true);
+    g.drawText(mHeadingName, bounds.removeFromLeft(split.nameWidth), Justification::centredLeft, true);
 
-    g.setColour(TEXT_DIM);
-    g.drawText(mHeadingCount, bounds, Justification::centredLeft, true);
+    if (split.countWidth > 0)
+    {
+        g.setColour(TEXT_DIM);
+        g.drawText(mHeadingCount, bounds.removeFromLeft(split.countWidth), Justification::centredLeft, true);
+    }
 }
 
 void SampleLibraryView::_paintNavRow(Graphics& g, int inRow, int inWidth, int inHeight)
@@ -1119,6 +1164,7 @@ void SampleLibraryView::_rebuildList(Scroll inScroll)
     mNow = Time::getCurrentTime();
 
     const auto viewY = mTakeList.getViewport()->getViewPositionY();
+    const auto viewHeight = mTakeList.getViewport()->getViewHeight();
     const auto previousRow = mTakeList.getSelectedRow();
 
     // The list's own selection callbacks are ours to ignore while it is being rebuilt: the
@@ -1226,11 +1272,18 @@ void SampleLibraryView::_rebuildList(Scroll inScroll)
         mTakeList.getViewport()->setViewPosition(0, 0);
     else if (inScroll == Scroll::keep)
     {
-        mTakeList.getViewport()->setViewPosition(0, viewY);
+        // The list is where it was, measured from the picked take and not from the top: rows
+        // that arrive or leave above it (a rescan finding new takes, a take leaving) would
+        // otherwise slide it down or up, and with enough of them out of sight. A picked take
+        // the person had scrolled away from is theirs to leave, and the list keeps its place.
+        const auto rowHeight = mTakeList.getRowHeight();
+        const auto wasInView = browse::rowInView(viewY, viewHeight, rowHeight, previousRow);
 
-        // A selection the view chose itself must be on screen; one the person left by scrolling
-        // away is theirs to leave.
-        if (replaced)
+        mTakeList.getViewport()->setViewPosition(0, browse::viewAfterRebuild(viewY, viewHeight, rowHeight, previousRow,
+                                                                              replaced ? -1 : selectRow));
+
+        // Whole, not just in part; and a selection the view chose itself must be on screen.
+        if (selectRow >= 0 && (replaced || wasInView))
             mTakeList.scrollToEnsureRowIsOnscreen(selectRow);
     }
     else if (selectRow >= 0)
@@ -1258,6 +1311,7 @@ void SampleLibraryView::_selectionChanged()
     _updateButtons();
     _requestPeaks();
     repaint(mDetailBounds);
+    repaint(mPickedBounds);
 
     if (mSelectedFile != mReportedFile)
     {

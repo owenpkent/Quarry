@@ -449,6 +449,75 @@ inline juce::String siteLabelFromUrl(const juce::String& url)
     return labels[index];
 }
 
+/** What a download's sidecar gives as its source in place of a process name. */
+inline const char* const downloadSourceName = "download";
+
+/**
+ * Text as it is compared when deciding whether a piece of a title is a name and nothing
+ * else: lower case, with its spaces tidied and without the zero width characters some
+ * applications put inside their own name. Every other character is kept, in any script.
+ */
+inline juce::String comparableText(const juce::String& text)
+{
+    juce::String out;
+    bool pendingSpace = false;
+
+    for (auto character : text)
+    {
+        if (character == 0x200b || character == 0x200c || character == 0x200d || character == 0xfeff)
+            continue;
+
+        if (juce::CharacterFunctions::isWhitespace(character) || character == 0xa0)
+        {
+            pendingSpace = true;
+            continue;
+        }
+
+        if (pendingSpace && out.isNotEmpty())
+            out += ' ';
+
+        pendingSpace = false;
+        out += juce::CharacterFunctions::toLowerCase(character);
+    }
+
+    return out;
+}
+
+/**
+ * The names an application signs its window titles with, as comparableText gives them: its
+ * process name ("spotify" for Spotify.exe), and for the browsers whose title says more than
+ * that, what it says. A short list, kept here, is the price of comparing whole segments: a
+ * rule loose enough to find "Google Chrome" from "chrome" without one also finds
+ * "Chrome Hearts". A browser that is not listed keeps its name in the title, which costs a
+ * longer take name and nothing else.
+ */
+inline juce::StringArray windowNamesOf(const juce::String& sourceName)
+{
+    const auto process = comparableText(sourceName.upToLastOccurrenceOf(".exe", false, true));
+
+    if (process.isEmpty() || sourceName == downloadSourceName)
+        return {};
+
+    juce::StringArray names;
+    names.add(process);
+
+    if (process == "chrome")
+    {
+        names.add("google chrome");
+    }
+    else if (process == "firefox")
+    {
+        names.add("mozilla firefox");
+        names.add("mozilla firefox private browsing");
+    }
+    else if (process == "msedge")
+    {
+        names.add("microsoft edge");
+    }
+
+    return names;
+}
+
 /**
  * A window title with the noise the application put in it taken back out.
  *
@@ -467,16 +536,29 @@ inline juce::String siteLabelFromUrl(const juce::String& url)
  * site name stays, since there is nothing to say it is the site rather than the title.
  *
  * Both rules are narrow on purpose, because the words that name an application or a site
- * also turn up in titles. The application is only ever the very last segment and must hold
- * its name as a whole word ("Google Chrome", not "Chromeo"). The site is taken off once, and
- * only when the segment is the site and nothing else ("YouTube"), or the site and "Music"
- * ("YouTube Music"). So "Band - YouTube Star - YouTube - Google Chrome" keeps
- * "Band - YouTube Star". The cost is that a site which signs its pages some other way
- * ("Spotify Web Player") stays in the name.
+ * also turn up in titles. A segment goes only when the whole of it, as written, is a name
+ * and nothing else: every character is compared (see comparableText), so nothing a title
+ * says can be mistaken for a name by being left out of the comparison. The application is
+ * only ever the very last segment, and it is the process's own name ("Spotify") or the name
+ * that browser is known to sign with ("Google Chrome"), see windowNamesOf. The site is taken
+ * off once, and it is the site ("YouTube") or the site and "Music" ("YouTube Music"). So
+ * "Band - YouTube Star - YouTube - Google Chrome" keeps "Band - YouTube Star", and
+ * "Band - Chrome Hearts" and a title with other words beside the site's name in its last
+ * segment are left alone. The cost is that a name signed some other way ("Spotify Web
+ * Player", a browser not listed) stays in the take's name.
+ *
+ * A download's title came from the site's own record of the item, not from a window, so
+ * there is no branding in it to take out and it is returned as it is.
+ *
+ * One thing this cannot tell apart: a title that itself begins with a number in brackets
+ * looks exactly like a notification count, and loses it.
  */
 inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName,
                                     const juce::String& url = {})
 {
+    if (sourceName == downloadSourceName)
+        return title.trim();
+
     auto out = title.trim();
 
     // A leading "(413)" is a notification count, not part of what is playing.
@@ -488,14 +570,14 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
             out = out.substring(close + 1).trim();
     }
 
-    const auto sourceSlug = slugify(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+    const auto appNames = windowNamesOf(sourceName);
     auto siteLabel = siteLabelFromUrl(url);
 
-    // A label of one or two letters would match inside almost any title.
+    // A segment of one or two letters is as likely to be a title as a site.
     if (siteLabel.length() < 3)
         siteLabel = {};
 
-    if (sourceSlug.isEmpty() && siteLabel.isEmpty())
+    if (appNames.isEmpty() && siteLabel.isEmpty())
         return out;
 
     // Titles separate with a hyphen, sometimes an en or em dash. Peel trailing segments off
@@ -523,12 +605,14 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
         if (cut <= 0)
             break;
 
-        const auto tailSlug = slugify(out.substring(cut + width).trim(), 64);
+        // The segment as written, every character of it: a comparison that had dropped the
+        // characters it did not know would take "YouTube" followed by a word in another
+        // script for the site's name, and the word would go with it.
+        const auto tail = comparableText(out.substring(cut + width));
 
-        const auto namesSource = peeled == 0 && sourceSlug.isNotEmpty()
-                                 && ("-" + tailSlug + "-").contains("-" + sourceSlug + "-");
+        const auto namesSource = peeled == 0 && appNames.contains(tail);
         const auto namesSite = ! siteGone && siteLabel.isNotEmpty()
-                               && (tailSlug == siteLabel || tailSlug == siteLabel + "-music");
+                               && (tail == siteLabel || tail == siteLabel + " music");
 
         if (! namesSource && ! namesSite)
             break;
