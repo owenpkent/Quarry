@@ -25,8 +25,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that opens waits until the pointer leaves, and one that closes stays as a dimmed row that
   cannot be picked. The list re-ranks once, when the pointer leaves it. Once the list has
   refreshed, closing the window you picked no longer moves the recording to another window of
-  the same application: Record waits until you pick again or the window comes back. A window's
-  meter shows only the process Record captures.
+  the same application: Record waits until you pick again or the window comes back. A window
+  now records its whole application (the process that owns the window and everything it started)
+  when the sound comes from that same program, as browsers do, so the take no longer depends on
+  which of the browser's helper processes happens to be playing. A different program playing into
+  the window gets its own row. The meter and the volume warning cover every process Record takes.
 
 ### Changed
 

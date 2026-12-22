@@ -9,7 +9,7 @@
 
 #include <algorithm>
 #include <limits>
-#include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -39,22 +39,137 @@
  *    changing when a windowless session gets its first window), and each of those used to shift
  *    indices under the pointer.
  *
- * Rows are matched across refreshes by key(), not by process. One window can be reported under
- * two pids: the desktop pass gives its owner, and the session pass gives the child process that
- * holds the audio session (a browser's audio process, say). Keyed by pid, a tab starting to play
- * would look like every one of the browser's windows closing and new ones opening.
+ * What a row is. A row is one window of one application, or a session with no window, and it is
+ * recorded by one process: its capture root, which is what Record hands the recorder. Process
+ * loopback captures a process and everything it started, so the root decides what ends up in the
+ * take:
+ *
+ *  - A session whose window is owned by a process running the same executable as the session
+ *    (rootOf below) is recorded from that owner. A browser or an Electron app plays from a utility
+ *    child of the process that owns the window, and the child comes and goes; capturing the
+ *    owner's tree records that window's application whichever child plays. Two children behind one
+ *    window (150 and 151 under owner 100) are one row, rooted at 100.
+ *  - Any other session is recorded from its own pid. The window owner may be a different program
+ *    (a windowless helper whose window search climbs to explorer.exe, a game started by a
+ *    launcher), and capturing the owner would record the wrong application. That session is its own
+ *    row and the owner's window keeps its own silent row beside it. The same executable is decided
+ *    by full image path, compared without case; if either path cannot be read it counts as
+ *    different, because a wrong merge records another program and a wrong split only costs a row.
+ *  - A window with no session is recorded from its owner, as a silent window always was.
+ *
+ * What this gives up: a window records everything its application launched, as OBS's application
+ * capture does, so one same-executable helper can no longer be recorded without its siblings.
+ *
+ * Rows are matched across refreshes by key(): (owner pid, window handle, capture root). The owner
+ * is part of it because Windows reuses window handles, so a handle that comes back under another
+ * application is another row and a held slot or a dropdown item cannot select it by mistake. The
+ * root is part of it so a different program on the same window is a different row. The audio child
+ * that happens to be playing is not part of it, so a tab starting to play moves nothing.
  */
 namespace SourceOrder
 {
 
 /** What a row is matched on from one refresh to the next. */
-using Key = std::pair<juce::uint32, juce::uint64>;
-
-/** The window when there is one, which is the same window whichever pid reported it; the pid
-    only for a session that showed no window. */
-inline Key key(juce::uint32 processId, juce::uint64 windowHandle)
+struct Key
 {
-    return windowHandle != 0 ? Key((juce::uint32) 0, windowHandle) : Key(processId, (juce::uint64) 0);
+    juce::uint32 ownerPid = 0;
+    juce::uint64 windowHandle = 0;
+    juce::uint32 root = 0;
+
+    bool operator==(const Key& other) const
+    {
+        return ownerPid == other.ownerPid && windowHandle == other.windowHandle && root == other.root;
+    }
+
+    bool operator!=(const Key& other) const { return ! (*this == other); }
+
+    bool operator<(const Key& other) const
+    {
+        return std::tie(ownerPid, windowHandle, root) < std::tie(other.ownerPid, other.windowHandle, other.root);
+    }
+};
+
+inline Key key(juce::uint32 ownerPid, juce::uint64 windowHandle, juce::uint32 root)
+{
+    return {ownerPid, windowHandle, root};
+}
+
+/** A session with no window: the pid is its owner and its root. */
+inline Key windowlessKey(juce::uint32 pid)
+{
+    return {pid, 0, pid};
+}
+
+/** What Record captures for a session. `sameExecutable` is the caller's answer for the session's
+    process and the owner of its window (false when either path was unreadable). */
+inline juce::uint32 rootOf(juce::uint32 sessionPid, juce::uint64 windowHandle, juce::uint32 ownerPid,
+                           bool sameExecutable)
+{
+    return windowHandle != 0 && ownerPid != 0 && sameExecutable ? ownerPid : sessionPid;
+}
+
+/** One audio session as enumerated, with the window it reported (0 for none) and that window's
+    owner (the session's own pid for none). */
+struct SessionReport
+{
+    juce::uint32 pid = 0;
+    juce::uint64 window = 0;
+    juce::uint32 owner = 0;
+    bool sameExecutable = false;
+    float peak = 0.0f;
+    float volume = 1.0f;
+    bool playing = false;
+};
+
+/** The sessions of one key, as one row. */
+struct SessionRow
+{
+    Key key;
+
+    /** What Record captures. */
+    juce::uint32 root = 0;
+
+    /** Every session pid behind the row, in the order first seen, each once. */
+    std::vector<juce::uint32> audioPids;
+
+    /** The loudest of them, so the meter and the ranking hear every session that Record's capture
+        takes. */
+    float peak = 0.0f;
+
+    /** The quietest, because that is what is baked into the take. */
+    float volume = 1.0f;
+
+    bool playing = false;
+};
+
+/** Sessions with one key become one row, in order of first appearance. */
+inline std::vector<SessionRow> mergeSessions(const std::vector<SessionReport>& reports)
+{
+    std::vector<SessionRow> rows;
+
+    for (const auto& report : reports)
+    {
+        const auto root = rootOf(report.pid, report.window, report.owner, report.sameExecutable);
+        const auto owner = report.window != 0 ? report.owner : report.pid;
+        const auto rowKey = key(owner, report.window, root);
+
+        auto found = std::find_if(rows.begin(), rows.end(), [&](const SessionRow& r) { return r.key == rowKey; });
+
+        if (found == rows.end())
+        {
+            rows.push_back({rowKey, root, {}, 0.0f, report.volume, false});
+            found = std::prev(rows.end());
+        }
+
+        if (std::find(found->audioPids.begin(), found->audioPids.end(), report.pid) == found->audioPids.end())
+            found->audioPids.push_back(report.pid);
+
+        found->peak = std::max(found->peak, report.peak);
+        found->volume = std::min(found->volume, report.volume);
+        found->playing = found->playing || report.playing;
+    }
+
+    return rows;
 }
 
 /** A row's sound history, carried from refresh to refresh. */
@@ -87,6 +202,7 @@ inline bool audible(Hearing hearing, juce::uint32 nowMs, juce::uint32 holdMs)
 
 struct Entry
 {
+    /** The capture root. */
     juce::uint32 processId = 0;
     juce::uint64 windowHandle = 0;
 
@@ -96,10 +212,15 @@ struct Entry
     bool hasAudioSession = false;
 
     /** The process that owns the window, or for a session with no window the session's own. This
-        is what rows are grouped and ranked by, not `processId`, which is who makes the sound. */
+        is what rows are grouped and ranked by, not `processId`, which is what gets recorded. */
     juce::uint32 ownerPid = 0;
     juce::String ownerName;
 };
+
+inline Key keyOf(const Entry& row)
+{
+    return key(row.ownerPid, row.windowHandle, row.processId);
+}
 
 /**
  * The rows in list order, as indices into `rows`. `previous` is the last refresh's order as keys;
@@ -110,7 +231,7 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
     constexpr auto unseen = std::numeric_limits<size_t>::max();
 
     const auto previousIndexOf = [&](const Entry& row) {
-        const auto found = std::find(previous.begin(), previous.end(), key(row.processId, row.windowHandle));
+        const auto found = std::find(previous.begin(), previous.end(), keyOf(row));
         return found == previous.end() ? unseen : (size_t) std::distance(previous.begin(), found);
     };
 
@@ -211,41 +332,19 @@ inline std::vector<size_t> shown(const std::vector<Key>& rowKeys, const std::vec
 constexpr size_t none = std::numeric_limits<size_t>::max();
 
 /**
- * The row a selection names, as an index into `rowKeys`, or `none`. `selected` is a display
- * identity (key()): the window when one was chosen, the pid only for a windowless session. A
- * windowed choice therefore keeps resolving when the audio pid reporting its window changes, and
- * when the window closes it resolves to nothing: a sibling of the same application is another
- * window, not the one that was chosen. `isGone` marks placeholders, which never resolve.
- *
- * The owner has to match as well (`rowOwners`, `selectedOwner`: the process owning the window,
- * or the session's own pid for a windowless one). Windows reuses window handles, so a handle that
- * comes back under another application is another window. The owner does not change when a
- * browser's audio child starts or stops, so that still resolves.
+ * The row a selection names, as an index into `rowKeys`, or `none`. `selected` is a row's key:
+ * owner, window and capture root, so a handle that comes back under another application, or a
+ * different program on the same window, is another row. When the window closes the choice resolves
+ * to nothing: a sibling of the same application is another window, not the one that was chosen.
+ * `isGone` marks placeholders, which never resolve.
  */
-inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<juce::uint32>& rowOwners,
-                      const std::vector<bool>& isGone, const Key& selected, juce::uint32 selectedOwner)
+inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
 {
     for (size_t i = 0; i < rowKeys.size(); ++i)
-        if (rowKeys[i] == selected && i < rowOwners.size() && rowOwners[i] == selectedOwner
-            && ! (i < isGone.size() && isGone[i]))
+        if (rowKeys[i] == selected && ! (i < isGone.size() && isGone[i]))
             return i;
 
     return none;
-}
-
-/**
- * Which of the processes reporting one window's audio the row carries. `reporters` are the pids
- * of this refresh's sessions for the key, in the order they arrived (loudest first).
- * `previous` is the pid the row carried last refresh, if any. It keeps it while it still reports,
- * so two children behind one window do not swap the row's pid when their levels reverse;
- * otherwise the first reporter. `reporters` must not be empty.
- */
-inline juce::uint32 bindPid(const std::vector<juce::uint32>& reporters, std::optional<juce::uint32> previous)
-{
-    if (previous.has_value() && std::find(reporters.begin(), reporters.end(), *previous) != reporters.end())
-        return *previous;
-
-    return reporters.front();
 }
 
 } // namespace SourceOrder

@@ -91,16 +91,8 @@ constexpr int meterColumnWidth = 44;
 /** Two lines of it, because the one about an unsupported Windows is a sentence. */
 constexpr int statusHeight = 34;
 
-/** The synthetic first row: record the whole endpoint rather than one application. Not a
-    real pid, and picked so it can never collide with one. */
-constexpr uint32 everythingPid = 0xffffffffu;
-
-/** Nothing picked yet.
-
-    Zero cannot mean this. Zero is the System Idle Process, it is what the endpoint's own
-    session reports, and it is what an uninitialised pid holds - so a page nobody had touched
-    came up with the System row drawn as chosen and the record button lit. */
-constexpr uint32 nothingPid = 0xfffffffeu;
+/** What the status line says when the picked window is no longer in the list. */
+const String closedNotice = "The window you picked closed. Pick another.";
 
 /** The immediate child of `under` that `file` sits somewhere inside.
 
@@ -208,20 +200,15 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
 
         if (id == 1)
         {
-            mSelectedPid = everythingPid;
-            mSelectedWindow = 0;
-            mSelectedOwnerPid = 0;
+            mPick = Pick::everything;
+            _clearClosedNotice();
         }
         else if (id >= 2 && (size_t) (id - 2) < mShownSources.size())
         {
             const auto& picked = _shownSource(id - 2);
 
             if (! picked.gone)
-            {
-                mSelectedPid = picked.processId;
-                mSelectedWindow = picked.windowHandle;
-                mSelectedOwnerPid = picked.ownerPid;
-            }
+                _pick(picked);
         }
 
         _updateEnablements();
@@ -758,13 +745,13 @@ void SamplePageView::_paintSelection(Graphics& g)
         return;
     }
 
-    const auto everything = mSelectedPid == everythingPid;
+    const auto everything = mPick == Pick::everything;
     const auto* source = _selectedSource();
 
     if (! everything && source == nullptr)
     {
         g.setColour(TEXT_DIM);
-        g.drawFittedText(_selectionLost() ? "The window you picked closed. Pick another." : "Nothing picked yet.",
+        g.drawFittedText(_selectionLost() ? closedNotice : "Nothing picked yet.",
                          area, Justification::topLeft, 2);
         return;
     }
@@ -1198,12 +1185,29 @@ void SamplePageView::_refreshSources()
     for (const auto& window : desktop)
         ownerOf[window.handle] = { window.processId, window.processName };
 
-    // The same window or the same windowless pid can come back from two sessions (an application
-    // holding two). They are one row: a second would shift every row below it, and a held list
-    // would then have two slots for one window. Gathered here, merged once all have arrived, so
-    // the pid the row carries can be chosen among the reporters (SourceOrder::bindPid).
-    std::vector<SourceRow> reported;
-    const auto addSessionRow = [&reported](const SourceRow& row) { reported.push_back(row); };
+    // The full image path of a process, asked once per pid in this refresh. Empty when the
+    // process would not say, which counts as "not the same program" below.
+    std::map<uint32, String> pathCache;
+
+    const auto pathOf = [&pathCache](uint32 inPid) {
+        const auto cached = pathCache.find(inPid);
+
+        if (cached != pathCache.end())
+            return cached->second;
+
+        return pathCache[inPid] = quarry::sampler::executablePathOf(inPid);
+    };
+
+    // What the merge needs besides SourceOrder::SessionReport, kept beside it.
+    struct Reported
+    {
+        SourceOrder::SessionReport report;
+        String title;
+        String sessionName;
+        String ownerName;
+    };
+
+    std::vector<Reported> reported;
 
     for (const auto& session : WasapiProcessLoopback::sessions())
     {
@@ -1212,15 +1216,14 @@ void SamplePageView::_refreshSources()
         if (session.processId == self)
             continue;
 
-        SourceRow row;
-        row.processId       = session.processId;
-        row.name            = session.processName;
-        row.volume          = session.volume;
-        row.peak            = session.peak;
-        row.isPlaying       = session.isPlaying;
-        row.hasAudioSession = true;
-        row.ownerPid        = session.processId;
-        row.ownerName       = session.processName;
+        Reported entry;
+        entry.report.pid     = session.processId;
+        entry.report.owner   = session.processId;
+        entry.report.peak    = session.peak;
+        entry.report.volume  = session.volume;
+        entry.report.playing = session.isPlaying;
+        entry.sessionName    = session.processName;
+        entry.ownerName      = session.processName;
 
         // An application showing several windows gets a row for each of them. Which one made
         // the sound is not a question the pid can answer - a browser is one process behind all
@@ -1235,22 +1238,24 @@ void SamplePageView::_refreshSources()
 
         if (windows.empty())
         {
-            addSessionRow(row);
+            reported.push_back(entry);
             continue;
         }
 
         for (const auto& window : windows)
         {
-            auto perWindow = row;
-            perWindow.windowHandle = window.handle;
-            perWindow.windowTitle  = window.title;
+            auto perWindow = entry;
+            perWindow.report.window = window.handle;
+            perWindow.title = window.title;
 
             const auto owner = ownerOf.find(window.handle);
 
             if (owner != ownerOf.end())
             {
-                perWindow.ownerPid  = owner->second.first;
-                perWindow.ownerName = owner->second.second;
+                perWindow.report.owner = owner->second.first;
+
+                if (owner->second.second.isNotEmpty())
+                    perWindow.ownerName = owner->second.second;
             }
             else
             {
@@ -1258,73 +1263,59 @@ void SamplePageView::_refreshSources()
                 GetWindowThreadProcessId((HWND) (uintptr_t) window.handle, &ownerPid);
 
                 if (ownerPid != 0)
-                    perWindow.ownerPid = (uint32) ownerPid;
+                    perWindow.report.owner = (uint32) ownerPid;
             }
 
-            addSessionRow(perWindow);
+            // The same program as the session? Then Record captures the window's owner, whichever
+            // of its children plays (SourceOrder.h). Either path unreadable is "not the same".
+            if (perWindow.report.owner != session.processId)
+            {
+                const auto sessionPath = pathOf(session.processId);
+                const auto ownerPath = pathOf(perWindow.report.owner);
+
+                perWindow.report.sameExecutable = sessionPath.isNotEmpty() && ownerPath.isNotEmpty()
+                                                  && sessionPath.equalsIgnoreCase(ownerPath);
+            }
+
+            reported.push_back(std::move(perWindow));
         }
     }
 
-    // One row per window. It keeps the pid it carried last refresh while that process still
-    // reports the window, with that session's volume: sessions arrive in peak order, so taking the
-    // first would swap two children's pids whenever their levels reversed, and a selection that
-    // follows the window would be re-bound under it each time. The meter and "playing" come from
-    // that pid alone, because it is the one Record captures: process loopback takes a process and
-    // its children, not a sibling, so a sibling's level on the meter would be a sound the take
-    // leaves out. The ranking still hears any of them (activityPeak), so a window does not drop
-    // down the list while its sound comes from the other process.
+    // One row per key. Sessions behind one window from the same program are one row, recorded from
+    // the window's owner; a different program on the window is a row of its own.
     {
-        std::vector<SourceOrder::Key> merged;
+        std::vector<SourceOrder::SessionReport> reports;
+        reports.reserve(reported.size());
 
-        for (const auto& row : reported)
+        for (const auto& entry : reported)
+            reports.push_back(entry.report);
+
+        for (const auto& merged : SourceOrder::mergeSessions(reports))
         {
-            const auto rowKey = SourceOrder::key(row.processId, row.windowHandle);
-
-            if (std::find(merged.begin(), merged.end(), rowKey) != merged.end())
-                continue;
-
-            merged.push_back(rowKey);
-
-            std::vector<uint32> reporters;
-            float activity = 0.0f;
-
-            for (const auto& other : reported)
-                if (SourceOrder::key(other.processId, other.windowHandle) == rowKey)
-                {
-                    reporters.push_back(other.processId);
-                    activity = jmax(activity, other.peak);
-                }
-
-            std::optional<uint32> previousPid;
-
-            for (const auto& previous : mSources)
-                if (! previous.gone && SourceOrder::key(previous.processId, previous.windowHandle) == rowKey)
-                {
-                    previousPid = previous.processId;
-                    break;
-                }
-
-            const auto bound = SourceOrder::bindPid(reporters, previousPid);
-
-            auto chosen = std::find_if(reported.begin(), reported.end(), [&](const SourceRow& other) {
-                return other.processId == bound && SourceOrder::key(other.processId, other.windowHandle) == rowKey;
+            const auto source = std::find_if(reported.begin(), reported.end(), [&](const Reported& entry) {
+                const auto& r = entry.report;
+                return merged.audioPids.front() == r.pid
+                    && merged.key == SourceOrder::key(r.window != 0 ? r.owner : r.pid, r.window,
+                                                      SourceOrder::rootOf(r.pid, r.window, r.owner, r.sameExecutable));
             });
 
-            // One pid can hold several sessions for the window: its own level is the loudest of them.
-            auto merge = *chosen;
-            merge.peak = 0.0f;
-            merge.isPlaying = false;
+            SourceRow row;
+            row.processId       = merged.root;
+            row.audioPids       = merged.audioPids;
+            row.volume          = merged.volume;
+            row.peak            = merged.peak;
+            row.isPlaying       = merged.playing;
+            row.hasAudioSession = true;
+            row.windowHandle    = merged.key.windowHandle;
+            row.ownerPid        = merged.key.ownerPid;
+            row.windowTitle     = source->title;
+            row.ownerName       = source->ownerName;
 
-            for (const auto& other : reported)
-                if (other.processId == bound && SourceOrder::key(other.processId, other.windowHandle) == rowKey)
-                {
-                    merge.peak = jmax(merge.peak, other.peak);
-                    merge.isPlaying |= other.isPlaying;
-                }
-
-            merge.activityPeak = activity;
-            merge.hasAudioSession = true;
-            found.push_back(std::move(merge));
+            // Described by the process that is recorded: the owner when it stands in for its
+            // child, the session's own otherwise.
+            row.name = merged.root == merged.key.ownerPid && merged.key.windowHandle != 0 ? source->ownerName
+                                                                                          : source->sessionName;
+            found.push_back(std::move(row));
         }
     }
 
@@ -1334,8 +1325,13 @@ void SamplePageView::_refreshSources()
     // and the old list could not express it at all.
     for (const auto& window : desktop)
     {
+        // Only a row recorded from the owner covers the owner's window. A different program's
+        // session mapped onto it (a helper whose window search climbs to explorer.exe) does not:
+        // the owner's window stays listed, silent, as it was before.
+        const auto windowKey = SourceOrder::key(window.processId, window.handle, window.processId);
+
         const auto covered = std::any_of(found.begin(), found.end(), [&](const SourceRow& row) {
-            return row.windowHandle == window.handle;
+            return _keyOf(row) == windowKey;
         });
 
         if (covered)
@@ -1356,23 +1352,23 @@ void SamplePageView::_refreshSources()
     // Carry each row's meter position and its sound history over from the last enumeration.
     // Without the first every refresh would restart the level from zero and the bar would tick
     // rather than move; without the second a pause between notes would move the row. Matched by
-    // SourceOrder::key, which is the window whichever pid reported it: a browser tab starting to
-    // play moves its window from the owner's pid to the audio child's, and it is the same row.
+    // SourceOrder::key: a browser tab starting to play, or one audio child replacing another,
+    // changes none of owner, window or root, so it is the same row.
     const auto now = Time::getMillisecondCounter();
 
     for (auto& row : found)
     {
-        const auto rowKey = SourceOrder::key(row.processId, row.windowHandle);
+        const auto rowKey = _keyOf(row);
 
         for (const auto& previous : mSources)
-            if (! previous.gone && SourceOrder::key(previous.processId, previous.windowHandle) == rowKey)
+            if (! previous.gone && _keyOf(previous) == rowKey)
             {
                 row.shownPeak = previous.shownPeak;
                 row.hearing   = previous.hearing;
                 break;
             }
 
-        row.hearing = SourceOrder::hear(row.hearing, jmax(row.peak, row.activityPeak) > 0.0001f, now);
+        row.hearing = SourceOrder::hear(row.hearing, row.peak > 0.0001f, now);
     }
 
     // Audible first, then the rest by name, with each row kept where it was wherever it can be:
@@ -1391,7 +1387,7 @@ void SamplePageView::_refreshSources()
 
     for (const auto& row : mSources)
         if (! row.gone)
-            previousOrder.push_back(SourceOrder::key(row.processId, row.windowHandle));
+            previousOrder.push_back(_keyOf(row));
 
     // The pointer is on the list, scrollbar included. The ranking below is the same either way;
     // what changes is whether the visible rows follow it. See _applySourceFilter.
@@ -1433,7 +1429,7 @@ void SamplePageView::_applySourceFilter(bool hold)
 
     for (const auto& row : mSources)
     {
-        rowKeys.push_back(SourceOrder::key(row.processId, row.windowHandle));
+        rowKeys.push_back(_keyOf(row));
 
         // The selection always survives the filter. Typing to find the next thing to record
         // should not silently drop what is already armed, or worse, what is being recorded.
@@ -1463,8 +1459,9 @@ void SamplePageView::_applySourceFilter(bool hold)
             placeholder = mShownRows[position];
         else
         {
-            placeholder.processId = slot.first;
-            placeholder.windowHandle = slot.second;
+            placeholder.ownerPid = slot.ownerPid;
+            placeholder.windowHandle = slot.windowHandle;
+            placeholder.processId = slot.root;
         }
 
         placeholder.gone = true;
@@ -1486,7 +1483,7 @@ void SamplePageView::_applySourceFilter(bool hold)
     identities.reserve(shown.size());
 
     for (const auto index : shown)
-        identities.push_back(SourceOrder::key(mSources[index].processId, mSources[index].windowHandle));
+        identities.push_back(_keyOf(mSources[index]));
 
     const auto changedShape = identities != mShownIdentities;
 
@@ -1525,6 +1522,11 @@ void SamplePageView::_applySourceFilter(bool hold)
 
     if (! lost)
     {
+        // The pick resolves again (the same window came back). Take the notice down only if it is
+        // still what the status says; a newer message is never overwritten.
+        if (mLostSelectionNoted)
+            _clearClosedNotice();
+
         mLostSelectionNoted = false;
     }
     else if (! mLostSelectionNoted)
@@ -1534,7 +1536,7 @@ void SamplePageView::_applySourceFilter(bool hold)
         mLostSelectionNoted = true;
 
         if (! (mRecorder != nullptr && mRecorder->isRecording()))
-            mStatusText = "The window you picked closed. Pick another.";
+            mStatusText = closedNotice;
     }
 
     _updateEnablements();
@@ -1586,7 +1588,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
 
     const auto isEverything = row == 0;
     const auto chosen = isEverything
-                          ? mSelectedPid == everythingPid
+                          ? mPick == Pick::everything
                           : _isSelected(_shownSource(row - 1));
 
     const auto fullRow = juce::Rectangle<int>(0, 0, width, height);
@@ -1709,9 +1711,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
 
     if (row == 0)
     {
-        mSelectedPid = everythingPid;
-        mSelectedWindow = 0;
-        mSelectedOwnerPid = 0;
+        mPick = Pick::everything;
         mStatusText = _inHost() ? "Ready to record everything except " + mHostName + ". The source will be a guess."
                                 : String("Ready to record everything. The source will be a guess.");
     }
@@ -1726,9 +1726,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
             return;
         }
 
-        mSelectedPid = picked.processId;
-        mSelectedWindow = picked.windowHandle;
-        mSelectedOwnerPid = picked.ownerPid;
+        _pick(picked);
 
         // Say the window back, because on a row that is one of several it is the only part
         // that identifies what was picked.
@@ -1753,38 +1751,51 @@ const SamplePageView::SourceRow& SamplePageView::_shownSource(int inListRow) con
 
 const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
 {
-    // By display identity, not by pid: the window that was chosen is the one recorded. A
-    // closed window resolves to nothing, never to another window of the same application, and
-    // whatever pid is reporting the window now is the one the row carries.
+    // By key, not by pid: the row that was chosen is the one recorded. A closed window resolves to
+    // nothing, never to another window of the same application, and a window handle that comes
+    // back under another owner is another key.
+    if (mPick != Pick::row)
+        return nullptr;
+
     std::vector<SourceOrder::Key> keys;
-    std::vector<uint32> owners;
     std::vector<bool> isGone;
 
     for (const auto& source : mSources)
     {
-        keys.push_back(SourceOrder::key(source.processId, source.windowHandle));
-        owners.push_back(source.ownerPid);
+        keys.push_back(_keyOf(source));
         isGone.push_back(source.gone);
     }
 
-    const auto index = SourceOrder::resolve(keys, owners, isGone, _selectionKey(), mSelectedOwnerPid);
+    const auto index = SourceOrder::resolve(keys, isGone, mSelectedKey);
     return index == SourceOrder::none ? nullptr : &mSources[index];
 }
 
-SourceOrder::Key SamplePageView::_selectionKey() const
+SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
 {
-    return SourceOrder::key(mSelectedPid, mSelectedWindow);
+    return SourceOrder::key(inRow.ownerPid, inRow.windowHandle, inRow.processId);
 }
 
 bool SamplePageView::_isSelected(const SourceRow& inRow) const
 {
-    return SourceOrder::key(inRow.processId, inRow.windowHandle) == _selectionKey()
-        && inRow.ownerPid == mSelectedOwnerPid;
+    return mPick == Pick::row && _keyOf(inRow) == mSelectedKey;
+}
+
+void SamplePageView::_pick(const SourceRow& inRow)
+{
+    mPick = Pick::row;
+    mSelectedKey = _keyOf(inRow);
+    _clearClosedNotice();
+}
+
+void SamplePageView::_clearClosedNotice()
+{
+    if (mStatusText == closedNotice)
+        mStatusText = {};
 }
 
 bool SamplePageView::_selectionLost() const
 {
-    return mSelectedPid != everythingPid && mSelectedPid != nothingPid && _selectedSource() == nullptr;
+    return mPick == Pick::row && _selectedSource() == nullptr;
 }
 
 File SamplePageView::_libraryRoot() const
@@ -1796,7 +1807,7 @@ void SamplePageView::_updateEnablements()
 {
     const auto recording = mRecorder != nullptr && mRecorder->isRecording();
     const auto* source = _selectedSource();
-    const auto everything = mSelectedPid == everythingPid;
+    const auto everything = mPick == Pick::everything;
 
     // Title alongside text, not instead of it. JUCE's button handler returns the component
     // title when there is one and only falls back to the button text when there is not, so
@@ -1877,12 +1888,12 @@ void SamplePageView::_toggleRecording()
         return;
     }
 
-    const auto everything = mSelectedPid == everythingPid;
+    const auto everything = mPick == Pick::everything;
     const auto* source = _selectedSource();
 
     if (! everything && source == nullptr)
     {
-        mStatusText = _selectionLost() ? "The window you picked closed. Pick another."
+        mStatusText = _selectionLost() ? closedNotice
                                        : "Pick an application first.";
         repaint();
         return;
@@ -1942,6 +1953,8 @@ void SamplePageView::_toggleRecording()
     else
     {
         okstudio::capture::AudioSession session;
+        // The capture root, described as the root: its name and its image. Process loopback records
+        // it and everything it started, so that is the process the take is of.
         session.processId   = source->processId;
         session.processName = source->name;
         session.volume      = source->volume;
@@ -1949,8 +1962,8 @@ void SamplePageView::_toggleRecording()
         session.isPlaying   = source->isPlaying;
 
         // The executable path is not carried on the row, and the sidecar wants it, so it is
-        // fetched fresh here from the one session that matches. A window that holds no session
-        // matches nothing, so the process is asked directly instead.
+        // fetched fresh here from the root: from its session when it holds one, otherwise (an
+        // owner standing in for its audio child, a silent window) from the process itself.
         for (const auto& live : WasapiProcessLoopback::sessions())
             if (live.processId == source->processId)
                 session.executablePath = live.executablePath;
@@ -2022,7 +2035,14 @@ void SamplePageView::_fixSelectedVolume()
     if (source == nullptr)
         return;
 
-    if (WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f))
+    // Every process holding a session for this row, not the capture root, which may be an owner
+    // with no session of its own. All of them are reset, or the quietest would stay in the take.
+    auto allSet = ! source->audioPids.empty();
+
+    for (const auto pid : source->audioPids)
+        allSet = WasapiProcessLoopback::setSessionVolume(pid, 1.0f) && allSet;
+
+    if (allSet)
         mStatusText = "Set " + source->name + " back to full volume.";
     else
         mStatusText = "Could not change that application's volume.";
@@ -2309,7 +2329,7 @@ void SamplePageView::_syncChooserSelection()
     // identity, so a pid changing under it moves nothing, and a closed one selects nothing.
     int wanted = 0;
 
-    if (mSelectedPid == everythingPid)
+    if (mPick == Pick::everything)
         wanted = 1;
     else
         for (size_t i = 0; i < mShownSources.size(); ++i)

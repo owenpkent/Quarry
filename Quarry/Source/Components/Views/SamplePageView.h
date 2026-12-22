@@ -126,12 +126,29 @@ private:
     friend struct LibraryModel;
 
     /** One thing you can record: an application, or one window of an application showing
-        several. Two browser windows are two rows and one process. */
+        several. Two browser windows are two rows and one process. What a row is, and which
+        process it records, is described in SourceOrder.h. */
     struct SourceRow
     {
+        /** The capture root: the process Record captures, and with it everything that process
+            started. For a window whose sound comes from the same program that owns it, that is
+            the owner, whichever of its children plays; for a different program on the window, that
+            program's own pid; for a silent window, its owner. Not necessarily a process holding an
+            audio session: see `audioPids`. */
         uint32 processId = 0;
+
+        /** Every process reporting an audio session for this row, so a volume fix reaches all of
+            them. Empty for a window with no session. */
+        std::vector<uint32> audioPids;
+
+        /** Describes the capture root. */
         String name;
+
+        /** The lowest session volume of the row's audio processes, which is what is baked into
+            the take. */
         float volume = 1.0f;
+
+        /** The loudest of them. */
         float peak = 0.0f;
         bool isPlaying = false;
 
@@ -144,11 +161,6 @@ private:
             heading. Carried across refreshes so the level glides between enumerations rather
             than stepping four times a second. */
         float shownPeak = 0.0f;
-
-        /** The loudest of every process reporting this window, which can be more than `peak`
-            when a sibling of the recorded process is the one playing. The ranking hears this;
-            the meter shows `peak`, which is what Record captures. */
-        float activityPeak = 0.0f;
 
         /** Carried across refreshes like shownPeak, so a pause between notes does not move
             the row: see audibleHoldMs. */
@@ -163,8 +175,8 @@ private:
         bool oneOfSeveral = false;
 
         /** The process that owns the window, and its name; for a session with no window, the
-            session's own. Rows are grouped, ranked and banded by this, not by `processId`, which
-            is the audio process and can be a browser's child that comes and goes. */
+            session's own. Rows are grouped, ranked and banded by this. Together with the window and
+            `processId` it is the row's identity (SourceOrder::Key). */
         uint32 ownerPid = 0;
         String ownerName;
 
@@ -195,10 +207,17 @@ private:
         placeholder, and never another window of the same application. */
     const SourceRow* _selectedSource() const;
 
-    SourceOrder::Key _selectionKey() const;
+    static SourceOrder::Key _keyOf(const SourceRow& inRow);
 
-    /** This row is the chosen window: same window or windowless pid, same owner. */
+    /** This row is the chosen one: the same key, which is the same window under the same owner
+        recorded from the same root. */
     bool _isSelected(const SourceRow& inRow) const;
+
+    /** Makes this row the choice, and takes down the notice that the last pick closed. */
+    void _pick(const SourceRow& inRow);
+
+    /** Clears "The window you picked closed" if it is still what the status says. */
+    void _clearClosedNotice();
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
@@ -403,16 +422,15 @@ private:
         One per slot, replaced each refresh, so it cannot grow. */
     std::vector<SourceRow> mShownRows;
 
-    // What is chosen is a display identity (SourceOrder::key): the window when mSelectedWindow is
-    // set, whatever process reports its audio now, so mSelectedPid is not consulted for it. The
-    // pid names the choice only for a windowless session, or the everything / nothing sentinels.
-    uint32 mSelectedPid = 0xfffffffeu; // nothingPid; zero is a real pid and cannot mean "none"
-    uint64 mSelectedWindow = 0;
+    /** What is chosen: one row (mSelectedKey), the whole endpoint, or nothing yet. */
+    enum class Pick { nothing, everything, row };
 
-    /** The process that owned the chosen window when it was picked (or the session's pid for a
-        windowless one). A window handle can be reused by another application, so the handle
-        alone does not name the window that was picked. */
-    uint32 mSelectedOwnerPid = 0;
+    Pick mPick = Pick::nothing;
+
+    /** The chosen row's key (SourceOrder::key), meaningful when mPick is `row`. The owner is in it:
+        a window handle can be reused by another application, so the handle alone does not name the
+        window that was picked. */
+    SourceOrder::Key mSelectedKey;
 
     /** The "window closed" status has been given for the current choice. */
     bool mLostSelectionNoted = false;
