@@ -30,8 +30,8 @@
  */
 namespace
 {
-/** One name for every copy of Quarry.exe on the machine, wherever it is installed, so a build
-    from a checkout and the installed one are also one at a time. Per login session. */
+/** One name for every copy of Quarry.exe, wherever it is installed, so a build from a checkout
+    and the installed one are also one at a time. */
 const char* const instanceLockName = "com.okstudio.quarry.standalone";
 
 /** How long a second launch waits for a Quarry that holds the lock but has no window: one that
@@ -77,6 +77,72 @@ bool showRunningInstance()
 #endif
 
 const char* const showYourselfMessage = "com.okstudio.quarry.standalone/show";
+
+/**
+ * The claim to being the one Quarry. Taken and given up on the message thread.
+ *
+ * On Windows this is a mutex in the login session's own namespace ("Local\"), not
+ * juce::InterProcessLock, which asks for a machine-wide one first: with that, a second person
+ * logged in to the same PC could not open Quarry while the first had it open, and could not be
+ * shown the first person's window either. The system gives the mutex up when the process ends,
+ * however it ends, so a crash does not lock Quarry out.
+ */
+class InstanceClaim
+{
+public:
+    InstanceClaim() = default;
+    ~InstanceClaim() { release(); }
+
+    /** True when the claim is ours, waiting up to `timeoutMs` for another copy to give it up. */
+    bool take(int timeoutMs)
+    {
+       #if JUCE_WINDOWS
+        if (owned)
+            return true;
+
+        if (handle == nullptr)
+            handle = CreateMutexW(nullptr, FALSE, (juce::String("Local\\") + instanceLockName).toWideCharPointer());
+
+        // If the system will not make one there is no telling whether another copy is running,
+        // and turning the person away from their own application is the worse mistake.
+        if (handle == nullptr)
+            return true;
+
+        const auto result = WaitForSingleObject(handle, static_cast<DWORD>(juce::jmax(0, timeoutMs)));
+        owned = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+        return owned;
+       #else
+        return lock.enter(timeoutMs);
+       #endif
+    }
+
+    void release()
+    {
+       #if JUCE_WINDOWS
+        if (handle == nullptr)
+            return;
+
+        if (owned)
+            ReleaseMutex(handle);
+
+        CloseHandle(handle);
+        handle = nullptr;
+        owned = false;
+       #else
+        lock.exit();
+       #endif
+    }
+
+private:
+   #if JUCE_WINDOWS
+    HANDLE handle = nullptr;
+    bool owned = false;
+   #else
+    juce::InterProcessLock lock { instanceLockName };
+   #endif
+
+    JUCE_DECLARE_NON_COPYABLE(InstanceClaim)
+};
 } // namespace
 
 //==============================================================================
@@ -156,11 +222,7 @@ public:
         appProperties.saveIfNeeded();
 
         // Last, so the next Quarry does not start reading the settings this one is still saving.
-        if (instanceLock != nullptr)
-        {
-            instanceLock->exit();
-            instanceLock = nullptr;
-        }
+        claim.release();
     }
 
     //==============================================================================
@@ -193,17 +255,12 @@ private:
      */
     bool claimOnlyInstance()
     {
-        instanceLock = std::make_unique<juce::InterProcessLock>(instanceLockName);
-
-        if (instanceLock->enter(0))
+        if (claim.take(0))
             return true;
 
        #if JUCE_WINDOWS
         if (showRunningInstance())
-        {
-            instanceLock = nullptr;
             return false;
-        }
        #else
         // Elsewhere the running copy is asked to come forward, and there is no telling from here
         // whether it heard.
@@ -213,11 +270,7 @@ private:
         // The lock is held and there is no window to show: the other copy is still starting, or
         // it is on its way out (the person closed it and opened it again, or an update is
         // restarting it). Wait for it to go, and take its place if it does.
-        if (instanceLock->enter(waitForOtherToLeaveMs))
-            return true;
-
-        instanceLock = nullptr;
-        return false;
+        return claim.take(waitForOtherToLeaveMs);
     }
 
     void actionListenerCallback(const juce::String& message) override
@@ -274,7 +327,7 @@ private:
     juce::ApplicationProperties appProperties;
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
     std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
-    std::unique_ptr<juce::InterProcessLock> instanceLock;
+    InstanceClaim claim;
 };
 
 // What JUCE's standalone wrapper calls to make the application, in place of its own class.
