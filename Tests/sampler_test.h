@@ -219,29 +219,34 @@ inline bool sampler_test()
         check(dateFolder(when) == "2026-11", "one folder per month");
 
         check(sampleStem(when, "chrome.exe", "(273) 18+ / Demo - YouTube - Google Chrome", "https://youtube.com/watch?v=1")
-                  == "18+ Demo 2026-11-21 1300",
-              "the stem is title, date and time to the minute");
+                  == "18+ Demo 2026-11-21 130038",
+              "the stem is title, date and time to the second");
         check(sampleStem(when, "chrome.exe", "Never Gonna Give You Up - YouTube")
-                  == "Never Gonna Give You Up - YouTube 2026-11-21 1300",
+                  == "Never Gonna Give You Up - YouTube 2026-11-21 130038",
               "a hyphen is a legal character and is kept as typed");
 
         const auto later = juce::Time(2026, 11, 20, 20, 11, 5);
-        check(sampleStem(later, "chrome.exe", "") == "Chrome 2026-12-20 2011",
+        check(sampleStem(later, "chrome.exe", "") == "Chrome 2026-12-20 201105",
               "no title falls back to the capitalised application name");
-        check(sampleStem(later, "", "") == "Take 2026-12-20 2011", "nothing known is still named");
+        check(sampleStem(later, "", "") == "Take 2026-12-20 201105", "nothing known is still named");
+
+        // Two takes of one thing inside one minute are two names without a "(2)", and in order.
+        const auto again = juce::Time(2026, 11, 20, 20, 11, 41);
+        check(sampleStem(again, "", "") == "Take 2026-12-20 201141", "a second take in the same minute has its own name");
+        check(sampleStem(later, "", "") < sampleStem(again, "", ""), "and the two sort in the order they were made");
         check(appDisplayName("chrome.exe") == "Chrome", "an application name loses .exe and is capitalised");
         check(appDisplayName("").isEmpty(), "no application name stays empty");
     }
 
     {
         // Nothing a capture writes ever replaces something already on disk.
-        const juce::StringArray taken { "Take 2026-12-20 2011", "Take 2026-12-20 2011 (2)" };
+        const juce::StringArray taken { "Take 2026-12-20 201105", "Take 2026-12-20 201105 (2)" };
         const auto isTaken = [&taken](const juce::String& s) { return taken.contains(s); };
 
-        check(uniqueStem("Take 2026-12-20 2011", isTaken) == "Take 2026-12-20 2011 (3)", "collisions count past what is taken");
-        check(uniqueStem("Other 2026-12-20 2011", isTaken) == "Other 2026-12-20 2011", "a free name is left alone");
-        check(uniqueStem("Take 2026-12-20 2011", [](const juce::String&) { return true; })
-                  .startsWith("Take 2026-12-20 2011 "),
+        check(uniqueStem("Take 2026-12-20 201105", isTaken) == "Take 2026-12-20 201105 (3)", "collisions count past what is taken");
+        check(uniqueStem("Other 2026-12-20 201105", isTaken) == "Other 2026-12-20 201105", "a free name is left alone");
+        check(uniqueStem("Take 2026-12-20 201105", [](const juce::String&) { return true; })
+                  .startsWith("Take 2026-12-20 201105 "),
               "when everything is taken it still returns a distinct name");
     }
 

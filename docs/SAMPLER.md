@@ -208,13 +208,15 @@ Samples/2026-08/Never Gonna Give You Up 2026-08-16 1430.wav
                /Never Gonna Give You Up 2026-08-16 1430.mp4   (only with picture)
 ```
 
-Stem is `<Title> <YYYY-MM-DD> <HHMM>`. The title is the media title if the page reported one,
+Stem is `<Title> <YYYY-MM-DD> <HHMMSS>`. The time is to the second so that a name is used once: to
+the minute, a take deleted and recorded again inside that minute took the first one's name, and
+anything that remembered the file by its path would then point at other audio. The title is the media title if the page reported one,
 else the window title, with the leading notification count and any trailing segment that names
 the application or (when the URL is known) the site taken off, so
 `(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. It keeps its case, spaces and Unicode letters; only
 characters a file name cannot hold (`<>:"/\|?*` and control characters) become spaces, and it is
 capped at 60 characters on a word boundary. With no title the stem starts with the
-capitalised application name (`Chrome 2026-12-20 2011`), and with nothing known at all, `Take`.
+capitalised application name (`Chrome 2026-12-20 201105`), and with nothing known at all, `Take`.
 Collisions are resolved with ` (2)`, ` (3)`. Existing files are never renamed, and the library
 browser walks folders, so older captures in `Samples/2026-08/2026-08-16/` with the
 `143052-chrome-...` style names still list. The library row and the status line show the tidied

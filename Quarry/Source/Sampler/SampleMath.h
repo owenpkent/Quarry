@@ -533,12 +533,15 @@ inline juce::String dateFolder(juce::Time when)
 }
 
 /**
- * The filename, without extension: "18+ Demo 2026-11-21 1300".
+ * The filename, without extension: "18+ Demo 2026-11-21 130038".
  *
- * Title first, as the person would say it, then the date and the time to the minute so a
- * folder still sorts by name within a title. The title keeps its case and spaces. With no
+ * Title first, as the person would say it, then the date and the time so a folder still sorts
+ * by name within a title. The time is to the second, not the minute, so that a name is used
+ * once: to the minute, a take deleted and recorded again within that minute got the first
+ * one's name, and anything that had remembered the file by its path (a library catalog, a
+ * project) would then be pointing at other audio. The title keeps its case and spaces. With no
  * title the application's name stands in, capitalised and without ".exe" ("Chrome 2026-12-20
- * 2011"), and with nothing known at all the name starts "Take".
+ * 201105"), and with nothing known at all the name starts "Take".
  */
 inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
                                const juce::String& url = {})
@@ -551,7 +554,7 @@ inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, 
     if (name.isEmpty())
         name = "Take";
 
-    return name + " " + when.formatted("%Y-%m-%d %H%M");
+    return name + " " + when.formatted("%Y-%m-%d %H%M%S");
 }
 
 /** `stem`, or `stem (2)`, or the first number after that which is not taken. Nothing a
