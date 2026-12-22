@@ -699,7 +699,14 @@ void QuarryMainView::_showSamplePage(bool inShouldShow)
 
 void QuarryMainView::paint(Graphics& g)
 {
-    g.drawImageAt(mBackgroundImage, 0, 0);
+    // The image is the size of Transcribe's window. The Sample page can be wider, and there the
+    // image is stretched across rather than left to end part way: it is a soft gradient with
+    // nothing in it to distort. At Transcribe's width or under, it is drawn as it always was.
+    if (getWidth() > mBackgroundImage.getWidth())
+        g.drawImage(mBackgroundImage, 0, 0, getWidth(), mBackgroundImage.getHeight(), 0, 0,
+                    mBackgroundImage.getWidth(), mBackgroundImage.getHeight());
+    else
+        g.drawImageAt(mBackgroundImage, 0, 0);
 
     // The wordmark used to be baked into background.png, which is why renaming
     // the project never changed it. Drawn as text it follows the product name.
