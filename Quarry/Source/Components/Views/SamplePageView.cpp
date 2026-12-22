@@ -36,6 +36,23 @@ namespace
 constexpr int rowHeight = 34; // The line's minimum hit target. Nothing here is smaller.
 constexpr int buttonHeight = 36;
 
+/** A list that moves about one row per wheel notch. JUCE scrolls 14 steps per unit of wheel
+    and a Windows notch is 0.23 of a unit, so with its step of one row height a notch jumped
+    more than three rows. ListBox puts that step back on every resize, so it is set after. */
+class OneRowWheelList : public ListBox
+{
+public:
+    using ListBox::ListBox;
+
+    void resized() override
+    {
+        ListBox::resized();
+
+        if (auto* viewport = getViewport())
+            viewport->setSingleStepSizes(20, jmax(1, getRowHeight() / 3));
+    }
+};
+
 /** The "with picture" switch, in the rail above the meter and in the narrow window under the
     chooser. The line's minimum hit target, like every other row. */
 constexpr int pictureButtonHeight = 34;
@@ -176,7 +193,7 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     if (mHostName.isEmpty())
         mHostName = "this host";
 
-    mSourceList = std::make_unique<ListBox>("Sources", this);
+    mSourceList = std::make_unique<OneRowWheelList>("Sources", this);
     mSourceList->setRowHeight(rowHeight);
     mSourceList->setColour(ListBox::backgroundColourId, PANEL_BOT);
     mSourceList->setColour(ListBox::outlineColourId, Colours::transparentBlack);
@@ -256,7 +273,7 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     // The library: everything captured so far, read back off its own sidecars.
     mLibraryModel = std::make_unique<LibraryModel>(*this);
 
-    mLibraryList = std::make_unique<ListBox>("Library", mLibraryModel.get());
+    mLibraryList = std::make_unique<OneRowWheelList>("Library", mLibraryModel.get());
     mLibraryList->setRowHeight(rowHeight);
     mLibraryList->setColour(ListBox::backgroundColourId, PANEL_BOT);
     mLibraryList->setColour(ListBox::outlineColourId, Colours::transparentBlack);

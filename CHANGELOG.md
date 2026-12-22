@@ -28,6 +28,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   be picked. The list re-ranks once, when the pointer leaves it. Closing the window you picked
   disables Record once the list has refreshed, instead of moving the recording to another
   window of the same application; pick again, or the window comes back.
+- The Sample page's two lists scroll about one row per mouse wheel notch. JUCE's default
+  step jumped more than three rows a notch, which made it hard to stop on the row you
+  wanted.
 
 ### Changed
 
