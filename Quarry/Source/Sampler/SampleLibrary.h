@@ -69,6 +69,17 @@ public:
     static std::vector<LibraryEntry> filter(const std::vector<LibraryEntry>& entries,
                                             const juce::String& query);
 
+    /** The text a search runs over, from an entry's other fields. Public so a view that changes
+        an entry's tags can rebuild it, rather than keeping its own idea of what is searched. */
+    static juce::String searchTextFor(const LibraryEntry& entry);
+
+    /** Puts one tag on a take or takes it off, in the take's sidecar, and changes nothing else
+        in it. The change is made to the tags the file holds now, read afresh, so a caller whose
+        entry is out of date cannot write away a tag it has not seen; `tagsAfter` is what the
+        file then holds. Written through a temporary file beside it. Returns false with the
+        sidecar untouched if it is missing, unreadable or not a JSON object. Never creates one. */
+    static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter);
+
     /** Removes a capture and everything written beside it. */
     static bool remove(const LibraryEntry& entry);
 

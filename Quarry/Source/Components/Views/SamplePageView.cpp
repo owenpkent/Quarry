@@ -240,6 +240,9 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mLibraryView->onTranscribe = [this](const quarry::sampler::LibraryEntry&) { _openSelectedInTranscribe(); };
     mLibraryView->onReveal = [this](const quarry::sampler::LibraryEntry&) { _revealSelected(); };
     mLibraryView->onDelete = [this](const quarry::sampler::LibraryEntry&) { _deleteSelected(); };
+    mLibraryView->onTagToggled = [this](const quarry::sampler::LibraryEntry& before, const String& name, bool on) {
+        _saveTag(before, name, on);
+    };
     addAndMakeVisible(*mLibraryView);
 
     mLinkBox = std::make_unique<TextEditor>("Link");
@@ -1973,6 +1976,33 @@ void SamplePageView::_deleteSelected()
 
     _rescanLibrary();
     repaint();
+}
+
+void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn)
+{
+    StringArray onDisk;
+
+    // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
+    // view has already shown the change, so there is nothing to wait for and nothing to hide.
+    if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk))
+    {
+        // The sidecar is untouched, so what is on disk is what the take had before. Put the view
+        // back to it rather than leave a tag on screen that a rescan would take away.
+        mLibraryView->setTags(inBefore.audioFile, inBefore.tags);
+        mStatusText = "Could not save the tags for " + inBefore.displayName() + ".";
+        repaint();
+        return;
+    }
+
+    // The file is the record. It can hold a tag the view had not seen (the view's copy is from the
+    // last scan), and then what the view guessed is not what is there.
+    if (onDisk != quarry::sampler::taketags::toggled(inBefore.tags, inName))
+        mLibraryView->setTags(inBefore.audioFile, onDisk);
+
+    // A scan that is running may have read this sidecar before the write, and would then put the
+    // old tags back when it lands. Another once it finishes reads the new ones.
+    if (mScanRunning.load())
+        mRescanAgain.store(true);
 }
 
 void SamplePageView::_chooseFolder()

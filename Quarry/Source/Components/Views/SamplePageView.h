@@ -302,6 +302,7 @@ private:
     void _openSelectedInTranscribe();
     void _revealSelected();
     void _deleteSelected();
+    void _saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn);
     const quarry::sampler::LibraryEntry* _selectedEntry() const;
 
     std::unique_ptr<TextButton> mCapturesButton;

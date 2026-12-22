@@ -334,7 +334,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request
   "classification": null,             // reserved, see below
-  "tags": []                          // user tags from the browser
+  "tags": []                          // Keeper, Loop, Vocal, Drums, Idea; any other name is kept
 }
 ```
 
@@ -380,7 +380,7 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   background thread and published back to the message thread. The design and the reasons are
   in [design/library-browser.md](design/library-browser.md); in short:
 
-  - **A navigation panel** on the left with three tabs. DATE lists All takes, Today,
+  - **A navigation panel** on the left with four tabs. DATE lists All takes, Today,
     Yesterday and Last 7 days, then a tree of year, month and day that folds (only places that
     hold takes are listed). NAME lists every distinct title, A to Z. FROM lists every site or
     application, busiest first, then With video and Sound only. Each row has its count.
@@ -398,7 +398,16 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     waveform of the whole take (peaks read off the message thread), ALL N TAKES OF THIS when
     several share a title, and TRANSCRIBE, SHOW IN FOLDER and DELETE (to the recycle bin).
     TRANSCRIBE hands the file to the other page and is the entire reason for living inside
-    Quarry. Below 700 px the pane goes and the three buttons sit under the list.
+    Quarry. Below 700 px the pane goes and the buttons sit under the list.
+  - **Tags.** Five coloured tags, Keeper, Loop, Vocal, Drums and Idea, ticked with pills under
+    the picked take's waveform (or the TAGS button under the list when the pane is gone), shown
+    as a dot per tag in each row. They are written straight into the sidecar's `tags` array,
+    replacing only that property through a temporary file in the same folder, so everything
+    else in the sidecar survives and a scan never reads half a file. A tick is applied to the
+    tags the file holds at that moment, not to the list on screen, so a view that is out of
+    date cannot write away a tag it has not seen. A name in a sidecar that
+    is not one of the five is kept and shown in a neutral colour. A fourth tab, TAGS, lists
+    them with counts, and the TAGS chip filters to takes that have every tag ticked.
   - **A new take** lands selected and tagged NEW, with the search, filters and sort reset and
     the list showing Today, so it cannot arrive hidden.
 

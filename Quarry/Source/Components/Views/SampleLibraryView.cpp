@@ -31,6 +31,16 @@ constexpr int thumbWidth = 50;
 constexpr int thumbHeight = 28;
 constexpr int lengthWidth = 56;
 
+/** What the picked take's pane gives its title (two lines) and its waveform. */
+constexpr int titleHeight = 38;
+constexpr int waveHeight = 36;
+
+constexpr int dotSize = 8;
+constexpr int dotGap = 4;
+constexpr int maxRowDots = 6;
+constexpr int pillHeight = 26;
+constexpr int pillGap = 6;
+
 /** Where a fold arrow sits: the left 34 px of a year or month row, after its indent. */
 constexpr int foldZoneWidth = 34;
 constexpr int monthIndent = 14;
@@ -58,6 +68,8 @@ constexpr juce::int64 maxPictureBytes = 64 * 1024 * 1024;
 constexpr int menuNothing = 1;
 constexpr int menuRecentBase = 100;
 constexpr int menuWordBase = 200;
+constexpr int menuClearTags = 2;
+constexpr int menuTagBase = 300;
 
 /** A middle dot, built from its UTF-8 bytes so no non-ASCII literal sits in a narrow string. */
 String dotSeparator()
@@ -107,6 +119,29 @@ String sortMenuText(browse::Sort inSort)
     }
 
     return "Newest";
+}
+
+/** A tag's colour: its own when it is one of the five, the dim text colour for any other. */
+Colour tagColour(const String& inName)
+{
+    namespace tt = quarry::sampler::taketags;
+
+    if (const auto index = tt::knownIndex(inName); index >= 0)
+        return Colour((uint32) (0xff000000u | tt::knownTags()[(size_t) index].rgb));
+
+    return TEXT_DIM;
+}
+
+/** The text on a filled pill of this colour: the page's near black or its main text, whichever
+    reads better on it (checked at 4.5:1 for all five in Tests/take_tags_test.h). */
+Colour textOnTag(const String& inName)
+{
+    namespace tt = quarry::sampler::taketags;
+
+    const auto colour = tagColour(inName);
+    const auto rgb = colour.getARGB() & 0x00ffffffu;
+
+    return tt::darkTextOn(rgb) ? VOID_BG : TEXT_MAIN;
 }
 
 /** A glyph that says "sound" without having analysed anything: nine bars of fixed, varied
@@ -222,6 +257,10 @@ SampleLibraryView::SampleLibraryView() : mImagePool(1), mPeaksPool(1)
     mWordsButton.onClick = [this]() { _showWordsMenu(); };
     addAndMakeVisible(mWordsButton);
 
+    style(mTagsButton, "Tag filter", "Show only takes with the tags you tick");
+    mTagsButton.onClick = [this]() { _showTagFilterMenu(); };
+    addAndMakeVisible(mTagsButton);
+
     style(mVideoButton, "Only takes with a picture", "Show only takes that have a picture");
     mVideoButton.setClickingTogglesState(true);
     mVideoButton.onClick = [this]() {
@@ -237,10 +276,10 @@ SampleLibraryView::SampleLibraryView() : mImagePool(1), mPeaksPool(1)
 
     //==========================================================================
     // The navigation panel.
-    const char* const tabNames[3] = { "DATE", "NAME", "FROM" };
-    const Tab tabs[3] = { Tab::date, Tab::name, Tab::from };
+    const char* const tabNames[numTabs] = { "DATE", "NAME", "FROM", "TAGS" };
+    const Tab tabs[numTabs] = { Tab::date, Tab::name, Tab::from, Tab::tags };
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < numTabs; ++i)
     {
         auto& button = mTabButtons[i];
 
@@ -248,7 +287,7 @@ SampleLibraryView::SampleLibraryView() : mImagePool(1), mPeaksPool(1)
         style(button, String("Browse by ") + tabNames[i], String("Browse by ") + String(tabNames[i]).toLowerCase());
         button.setClickingTogglesState(true);
         button.setRadioGroupId(7201);
-        button.setConnectedEdges((i > 0 ? Button::ConnectedOnLeft : 0) | (i < 2 ? Button::ConnectedOnRight : 0));
+        button.setConnectedEdges((i > 0 ? Button::ConnectedOnLeft : 0) | (i < numTabs - 1 ? Button::ConnectedOnRight : 0));
         button.setToggleState(tabs[i] == mTab, dontSendNotification);
         button.onClick = [this, tab = tabs[i]]() { _setTab(tab); };
         addAndMakeVisible(button);
@@ -353,6 +392,12 @@ SampleLibraryView::SampleLibraryView() : mImagePool(1), mPeaksPool(1)
     };
     addAndMakeVisible(mDeleteButton);
 
+    mTakeTagsButton.setColour(TextButton::buttonColourId, CONTROL_BG);
+    mTakeTagsButton.setColour(TextButton::textColourOffId, TEXT_MAIN);
+    mTakeTagsButton.setTitle("Tags for this take");
+    mTakeTagsButton.onClick = [this]() { _showTakeTagsMenu(); };
+    addChildComponent(mTakeTagsButton);
+
     _rebuildNav();
     _rebuildList(Scroll::top);
 }
@@ -456,6 +501,16 @@ bool SampleLibraryView::isTakeDragSource(const Component* source) const
     return source != nullptr && source == &mTakeList;
 }
 
+void SampleLibraryView::setTags(const File& audioFile, const StringArray& tags)
+{
+    for (int i = 0; i < (int) mEntries.size(); ++i)
+        if (mEntries[(size_t) i].audioFile == audioFile)
+        {
+            _applyTags(i, tags);
+            return;
+        }
+}
+
 //==============================================================================
 // Layout.
 
@@ -464,26 +519,30 @@ void SampleLibraryView::resized()
     auto area = getLocalBounds();
     mWide = getWidth() >= wideThreshold;
 
-    // The search row: the box takes what the three buttons leave.
+    // The search row: the box takes what the four buttons leave.
     auto top = area.removeFromTop(hitHeight);
     mLengthButton.setBounds(top.removeFromRight(130));
     top.removeFromRight(6);
     mVideoButton.setBounds(top.removeFromRight(80));
+    top.removeFromRight(6);
+    mTagsButton.setBounds(top.removeFromRight(88));
     top.removeFromRight(6);
     mWordsButton.setBounds(top.removeFromRight(90));
     top.removeFromRight(paneGap);
     mSearch.setBounds(top);
     area.removeFromTop(paneGap);
 
-    // The navigation panel: three tabs, then its list.
+    // The navigation panel: four tabs, then its list.
     auto nav = area.removeFromLeft(navWidth);
     area.removeFromLeft(paneGap);
 
     auto tabs = nav.removeFromTop(hitHeight);
-    const auto tabWidth = tabs.getWidth() / 3;
-    mTabButtons[0].setBounds(tabs.removeFromLeft(tabWidth));
-    mTabButtons[1].setBounds(tabs.removeFromLeft(tabWidth));
-    mTabButtons[2].setBounds(tabs);
+    const auto tabWidth = tabs.getWidth() / numTabs;
+
+    for (int i = 0; i < numTabs - 1; ++i)
+        mTabButtons[i].setBounds(tabs.removeFromLeft(tabWidth));
+
+    mTabButtons[numTabs - 1].setBounds(tabs);
 
     nav.removeFromTop(4);
     mNavBounds = nav;
@@ -499,14 +558,17 @@ void SampleLibraryView::resized()
     }
     else
     {
-        // Without the pane the three buttons go where the page's footer had them.
+        // Without the pane the buttons go where the page's footer had them, with TAGS beside them
+        // because the pills are on the pane that is not there.
         auto row = area.removeFromBottom(hitHeight);
         area.removeFromBottom(6);
 
-        const auto third = (row.getWidth() - 12) / 3;
-        mTranscribeButton.setBounds(row.removeFromLeft(third));
+        const auto quarter = (row.getWidth() - 18) / 4;
+        mTranscribeButton.setBounds(row.removeFromLeft(quarter));
         row.removeFromLeft(6);
-        mRevealButton.setBounds(row.removeFromLeft(third));
+        mRevealButton.setBounds(row.removeFromLeft(quarter));
+        row.removeFromLeft(6);
+        mTakeTagsButton.setBounds(row.removeFromLeft(quarter));
         row.removeFromLeft(6);
         mDeleteButton.setBounds(row);
     }
@@ -535,9 +597,11 @@ void SampleLibraryView::resized()
         pane.removeFromBottom(8);
 
         // What is left is shared out from the top. The picture is the part that gives way in a
-        // short window, and goes altogether before it becomes a sliver; the text and the
-        // waveform say more in less room.
-        constexpr int textAndWave = 56 + 16 + 16 + 8 + 44;
+        // short window, and goes altogether before it becomes a sliver; the text, the waveform
+        // and the pills say more in less room. The pills are two 34 px lines (the most they
+        // wrap to), always reserved, so the layout does not move with the take; they are paid for
+        // by a two line title and a shorter waveform.
+        constexpr int textAndWave = titleHeight + 16 + 16 + 8 + waveHeight + 8 + 2 * hitHeight;
         auto pictureHeight = jmin(96, pane.getHeight() - textAndWave - 8);
 
         if (pictureHeight < 40)
@@ -548,15 +612,17 @@ void SampleLibraryView::resized()
         if (pictureHeight > 0)
             pane.removeFromTop(8);
 
-        mDetailTitle = pane.removeFromTop(56);
+        mDetailTitle = pane.removeFromTop(titleHeight);
         mDetailWhen = pane.removeFromTop(16);
         mDetailFrom = pane.removeFromTop(16);
         pane.removeFromTop(8);
-        mDetailWave = pane.removeFromTop(44);
+        mDetailWave = pane.removeFromTop(waveHeight);
+        pane.removeFromTop(8);
+        mDetailTags = pane.removeFromTop(2 * hitHeight);
     }
     else
     {
-        mDetailPicture = mDetailTitle = mDetailWhen = mDetailFrom = mDetailWave = {};
+        mDetailPicture = mDetailTitle = mDetailWhen = mDetailFrom = mDetailWave = mDetailTags = {};
     }
 
     _updateButtons();
@@ -681,7 +747,26 @@ void SampleLibraryView::_paintNavRow(Graphics& g, int inRow, int inWidth, int in
 
     text.removeFromLeft(labelX);
 
-    g.setColour(TEXT_MAIN);
+    // An empty tag is still a place to go (it is how a tag with nothing under it is found to be
+    // empty), so it is drawn quieter and not removed.
+    const auto empty = row.tagDot && row.count == 0;
+
+    if (row.tagDot)
+    {
+        const auto dot = juce::Rectangle<float>((float) text.getX(), (float) inHeight * 0.5f - dotSize * 0.5f,
+                                                (float) dotSize, (float) dotSize);
+
+        g.setColour(empty ? row.dotColour.withAlpha(0.45f) : row.dotColour);
+
+        if (row.hollowDot)
+            g.drawEllipse(dot.reduced(0.75f), 1.5f);
+        else
+            g.fillEllipse(dot);
+
+        text.removeFromLeft(dotSize + 8);
+    }
+
+    g.setColour(empty ? TEXT_DIM : TEXT_MAIN);
     g.setFont(UIDefines::ROW_TITLE_FONT());
     g.drawText(row.label, text, Justification::centredLeft, true);
 }
@@ -743,6 +828,21 @@ void SampleLibraryView::_paintTakeRow(Graphics& g, int inRow, int inWidth, int i
     g.setFont(UIDefines::ROW_META_FONT());
     g.drawText(info.length, text.removeFromRight(lengthWidth), Justification::centredRight, false);
     text.removeFromRight(8);
+
+    // A dot per tag, in the fixed tag order, just before the length. No tags, no dots and no gap.
+    if (const auto dots = jmin(entry.tags.size(), maxRowDots); dots > 0)
+    {
+        const auto width = dots * dotSize + (dots - 1) * dotGap;
+        auto slot = text.removeFromRight(width);
+        text.removeFromRight(10);
+
+        for (int i = 0; i < dots; ++i)
+        {
+            g.setColour(tagColour(entry.tags[i]));
+            g.fillEllipse((float) (slot.getX() + i * (dotSize + dotGap)), (float) slot.getCentreY() - dotSize * 0.5f,
+                          (float) dotSize, (float) dotSize);
+        }
+    }
 
     auto titleRow = juce::Rectangle<int>(text.getX(), 6, text.getWidth(), 18);
     const auto metaRow = juce::Rectangle<int>(text.getX(), 24, text.getWidth(), 14);
@@ -806,7 +906,7 @@ void SampleLibraryView::_paintDetail(Graphics& g)
     // Never squeezed: with the scale pinned at 1 the text wraps or ends in an ellipsis instead.
     g.setColour(TEXT_MAIN);
     g.setFont(UIDefines::ROW_TITLE_FONT());
-    g.drawFittedText(info.title, mDetailTitle, Justification::topLeft, 3, 1.0f);
+    g.drawFittedText(info.title, mDetailTitle, Justification::topLeft, 2, 1.0f);
 
     g.setColour(TEXT_DIM);
     g.setFont(UIDefines::ROW_META_FONT());
@@ -946,6 +1046,22 @@ void SampleLibraryView::_rebuildNav()
             addFixed(browse::ScopeKind::withVideo);
             addFixed(browse::ScopeKind::soundOnly);
             break;
+
+        case Tab::tags:
+            for (const auto& group : browse::tagGroups(mEntries, mFilters))
+            {
+                NavRow row;
+                row.kind = NavRow::Kind::group;
+                row.scope = group.untagged ? Scope { browse::ScopeKind::untagged, {} }
+                                           : Scope { browse::ScopeKind::tag, group.label };
+                row.label = group.label;
+                row.count = group.count;
+                row.tagDot = true;
+                row.hollowDot = group.untagged;
+                row.dotColour = group.untagged ? TEXT_DIM : tagColour(group.label);
+                mNavRows.push_back(std::move(row));
+            }
+            break;
     }
 
     mNavList.updateContent();
@@ -969,7 +1085,25 @@ void SampleLibraryView::_rebuildList(Scroll inScroll)
     query.filters = mFilters;
     query.sort = mSort;
 
-    const auto shown = browse::apply(mEntries, query, mNow);
+    auto shown = browse::apply(mEntries, query, mNow);
+
+    // A new place to look, search, filter or order ends the hold on a take whose tag change moved
+    // it out of view; a rescan or the tag change itself (both Scroll::keep) does not.
+    if (inScroll != Scroll::keep)
+        mPinnedFile = File();
+
+    if (mPinnedFile != File())
+    {
+        for (int i = 0; i < (int) mEntries.size(); ++i)
+            if (mEntries[(size_t) i].audioFile == mPinnedFile)
+            {
+                // Put back where it was in the list, so it does not jump as it stays.
+                if (std::find(shown.begin(), shown.end(), i) == shown.end())
+                    shown.insert(shown.begin() + jlimit(0, (int) shown.size(), previousRow), i);
+
+                break;
+            }
+    }
 
     mBanded = mSort == browse::Sort::newest || mSort == browse::Sort::oldest;
 
@@ -1127,7 +1261,7 @@ void SampleLibraryView::_setTab(Tab inTab)
 {
     mTab = inTab;
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < numTabs; ++i)
         mTabButtons[i].setToggleState(i == (int) inTab, dontSendNotification);
 
     _rebuildNav();
@@ -1138,6 +1272,9 @@ void SampleLibraryView::_syncFilterControls()
 {
     mVideoButton.setToggleState(mFilters.videoOnly, dontSendNotification);
     mLengthButton.setButtonText(lengthButtonText(mFilters.length));
+
+    // Like LENGTH, the chip says when it is doing something: how many tags are ticked.
+    mTagsButton.setButtonText(mFilters.tags.isEmpty() ? String("TAGS") : "TAGS (" + String(mFilters.tags.size()) + ")");
 }
 
 void SampleLibraryView::_clearSearchAndFilters()
@@ -1247,6 +1384,9 @@ void SampleLibraryView::_emptyLines(String& outFirst, String& outSecond, bool& o
     if (mFilters.length != browse::LengthBand::any)
         narrowing.add("the length filter (" + lengthMenuText(mFilters.length).toLowerCase() + ")");
 
+    if (mFilters.tags.size() > 0)
+        narrowing.add("the tag filter (" + mFilters.tags.joinIntoString(", ") + ")");
+
     if (narrowing.size() > 0)
         outSecond = "Narrowed by " + narrowing.joinIntoString(", ") + ".";
 }
@@ -1273,6 +1413,7 @@ void SampleLibraryView::_updateChrome()
     mClearFiltersButton.setVisible(mFilters.any());
 
     mLengthButton.setButtonText(lengthButtonText(mFilters.length));
+    _syncFilterControls();
     mSortButton.setButtonText("SORT: " + sortMenuText(mSort).toUpperCase());
 
     String first, second;
@@ -1300,6 +1441,159 @@ void SampleLibraryView::_updateButtons()
 
     mAllOfThisButton.setButtonText("ALL " + String(same) + " TAKES OF THIS");
     mAllOfThisButton.setVisible(mWide && same > 1);
+
+    // Under the list in place of the pills, so it is there only when the pane is not.
+    mTakeTagsButton.setVisible(! mWide);
+    mTakeTagsButton.setEnabled(_canTag());
+    mTakeTagsButton.setTooltip(! have ? String("Pick a take to tag it")
+                                      : _canTag() ? String("Tag this take")
+                                                  : String("This take has no sidecar file, so it cannot be tagged"));
+
+    _rebuildPills();
+}
+
+bool SampleLibraryView::_canTag() const
+{
+    const auto* entry = selectedEntry();
+
+    // The sidecar is where tags live; a take scanned without one has nowhere to keep them. A
+    // sidecar deleted since the scan is caught by the write, which then says it failed.
+    return entry != nullptr && entry->sidecarFile != File();
+}
+
+void SampleLibraryView::_rebuildPills()
+{
+    const auto* entry = selectedEntry();
+
+    // The five, then any other tag the take carries, so an unknown tag can be taken off too.
+    StringArray names;
+
+    if (entry != nullptr)
+    {
+        for (const auto& known : quarry::sampler::taketags::knownTags())
+            names.add(known.name);
+
+        for (const auto& tag : entry->tags)
+            if (quarry::sampler::taketags::knownIndex(tag) < 0)
+                names.addIfNotAlreadyThere(tag, true);
+    }
+
+    auto same = names.size() == (int) mPills.size();
+
+    for (int i = 0; same && i < names.size(); ++i)
+        same = mPills[(size_t) i]->tagName == names[i];
+
+    if (! same)
+    {
+        // Often reached from inside one of these pills' own click handler (taking an unknown tag
+        // off removes its pill), so the old ones are hidden now and destroyed on the next turn of
+        // the message loop, after that handler has returned.
+        auto retired = std::make_shared<std::vector<std::unique_ptr<TagPill>>>(std::move(mPills));
+        mPills.clear();
+
+        for (auto& old : *retired)
+            old->setVisible(false);
+
+        MessageManager::callAsync([retired]() {});
+
+        for (const auto& name : names)
+        {
+            auto pill = std::make_unique<TagPill>(name, tagColour(name));
+            pill->onClick = [this, name]() { _toggleTag(name); };
+            addAndMakeVisible(*pill);
+            mPills.push_back(std::move(pill));
+        }
+    }
+
+    const auto canTag = _canTag();
+
+    for (auto& pill : mPills)
+    {
+        pill->on = entry != nullptr && quarry::sampler::taketags::has(entry->tags, pill->tagName);
+        pill->setEnabled(canTag);
+        pill->setTitle(pill->tagName + (pill->on ? ", on" : ", off"));
+        pill->setTooltip(! canTag ? String("This take has no sidecar file, so it cannot be tagged")
+                                  : pill->on ? "Click to take the " + pill->tagName + " tag off this take"
+                                             : "Click to tag this take " + pill->tagName);
+        pill->repaint();
+    }
+
+    _layoutPills();
+}
+
+void SampleLibraryView::_layoutPills()
+{
+    const auto font = UIDefines::ROW_META_FONT();
+
+    auto x = mDetailTags.getX();
+    auto line = 0;
+
+    for (auto& pill : mPills)
+    {
+        if (! mWide || mDetailTags.isEmpty())
+        {
+            pill->setVisible(false);
+            continue;
+        }
+
+        const auto wanted = GlyphArrangement::getStringWidthInt(font, pill->tagName) + 24;
+        const auto width = jlimit(44, jmin(100, mDetailTags.getWidth()), wanted);
+
+        if (x > mDetailTags.getX() && x + width > mDetailTags.getRight())
+        {
+            ++line;
+            x = mDetailTags.getX();
+        }
+
+        // Two lines is all the pane has room for. A take with more tags than that keeps them (the
+        // row's dots still show them); the pills that do not fit are not drawn.
+        if (line >= 2)
+        {
+            pill->setVisible(false);
+            continue;
+        }
+
+        pill->setBounds(x, mDetailTags.getY() + line * hitHeight, width, hitHeight);
+        pill->setVisible(true);
+        x += width + pillGap;
+    }
+}
+
+void SampleLibraryView::_toggleTag(const String& inName)
+{
+    const auto* entry = selectedEntry();
+
+    if (entry == nullptr || ! _canTag())
+        return;
+
+    // Copied before the change: it is what the page puts back if the write fails, and the
+    // reference above would point at the changed entry once _applyTags has run.
+    const auto before = *entry;
+    const auto after = quarry::sampler::taketags::toggled(entry->tags, inName);
+    const auto on = quarry::sampler::taketags::has(after, inName);
+
+    _applyTags(mSelectedIndex, after);
+
+    if (onTagToggled)
+        onTagToggled(before, inName, on);
+}
+
+void SampleLibraryView::_applyTags(int inIndex, const StringArray& inTags)
+{
+    if (! isPositiveAndBelow(inIndex, (int) mEntries.size()))
+        return;
+
+    auto& entry = mEntries[(size_t) inIndex];
+    entry.tags = quarry::sampler::taketags::normalise(inTags);
+    entry.searchText = quarry::sampler::SampleLibrary::searchTextFor(entry);
+
+    // The take being ticked may no longer belong in the scope or filter it is being looked at
+    // through. It is held in the list, picked, until the selection or the query changes.
+    if (entry.audioFile == mSelectedFile)
+        mPinnedFile = entry.audioFile;
+
+    _rebuildNav();
+    _rebuildList(Scroll::keep);
 }
 
 //==============================================================================
@@ -1403,6 +1697,125 @@ void SampleLibraryView::_showSortMenu()
         safe->mSort = orders[inResult - 1];
         safe->_rebuildList(Scroll::top);
     });
+}
+
+void SampleLibraryView::_showTagFilterMenu()
+{
+    namespace tt = quarry::sampler::taketags;
+
+    // The five, then any other tag in use in the library, then any ticked one that is no longer
+    // used anywhere, so a tick can always be undone.
+    StringArray names;
+
+    for (const auto& group : browse::tagGroups(mEntries, {}))
+        if (! group.untagged)
+            names.add(group.label);
+
+    for (const auto& ticked : mFilters.tags)
+        names.addIfNotAlreadyThere(ticked, true);
+
+    PopupMenu menu;
+
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem(menuTagBase + i, names[i], true, tt::has(mFilters.tags, names[i]));
+
+    if (! mFilters.tags.isEmpty())
+    {
+        menu.addSeparator();
+        menu.addItem(menuClearTags, "Clear");
+    }
+
+    Component::SafePointer<SampleLibraryView> safe(this);
+
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&mTagsButton), [safe, names](int inResult) {
+        if (safe == nullptr)
+            return;
+
+        if (inResult == menuClearTags)
+            safe->mFilters.tags.clear();
+        else if (inResult >= menuTagBase && inResult - menuTagBase < names.size())
+            safe->mFilters.tags = tt::toggled(safe->mFilters.tags, names[inResult - menuTagBase]);
+        else
+            return;
+
+        safe->_syncFilterControls();
+        safe->_rebuildNav();
+        safe->_rebuildList(Scroll::top);
+    });
+}
+
+void SampleLibraryView::_showTakeTagsMenu()
+{
+    namespace tt = quarry::sampler::taketags;
+
+    const auto* entry = selectedEntry();
+
+    if (entry == nullptr || ! _canTag())
+        return;
+
+    StringArray names;
+
+    for (const auto& known : tt::knownTags())
+        names.add(known.name);
+
+    for (const auto& tag : entry->tags)
+        if (tt::knownIndex(tag) < 0)
+            names.addIfNotAlreadyThere(tag, true);
+
+    PopupMenu menu;
+
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem(menuTagBase + i, names[i], true, tt::has(entry->tags, names[i]));
+
+    Component::SafePointer<SampleLibraryView> safe(this);
+
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&mTakeTagsButton), [safe, names](int inResult) {
+        if (safe != nullptr && inResult >= menuTagBase && inResult - menuTagBase < names.size())
+            safe->_toggleTag(names[inResult - menuTagBase]);
+    });
+}
+
+//==============================================================================
+// A pill on the picked take.
+
+SampleLibraryView::TagPill::TagPill(const String& inName, Colour inColour)
+    : Button(inName), tagName(inName), colour(inColour)
+{
+}
+
+void SampleLibraryView::TagPill::paintButton(Graphics& g, bool inOver, bool inDown)
+{
+    // The component is the full hit height; the pill is the shorter shape drawn in the middle.
+    const auto pill = getLocalBounds().toFloat().withSizeKeepingCentre((float) getWidth(), (float) pillHeight);
+    const auto radius = pill.getHeight() * 0.5f;
+    const auto fade = isEnabled() ? 1.0f : 0.4f;
+
+    if (on)
+    {
+        g.setColour((inOver || inDown ? colour.brighter(0.15f) : colour).withMultipliedAlpha(fade));
+        g.fillRoundedRectangle(pill, radius);
+
+        g.setColour(textOnTag(tagName).withMultipliedAlpha(fade));
+    }
+    else
+    {
+        if (inOver || inDown)
+        {
+            g.setColour(colour.withAlpha(0.18f * fade));
+            g.fillRoundedRectangle(pill, radius);
+        }
+
+        g.setColour(colour.withMultipliedAlpha(fade));
+        g.drawRoundedRectangle(pill.reduced(0.75f), radius, 1.5f);
+
+        g.setColour(TEXT_MAIN.withMultipliedAlpha(fade));
+    }
+
+    g.setFont(UIDefines::ROW_META_FONT());
+    g.drawText(tagName, pill.toNearestInt().reduced(8, 0), Justification::centred, true);
+
+    if (quarry::lnf::shouldShowFocus(*this))
+        quarry::lnf::focusRing(g, pill, radius, okstudio::obsidian::accentOf(*this).base);
 }
 
 //==============================================================================
@@ -1706,6 +2119,12 @@ void SampleLibraryView::TakeModel::selectedRowsChanged(int lastRowSelected)
 
     owner.mSelectedIndex = owner.mRows[(size_t) lastRowSelected].entry;
     owner.mSelectedFile = owner.mEntries[(size_t) owner.mSelectedIndex].audioFile;
+
+    // Picking another take lets go of the one that was being held in the list. It leaves at the
+    // next rebuild and not now, because rebuilding here would move the rows under the click.
+    if (owner.mSelectedFile != owner.mPinnedFile)
+        owner.mPinnedFile = File();
+
     owner._selectionChanged();
 }
 

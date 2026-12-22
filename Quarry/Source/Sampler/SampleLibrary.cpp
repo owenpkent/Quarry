@@ -4,6 +4,8 @@
 
 #include "SampleLibrary.h"
 
+#include "TakeTags.h"
+
 #include <algorithm>
 
 namespace quarry::sampler
@@ -93,19 +95,29 @@ LibraryEntry SampleLibrary::parse(const juce::File& sidecar)
     }
 
     if (const auto tags = parsed.getProperty("tags", juce::var()); tags.isArray())
+    {
         for (const auto& tag : *tags.getArray())
             entry.tags.add(tag.toString());
+
+        // Written the way the page writes them, so a hand-edited "drums" is the Drums tag.
+        entry.tags = taketags::normalise(entry.tags);
+    }
 
     // The timestamp is the one field worth falling back for: without it the browser cannot
     // order itself, and the file's own modification time is close enough to be useful.
     const auto stamped = juce::Time::fromISO8601(textOf(parsed, "capturedAt"));
     entry.capturedAt = stamped.toMilliseconds() > 0 ? stamped : sidecar.getLastModificationTime();
 
-    entry.searchText = (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " "
-                        + entry.url + " " + entry.tags.joinIntoString(" "))
-                           .toLowerCase();
+    entry.searchText = searchTextFor(entry);
 
     return entry;
+}
+
+juce::String SampleLibrary::searchTextFor(const LibraryEntry& entry)
+{
+    return (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " " + entry.url + " "
+            + entry.tags.joinIntoString(" "))
+        .toLowerCase();
 }
 
 std::vector<LibraryEntry> SampleLibrary::scan(const juce::File& root)
@@ -166,6 +178,36 @@ std::vector<LibraryEntry> SampleLibrary::filter(const std::vector<LibraryEntry>&
     }
 
     return kept;
+}
+
+bool SampleLibrary::setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter)
+{
+    // Never creates one: a take without a sidecar has nowhere to keep tags, and a file made here
+    // would be a sidecar describing nothing else about the take.
+    if (! entry.sidecarFile.existsAsFile())
+        return false;
+
+    // Read fresh, not taken from the entry: the entry is what the last scan saw, and the file may
+    // have gained properties since (a transcript, a picture finishing, another tag) that must
+    // survive this.
+    juce::StringArray after;
+    const auto rewritten = taketags::withTag(entry.sidecarFile.loadFileAsString(), name, on, after);
+
+    if (rewritten.isEmpty())
+        return false;
+
+    // Through a temporary file in the same folder, so the swap is one rename on one volume and a
+    // scan running at that moment reads the old file or the new one, never half of either.
+    juce::TemporaryFile temp(entry.sidecarFile);
+
+    if (! temp.getFile().replaceWithText(rewritten))
+        return false;
+
+    if (! temp.overwriteTargetFileWithTemporary())
+        return false;
+
+    tagsAfter = after;
+    return true;
 }
 
 bool SampleLibrary::remove(const LibraryEntry& entry)
