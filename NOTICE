@@ -32,6 +32,9 @@ Third-party components
   - ONNX Runtime (https://github.com/microsoft/onnxruntime), Copyright
     Microsoft Corporation, MIT License. Built for this project with
     ort-builder (https://github.com/olilarkin/ort-builder), MIT License.
+    The library is linked statically and carries other projects inside
+    it; they, and the licence texts they require, are under "Libraries
+    inside ONNX Runtime" at the end of this file.
   - basic-pitch (https://github.com/spotify/basic-pitch) and basic-pitch-ts
     (https://github.com/spotify/basic-pitch-ts), Copyright Spotify AB,
     Apache License, Version 2.0. The model weights in Lib/ModelData are
@@ -201,3 +204,141 @@ here. They follow verbatim, and describe that work rather than Quarry.
 DamRsn/NeuralNote, from which Quarry is forked, ships no NOTICE file (its
 repository root was checked on master), so section 4(d) obliges nothing on
 its account.
+
+Libraries inside ONNX Runtime
+-----------------------------
+
+Quarry links a static build of ONNX Runtime 1.14.1, so the libraries
+that build compiles in are part of Quarry's binary. The list below comes
+from the members of the library itself and from ONNX Runtime's own
+ThirdPartyNotices.txt at that version, which is also where the licence
+texts reproduced here are taken from.
+
+Compiled into the library:
+
+  - ONNX (https://github.com/onnx/onnx), 1.13.0, Copyright (c) Facebook,
+    Inc. and Microsoft Corporation, Apache License, Version 2.0.
+  - Abseil (https://github.com/abseil/abseil-cpp), 20220623.1, by The
+    Abseil Authors, Apache License, Version 2.0.
+  - FlatBuffers (https://github.com/google/flatbuffers), 1.12.0, by
+    Google Inc., Apache License, Version 2.0.
+  - Protocol Buffers (https://github.com/protocolbuffers/protobuf),
+    3.20.2, Copyright 2008 Google Inc., BSD-3-Clause.
+  - RE2 (https://github.com/google/re2), 2022-06-01, Copyright (c) 2009
+    The RE2 Authors, BSD-3-Clause.
+
+None of the three Apache-licensed projects ships a NOTICE file at the
+version used (their repository roots were checked at those tags), so
+section 4(d) obliges nothing on their account. The licence itself is in
+LICENSE.
+
+Header-only libraries ONNX Runtime's build draws on. They are listed
+whether or not this reduced build ends up using each one:
+
+  - Eigen (https://gitlab.com/libeigen/eigen), Mozilla Public License,
+    Version 2.0 (https://www.mozilla.org/MPL/2.0/). It is used
+    unmodified, and its source is available at the address above.
+  - Microsoft GSL (https://github.com/microsoft/GSL), Copyright (c) 2015
+    Microsoft Corporation, MIT License.
+  - SafeInt (https://github.com/dcleblanc/SafeInt), Copyright (c) 2018
+    Microsoft, MIT License.
+  - WIL (https://github.com/microsoft/wil), Copyright (c) Microsoft
+    Corporation, MIT License.
+  - date (https://github.com/HowardHinnant/date) v2.4.1, MIT License.
+      Copyright (c) 2015, 2016, 2017 Howard Hinnant
+      Copyright (c) 2016 Adrian Colomitchi
+      Copyright (c) 2017 Florian Dang
+      Copyright (c) 2017 Paul Thompson
+  - JSON for Modern C++ (https://github.com/nlohmann/json) v3.10.5,
+    Copyright (c) 2013-2022 Niels Lohmann, MIT License.
+  - Boost.Mp11 (https://github.com/boostorg/mp11), Boost Software
+    License, Version 1.0.
+
+The MIT License, for ONNX Runtime (Copyright (c) Microsoft Corporation)
+and for the MIT-licensed libraries above under the copyright lines given
+for each:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Protocol Buffers:
+
+  Copyright 2008 Google Inc.  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+      * Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+      * Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer
+  in the documentation and/or other materials provided with the
+  distribution.
+
+      * Neither the name of Google Inc. nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+  Code generated by the Protocol Buffer compiler is owned by the owner
+  of the input file used when generating it.  This code is not
+  standalone and requires a support library to be linked with it.  This
+  support library is itself covered by the above license.
+
+RE2:
+
+  Copyright (c) 2009 The RE2 Authors. All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+     * Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+      * Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer
+  in the documentation and/or other materials provided with the
+  distribution.
+    * Neither the name of Google Inc. nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -7,6 +7,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
+  statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
+  and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
+  ONNX Runtime's build draws on, and reproduces the MIT and BSD-3-Clause texts, which those
+  licences ask to travel with a binary. The installer already ships `NOTICE`, so nothing else
+  changes.
+
+### Changed
+
+- build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
+  comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
+  opened by right-click may be the only path to what it holds, while a right-click that acts
+  directly stays an optional accelerator. No code changes. `docs/ACCESSIBILITY.md` quotes the new
+  contract and marks Quarry's stricter rule (right-click never the only route) as Quarry's own
+  until it decides whether to adopt the kit's.
+- build: `ThirdParty/okstudio/data/fonts/OFL.txt` is LF on every checkout, as it is in the kit.
+  `tools/sync_okstudio.py` compares the font files byte for byte, so on a Windows clone the CRLF
+  working copy read as drift on every `--check`.
+
 ## [1.2.1] - 2026-11-24
 
 ### Fixed

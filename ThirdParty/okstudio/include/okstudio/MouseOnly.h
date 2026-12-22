@@ -4,11 +4,15 @@
 
 // The accessibility contract for the whole OK Studio line, as code.
 //
-// Every interaction must work with a single left-click, a drag, or a scroll.
+// Every interaction must work with a single left-click, a drag, or a scroll, or
+// with a single right-click that opens a menu on the control under the pointer.
 // No keyboard requirement, no double-click, no modifier keys, no fine-precision
-// gestures. Hit targets are at least minHitPx on a side. Right-click may exist
-// only as an optional accelerator (e.g. Keys' per-note latch) and every such
-// action must also be reachable left-click-only; nothing may require it.
+// gestures. Hit targets are at least minHitPx on a side, menu rows included.
+//
+// Right-click (changed 2026-12-07): a menu opened by right-click may be the only
+// path to what it holds (e.g. Groundswell's ratio menu). A right-click that acts
+// directly, with no menu, is only an optional accelerator (e.g. Keys' per-note
+// latch): that action must also be reachable without it.
 //
 // This is not a preference. Owen builds music mouse-only; it is the product.
 namespace okstudio::ui
