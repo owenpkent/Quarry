@@ -217,8 +217,9 @@ capped at 60 characters on a word boundary. With no title the stem starts with t
 capitalised application name (`Chrome 2026-12-20 2011`), and with nothing known at all, `Take`.
 Collisions are resolved with ` (2)`, ` (3)`. Existing files are never renamed, and the library
 browser walks folders, so older captures in `Samples/2026-08/2026-08-16/` with the
-`143052-chrome-...` style names still list. The library row shows the tidied window title, or
-the file name when there is none.
+`143052-chrome-...` style names still list. The library row and the status line show the tidied
+window title; with none, the application's name (`Chrome`, also for an older `201123-chrome`),
+and the file name only when neither is known.
 
 ### Why float WAV and not FLAC
 

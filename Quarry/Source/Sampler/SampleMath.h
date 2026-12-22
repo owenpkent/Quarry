@@ -517,6 +517,14 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
     return out;
 }
 
+/** An application's name as a person would write it: "chrome.exe" is "Chrome". Empty when
+    there is no name. What a take with no title is called, on disk and on its library row. */
+inline juce::String appDisplayName(const juce::String& sourceName)
+{
+    const auto name = fileSafeTitle(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+    return name.isEmpty() ? name : name.substring(0, 1).toUpperCase() + name.substring(1);
+}
+
 /** The folder a capture lands in: one per month, "2026-08". A month holds few enough files
     to browse, and the date and time are in each file's own name. */
 inline juce::String dateFolder(juce::Time when)
@@ -538,14 +546,10 @@ inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, 
     auto name = fileSafeTitle(tidyWindowTitle(title, sourceName, url));
 
     if (name.isEmpty())
-    {
-        name = fileSafeTitle(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+        name = appDisplayName(sourceName);
 
-        if (name.isNotEmpty())
-            name = name.substring(0, 1).toUpperCase() + name.substring(1);
-        else
-            name = "Take";
-    }
+    if (name.isEmpty())
+        name = "Take";
 
     return name + " " + when.formatted("%Y-%m-%d %H%M");
 }

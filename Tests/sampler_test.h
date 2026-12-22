@@ -229,6 +229,8 @@ inline bool sampler_test()
         check(sampleStem(later, "chrome.exe", "") == "Chrome 2026-12-20 2011",
               "no title falls back to the capitalised application name");
         check(sampleStem(later, "", "") == "Take 2026-12-20 2011", "nothing known is still named");
+        check(appDisplayName("chrome.exe") == "Chrome", "an application name loses .exe and is capitalised");
+        check(appDisplayName("").isEmpty(), "no application name stays empty");
     }
 
     {
