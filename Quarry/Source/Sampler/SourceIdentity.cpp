@@ -185,13 +185,27 @@ HWND asWindow(juce::uint64 handle)
     return (window != nullptr && IsWindow(window)) ? window : nullptr;
 }
 
-/** The window to describe a capture by: the one chosen, or the best guess at one. */
-WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen)
+/** The window to describe a capture by: the one chosen, or (only when none was) the best guess. */
+WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen, juce::uint32 chosenOwner)
 {
-    // A window somebody actually picked is not a guess, and stands as long as it is still
-    // open. Only when it has closed under us does this fall back to guessing.
-    if (auto* window = asWindow(chosen))
-        return { window, false };
+    // A window somebody actually picked is not a guess, and is never replaced by one. It is used
+    // while it is still a window owned by the process it had when picked, and otherwise there is
+    // no window: a sibling of the same application is another window, and so is a handle that
+    // Windows has handed to another application. Checked on every call, so a window that closes
+    // between two lookups yields nothing from the second, not a sibling's title.
+    if (chosen != 0)
+    {
+        auto* window = asWindow(chosen);
+
+        if (window == nullptr)
+            return {};
+
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+
+        return isSamePickedWindow(true, (juce::uint32) owner, chosenOwner) ? WindowChoice { window, false }
+                                                                          : WindowChoice {};
+    }
 
     auto current = (DWORD) processId;
 
@@ -490,11 +504,33 @@ std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
     return {};
 }
 
-SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle)
+WindowState windowState(juce::uint64 windowHandle)
+{
+    WindowState state;
+
+    if (auto* window = asWindow(windowHandle))
+    {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+
+        state.exists = true;
+        state.ownerPid = (juce::uint32) owner;
+    }
+
+    return state;
+}
+
+bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid)
+{
+    const auto state = windowState(windowHandle);
+    return isSamePickedWindow(state.exists, state.ownerPid, ownerPid);
+}
+
+SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle, juce::uint32 ownerPid)
 {
     SourceIdentity identity;
 
-    const auto choice = windowFor(processId, windowHandle);
+    const auto choice = windowFor(processId, windowHandle, ownerPid);
 
     if (choice.window == nullptr)
         return identity;
@@ -506,9 +542,9 @@ SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle)
     return identity;
 }
 
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
+juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle, juce::uint32 ownerPid)
 {
-    auto* window = windowFor(processId, windowHandle).window;
+    auto* window = windowFor(processId, windowHandle, ownerPid).window;
 
     if (window == nullptr)
         return {};

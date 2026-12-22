@@ -45,10 +45,13 @@ void SampleRecorder::reset()
 }
 
 juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
-                                   juce::uint64 windowHandle)
+                                   juce::uint64 windowHandle, juce::uint32 ownerPid)
 {
     if (recording.load())
         return juce::Result::fail("Already recording");
+
+    if (windowHandle != 0 && ! isWindowOwnedBy(windowHandle, ownerPid))
+        return juce::Result::fail("The window you picked closed. Pick another.");
 
     reset();
     root = libraryRoot;
@@ -63,11 +66,11 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
 
     // Asked once, at the start. The window may be showing something else by the time this
     // take ends, and what a sample records is what was playing.
-    const auto identity = identifySource(source.processId, windowHandle);
+    const auto identity = identifySource(source.processId, windowHandle, ownerPid);
     pending.source.windowTitle = identity.windowTitle;
     pending.source.url = identity.url;
 
-    sourceImage = captureWindowImage(source.processId, windowHandle);
+    sourceImage = captureWindowImage(source.processId, windowHandle, ownerPid);
 
     usingEndpoint = false;
 

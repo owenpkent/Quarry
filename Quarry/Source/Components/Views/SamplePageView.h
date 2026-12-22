@@ -211,6 +211,14 @@ private:
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
 
+    /** What to say when the pick has no row: depends on whether it is a window or a session. */
+    String _lostPickText() const;
+
+    /** Drops a window pick whose window was destroyed or taken over by another process (asked of
+        Windows), and says so once. A window that still exists but has no row (hidden, minimised
+        to the tray, another virtual desktop) keeps its pick. */
+    void _dropPickIfWindowGone();
+
     void _syncChooserSelection();
 
     /** The row at a list position, counting from zero past the "everything" row. */
@@ -273,6 +281,9 @@ private:
         refresh would shut a menu under the pointer four times a second. */
     void _rebuildChooser();
 
+    /** The pick an id in the dropdown's open menu stands for. See mChooserPicks. */
+    void _chooserPicked(int inItemId);
+
     std::unique_ptr<ListBox> mSourceList;
 
     /** Everything open is a long list, and the one you want has a name you can type. Matches
@@ -282,6 +293,15 @@ private:
     /** The same choice as the list, for the narrow window, where a list of one visible row
         and a great deal of nothing was most of what the window was. */
     std::unique_ptr<ComboBox> mSourceChooser;
+
+    /** What each dropdown item stands for, id N at index N - 1, as of the last time its items were
+        built. JUCE shows a copy of the menu and returns the id, so the id is read through this and
+        never through the current list, which a refresh may have re-ranked while the menu was open. */
+    std::vector<SourceOrder::SourcePick> mChooserPicks;
+
+    /** The list changed while the menu was open, so its items were left alone. Rebuilt at the
+        first refresh after it closes. */
+    bool mChooserStale = false;
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
@@ -411,23 +431,16 @@ private:
         One per slot, replaced each refresh, so it cannot grow. */
     std::vector<SourceRow> mShownRows;
 
-    /** What is chosen: one row (mSelectedKey), the whole endpoint, or nothing yet. */
-    enum class Pick { nothing, everything, row };
-
-    Pick mPick = Pick::nothing;
-
-    /** The chosen row's key (SourceOrder::key), meaningful when mPick is `row`. The owner is in it:
-        a window handle can be reused by another application, so the handle alone does not name the
-        window that was picked. */
-    SourceOrder::Key mSelectedKey;
+    /** What the person picked: one value (a row's key, everything, or nothing), made only by a
+        click, matched against the live rows every time it is read. The owner is in the key: a
+        window handle can be reused by another application, so the handle alone does not name the
+        window that was picked. See SourceOrder::SourcePick. */
+    SourceOrder::SourcePick mPick;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
         disappears for a refresh does not make its application silent. */
     std::map<uint32, SourceOrder::Hearing> mApplicationHearing;
-
-    /** The "window closed" status has been given for the current choice. */
-    bool mLostSelectionNoted = false;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     Rectangle<int> mHeaderBounds;

@@ -9,6 +9,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A take's window title, address, screenshot and picture now come from the window you picked,
+  or Record refuses to start. Its sound is the row's capture root, as the list shows it. (Sound is
+  recorded per application, never per window, so two windows of one application share it.)
+  What you picked is one row key (owner, window, capture root), so a window handle Windows
+  gives to another application can never be picked by mistake. Before, closing the picked window and pressing Record within a
+  quarter of a second could name the take after, and film, another window of the same
+  application, and save that window's screenshot even with the picture off; and the compact
+  dropdown could select a different window than the one clicked if the list changed while its
+  menu was open. Record now asks Windows whether the window is still there, a picked window
+  that was destroyed is dropped with a message, one that is only hidden is kept until it comes
+  back, and the dropdown no longer changes under an open menu.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries

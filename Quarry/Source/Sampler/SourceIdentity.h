@@ -108,23 +108,51 @@ juce::String executablePathOf(juce::uint32 processId);
  * window turns up, which is exactly the case the sampler exists to serve.
  *
  * `windowHandle` names which of the application's windows the take is of, as chosen from
- * windowsOfSource(). Pass 0 to let this pick, which is only ever a guess when the application
- * is showing more than one; `windowTitleIsAmbiguous` says when it was.
+ * windowsOfSource(). A chosen window is never replaced by a guess: it is used only while it is
+ * still a window owned by `ownerPid` (the process that owned it when it was picked), and
+ * otherwise the identity comes back empty. Pass 0 to let this pick, which is only ever a guess
+ * when the application is showing more than one; `windowTitleIsAmbiguous` says when it was.
+ * `ownerPid` is ignored for 0.
  *
  * Reading the URL uses UI Automation, and Chrome turns on renderer accessibility when a UIA
  * client appears. That is a real cost paid by the browser, not by us, and it is the reason
  * this is a deliberate call at the start of a take rather than something polled.
  */
-SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle = 0);
+SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle = 0,
+                              juce::uint32 ownerPid = 0);
+
+/** What Windows says about a window handle right now. */
+struct WindowState
+{
+    /** The handle is a window. */
+    bool exists = false;
+
+    /** The process that owns it. Zero when it does not exist. */
+    juce::uint32 ownerPid = 0;
+};
+
+WindowState windowState(juce::uint64 windowHandle);
+
+/** The handle still names the window that was picked: it is a window, and its owner is the one it
+    had when picked. Windows reuses handles, so existing is not enough. Pure so it can be tested. */
+inline bool isSamePickedWindow(bool windowExists, juce::uint32 currentOwner, juce::uint32 pickedOwner)
+{
+    return windowExists && currentOwner != 0 && currentOwner == pickedOwner;
+}
+
+/** windowState() and isSamePickedWindow() together. */
+bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid);
 
 /**
- * A picture of the source's window, downscaled, or a null image.
+ * A picture of the source's window, downscaled, or a null image. Same rule for a chosen window as
+ * identifySource: only that window, only while it is owned by `ownerPid`, else a null image.
  *
  * Taken when recording starts and written when it stops, because by then the window may
  * show something else entirely and the sample is a record of what was playing, not of what
  * happened to be on screen afterwards.
  */
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle = 0);
+juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle = 0,
+                               juce::uint32 ownerPid = 0);
 
 } // namespace quarry::sampler
 

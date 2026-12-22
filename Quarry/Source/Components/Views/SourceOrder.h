@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -378,6 +379,87 @@ inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& 
             return i;
 
     return none;
+}
+
+/**
+ * What the person picked, as one value, made only by an explicit click on a list row or a
+ * dropdown item and never re-derived from newer state.
+ *
+ *  - `row`: that row's key (owner, window, process recorded). A key with a window handle is a window
+ *    pick, owned by `key.ownerPid`; the audio pid is not part of it, because a browser's windows
+ *    are reported under whichever audio child plays, which changes while the window does not. The
+ *    owner is part of it because Windows reuses window handles. A key with no window handle is a
+ *    session pick: an audio session that showed no window, named by its pid.
+ *  - `everything` and `nothing`: no row.
+ */
+struct SourcePick
+{
+    enum class Kind { nothing, everything, row };
+
+    Kind kind = Kind::nothing;
+    Key key;
+
+    static SourcePick everythingPick()
+    {
+        SourcePick pick;
+        pick.kind = Kind::everything;
+        return pick;
+    }
+
+    /** What clicking a row picks. */
+    static SourcePick onRow(const Key& rowKey)
+    {
+        SourcePick pick;
+        pick.kind = Kind::row;
+        pick.key = rowKey;
+        return pick;
+    }
+
+    bool isRow() const { return kind == Kind::row; }
+    bool isWindow() const { return kind == Kind::row && key.windowHandle != 0; }
+    bool isSession() const { return kind == Kind::row && key.windowHandle == 0; }
+
+    bool operator==(const SourcePick& other) const
+    {
+        return kind == other.kind && (kind != Kind::row || key == other.key);
+    }
+
+    bool operator!=(const SourcePick& other) const { return ! (*this == other); }
+};
+
+/** The row a pick names, as an index into `rowKeys`, or `none`. */
+inline size_t resolvePick(const SourcePick& pick, const std::vector<Key>& rowKeys, const std::vector<bool>& isGone)
+{
+    return pick.isRow() ? resolve(rowKeys, isGone, pick.key) : none;
+}
+
+/**
+ * Whether a window pick has to be dropped. Only a window pick that no row matches is in question,
+ * and then Windows decides: if the handle is no longer a window, or is now owned by another
+ * process, the window the person picked is gone (and the handle is free for reuse), so the pick
+ * clears. If it still exists under its owner (hidden, minimised to the tray, on another virtual
+ * desktop) it is kept, and resolves again when the window comes back.
+ */
+inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowExists, juce::uint32 currentOwner)
+{
+    if (! pick.isWindow() || rowFound)
+        return false;
+
+    return ! windowExists || currentOwner != pick.key.ownerPid;
+}
+
+/**
+ * What a dropdown item stands for. The dropdown's items are a copy of the list at the moment its
+ * menu was built, and the id it hands back refers to that copy: `items` is that copy, id N at
+ * index N - 1. Mapped through the current list instead, a refresh that re-ranked or dropped rows
+ * while the menu was open would point the id at a different window.
+ */
+inline std::optional<SourcePick> pickForItem(const std::vector<SourcePick>& items, int itemId)
+{
+    if (itemId < 1 || (size_t) itemId > items.size())
+        return std::nullopt;
+
+    return items[(size_t) itemId - 1];
 }
 
 } // namespace SourceOrder

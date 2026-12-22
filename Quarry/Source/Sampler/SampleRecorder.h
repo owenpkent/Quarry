@@ -65,11 +65,13 @@ public:
     /** Opens `source` and begins recording into memory. `libraryRoot` is where the dated
         folders live; it is created if it is not there.
 
-        `windowHandle` is which of the application's windows this take is of, from
-        windowsOfSource(). Zero leaves it to be guessed, which is what it was before there was
-        anything to pass. */
+        `windowHandle` is which of the application's windows this take is of, and `ownerPid` the
+        process that owned it when it was picked. A chosen window is never replaced by a guess:
+        if it is no longer a window owned by `ownerPid`, start fails before anything is opened.
+        Zero leaves the window to be guessed, which is what it was before there was anything to
+        pass; `ownerPid` is ignored then. */
     juce::Result start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
-                       juce::uint64 windowHandle = 0);
+                       juce::uint64 windowHandle = 0, juce::uint32 ownerPid = 0);
 
     /**
      * Records the whole playback endpoint instead of one application.
