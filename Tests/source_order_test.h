@@ -321,6 +321,41 @@ inline bool source_order_test()
         check(! SourceOrder::audible({}, 5000, hold), "never heard is never audible");
     }
 
+    // The chosen window is what Record uses: a selection resolves by display identity.
+    {
+        const std::vector<Key> keysNow { SourceOrder::key(100, 0xA), SourceOrder::key(100, 0xB),
+                                         SourceOrder::key(77, 0) };
+        const std::vector<bool> none3(3, false);
+
+        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(100, 0xB)) == 1, "windowed selection resolves");
+
+        // Window A chosen, its pid then changes under the same HWND (a tab starts to play).
+        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(150, 0xA)) == 0,
+              "windowed selection survives a pid change under the same window");
+
+        // Window A closed; B of the same application is still there under the same pid.
+        const std::vector<Key> closed { SourceOrder::key(100, 0xB), SourceOrder::key(77, 0) };
+        check(SourceOrder::resolve(closed, { false, false }, SourceOrder::key(100, 0xA)) == SourceOrder::none,
+              "a closed window does not resolve to its sibling");
+
+        // A held placeholder for the window is not a window.
+        check(SourceOrder::resolve(keysNow, { true, false, false }, SourceOrder::key(100, 0xA)) == SourceOrder::none,
+              "a gone placeholder never resolves");
+
+        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(77, 0)) == 2, "windowless selection resolves by pid");
+        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(0xfffffffeu, 0)) == SourceOrder::none,
+              "nothing picked resolves to nothing");
+    }
+
+    // Two processes behind one window: the row keeps the pid it had while that pid still reports.
+    {
+        check(SourceOrder::bindPid({150, 151}, std::nullopt) == 150, "first resolution takes the first reporter");
+        check(SourceOrder::bindPid({151, 150}, 150u) == 150, "levels reversing do not swap the pid");
+        check(SourceOrder::bindPid({150, 151}, 151u) == 151, "and the other way round");
+        check(SourceOrder::bindPid({151}, 150u) == 151, "a pid that stopped reporting is replaced by the first reporter");
+        check(SourceOrder::bindPid({151, 152}, 150u) == 151, "the loudest of those still reporting");
+    }
+
     if (failures == 0)
     {
         std::cout << "  PASSED" << std::endl;

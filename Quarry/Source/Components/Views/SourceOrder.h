@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -204,6 +205,40 @@ inline std::vector<size_t> shown(const std::vector<Key>& rowKeys, const std::vec
     }
 
     return out;
+}
+
+/** No row. Same value as `gone`, named for the other question. */
+constexpr size_t none = std::numeric_limits<size_t>::max();
+
+/**
+ * The row a selection names, as an index into `rowKeys`, or `none`. `selected` is a display
+ * identity (key()): the window when one was chosen, the pid only for a windowless session. A
+ * windowed choice therefore keeps resolving when the audio pid reporting its window changes, and
+ * when the window closes it resolves to nothing: a sibling of the same application is another
+ * window, not the one that was chosen. `isGone` marks placeholders, which never resolve.
+ */
+inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
+{
+    for (size_t i = 0; i < rowKeys.size(); ++i)
+        if (rowKeys[i] == selected && ! (i < isGone.size() && isGone[i]))
+            return i;
+
+    return none;
+}
+
+/**
+ * Which of the processes reporting one window's audio the row carries. `reporters` are the pids
+ * of this refresh's sessions for the key, in the order they arrived (loudest first).
+ * `previous` is the pid the row carried last refresh, if any. It keeps it while it still reports,
+ * so two children behind one window do not swap the row's pid when their levels reverse;
+ * otherwise the first reporter. `reporters` must not be empty.
+ */
+inline juce::uint32 bindPid(const std::vector<juce::uint32>& reporters, std::optional<juce::uint32> previous)
+{
+    if (previous.has_value() && std::find(reporters.begin(), reporters.end(), *previous) != reporters.end())
+        return *previous;
+
+    return reporters.front();
 }
 
 } // namespace SourceOrder

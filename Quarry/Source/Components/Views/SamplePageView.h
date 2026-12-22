@@ -186,9 +186,16 @@ private:
 
     void _chooseFolder();
 
-    /** The row currently selected, or nothing if the app it named has gone away. Never a
-        placeholder. */
+    /** The row currently selected, or nothing if the window it named has gone. Never a
+        placeholder, and never another window of the same application. */
     const SourceRow* _selectedSource() const;
+
+    SourceOrder::Key _selectionKey() const;
+
+    /** A window or session was picked and no row has it any more. */
+    bool _selectionLost() const;
+
+    void _syncChooserSelection();
 
     /** The row at a list position, counting from zero past the "everything" row. */
     const SourceRow& _shownSource(int inListRow) const;
@@ -383,14 +390,19 @@ private:
         slots, and it does not change. */
     std::vector<SourceOrder::Key> mShownIdentities;
 
-    /** The last rows seen under each key while the pointer is on the list, so a row that closes
-        can be drawn as it was. Empty whenever the pointer is off the list. */
-    std::map<SourceOrder::Key, SourceRow> mLastKnownSources;
+    /** A copy of the row at each slot of mShownSources, parallel to mShownIdentities, as of the
+        last refresh: what a slot is drawn as if its row closes while the pointer is on the list.
+        One per slot, replaced each refresh, so it cannot grow. */
+    std::vector<SourceRow> mShownRows;
 
-    // A pid alone no longer names a row: one application can be several of them. The window
-    // is what separates two rows that share a process.
+    // What is chosen is a display identity (SourceOrder::key): the window when mSelectedWindow is
+    // set, whatever process reports its audio now, so mSelectedPid is not consulted for it. The
+    // pid names the choice only for a windowless session, or the everything / nothing sentinels.
     uint32 mSelectedPid = 0xfffffffeu; // nothingPid; zero is a real pid and cannot mean "none"
     uint64 mSelectedWindow = 0;
+
+    /** The "window closed" status has been given for the current choice. */
+    bool mLostSelectionNoted = false;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     Rectangle<int> mHeaderBounds;
