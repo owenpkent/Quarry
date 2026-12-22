@@ -168,6 +168,31 @@ inline juce::String replaceTags(const juce::String& sidecarJson, const juce::Str
 }
 
 /**
+ * The names a take's tag controls are made for: the known tags, then the take's other tags (so
+ * one this version does not know can still be taken off), `limit` names at most. The take keeps
+ * every tag it has; this only bounds how many controls are built for it, since the pane shows a
+ * handful and a sidecar from elsewhere can carry thousands.
+ */
+inline juce::StringArray controlNames(const juce::StringArray& tags, int limit)
+{
+    juce::StringArray names;
+
+    for (const auto& known : knownTags())
+        names.add(known.name);
+
+    for (const auto& tag : tags)
+    {
+        if (names.size() >= limit)
+            break;
+
+        if (knownIndex(tag) < 0)
+            names.addIfNotAlreadyThere(tag, true);
+    }
+
+    return names;
+}
+
+/**
  * A sidecar's text with one tag put on or taken off, and what its tags then are.
  *
  * The change is made to the tags in the text, not to a list the caller holds. A caller's list is

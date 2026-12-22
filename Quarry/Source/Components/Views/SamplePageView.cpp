@@ -1030,10 +1030,13 @@ void SamplePageView::timerCallback()
                 mPictureStoppedNote = " (picture stopped: " + pictureFailure + ")";
         }
 
-        mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
-                    + (! mTakeHasPicture              ? String()
-                       : mPictureStoppedNote.isEmpty() ? String(", with picture")
-                                                       : mPictureStoppedNote);
+        // A tag that could not be saved says so for a few seconds first: this line is rewritten
+        // on every tick, and the message would otherwise be gone before it could be read.
+        if (Time::getCurrentTime() >= mStatusHeldUntil)
+            mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
+                        + (! mTakeHasPicture              ? String()
+                           : mPictureStoppedNote.isEmpty() ? String(", with picture")
+                                                           : mPictureStoppedNote);
     }
     else
     {
@@ -1983,13 +1986,17 @@ void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, con
     StringArray onDisk;
 
     // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
-    // view has already shown the change, so there is nothing to wait for and nothing to hide.
+    // view has already shown the change, so there is nothing to wait for and nothing to hide. A
+    // sidecar that cannot be written is refused at once, and a swap that fails gives up within
+    // 60 ms (SampleLibrary::replaceText). What is left is a folder on a share that has stalled,
+    // which holds this up as it holds up delete and every other thing the page does with a file.
     if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk))
     {
         // The sidecar is untouched, so what is on disk is what the take had before. Put the view
         // back to it rather than leave a tag on screen that a rescan would take away.
         mLibraryView->setTags(inBefore.audioFile, inBefore.tags);
         mStatusText = "Could not save the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = Time::getCurrentTime() + RelativeTime::seconds(6.0);
         repaint();
         return;
     }

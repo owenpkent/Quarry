@@ -76,9 +76,25 @@ public:
     /** Puts one tag on a take or takes it off, in the take's sidecar, and changes nothing else
         in it. The change is made to the tags the file holds now, read afresh, so a caller whose
         entry is out of date cannot write away a tag it has not seen; `tagsAfter` is what the
-        file then holds. Written through a temporary file beside it. Returns false with the
-        sidecar untouched if it is missing, unreadable or not a JSON object. Never creates one. */
+        file then holds. The read, the change and the swap happen under a lock on that sidecar,
+        held across threads and across processes on this machine, so two changes made at the
+        same moment both land. Returns false with the sidecar untouched if it is missing,
+        unreadable, not a JSON object, cannot be written, or is still locked by another writer
+        after two seconds (try again). Never creates one.
+
+        The lock is by the sidecar's path on this machine. Two machines writing one shared
+        folder at the same instant are not covered. */
     static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter);
+
+    /** Replaces `target` with `text`, or leaves `target` exactly as it was. The text is written
+        to a file beside it, the write is checked, the file is read back, and only a copy that
+        holds exactly `text` is swapped in. The sidecar is the only record of a take, so a short
+        or empty write (a full disk, a quota) must not be able to take its place. */
+    static bool replaceText(const juce::File& target, const juce::String& text);
+
+    /** The second half of replaceText, on its own so the check can be tested: swaps `staged` in
+        for `target` if and only if `staged` holds exactly `text`. */
+    static bool publishIfIntact(const juce::File& staged, const juce::File& target, const juce::String& text);
 
     /** Removes a capture and everything written beside it. */
     static bool remove(const LibraryEntry& entry);

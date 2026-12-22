@@ -415,9 +415,21 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     replacing only that property through a temporary file in the same folder, so everything
     else in the sidecar survives and a scan never reads half a file. A tick is applied to the
     tags the file holds at that moment, not to the list on screen, so a view that is out of
-    date cannot write away a tag it has not seen. A name in a sidecar that
-    is not one of the five is kept and shown in a neutral colour. A fourth tab, TAGS, lists
-    them with counts, and the TAGS chip filters to takes that have every tag ticked.
+    date cannot write away a tag it has not seen. The read, the change and the swap happen
+    under a lock on that sidecar, across threads and across Quarry processes on one machine,
+    so two ticks at the same moment both land (two machines writing one shared folder at the
+    same instant are not covered). The new file is read back before it replaces the old one,
+    and anything but an exact copy is refused, so a full disk cannot leave an empty sidecar
+    where the record was. A save that fails puts the pill back and says so in the status line,
+    which holds the message for six seconds while a take is being recorded. The write is on
+    the message thread: a read-only sidecar is refused at once and a failed swap gives up
+    within 60 ms, but a captures folder on a stalled network share holds the page up, as it
+    does for delete. A name in a sidecar that is not one of the five is kept and shown in a
+    neutral colour; a take can carry any number of them, and controls are built for the first
+    few only (12 pills, 40 menu items). A take whose tag was just unticked stays in the list
+    it no longer matches while it is selected, so the tick can be put back, and leaves when
+    another take is picked. A fourth tab, TAGS, lists them with counts, and the TAGS chip
+    filters to takes that have every tag ticked.
   - **A new take** lands selected and tagged NEW, with the search, filters and sort reset and
     the list showing Today, so it cannot arrive hidden.
 

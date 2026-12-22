@@ -242,6 +242,9 @@ private:
     void _applyTags(int inIndex, const StringArray& inTags);
 
     void _rebuildPills();
+    /** Rebuilds the list once no mouse button is held, so a take whose hold was just let go
+        leaves it. `inTriesLeft` bounds the wait for the button. */
+    void _dropReleasedTakeSoon(int inTriesLeft);
     void _layoutPills();
     bool _canTag() const;
 

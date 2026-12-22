@@ -68,6 +68,11 @@ constexpr juce::int64 maxPictureBytes = 64 * 1024 * 1024;
 constexpr int menuNothing = 1;
 constexpr int menuRecentBase = 100;
 constexpr int menuWordBase = 200;
+
+// Two lines of the detail pane hold ten pills at their narrowest; the menu in the narrow layout
+// has more room, but not for a sidecar's worth of somebody else's tags.
+constexpr int pillLimit = 12;
+constexpr int menuTagLimit = 40;
 constexpr int menuClearTags = 2;
 constexpr int menuTagBase = 300;
 
@@ -497,6 +502,10 @@ const quarry::sampler::LibraryEntry* SampleLibraryView::selectedEntry() const
 
 void SampleLibraryView::setTranscribeAllowed(bool allowed)
 {
+    // The page says this several times a second, almost always the same answer.
+    if (mTranscribeAllowed == allowed)
+        return;
+
     mTranscribeAllowed = allowed;
     _updateButtons();
 }
@@ -1511,18 +1520,13 @@ void SampleLibraryView::_rebuildPills()
 {
     const auto* entry = selectedEntry();
 
-    // The five, then any other tag the take carries, so an unknown tag can be taken off too.
+    // The five, then any other tag the take carries, so an unknown tag can be taken off too. No
+    // more pills than two lines of the pane could ever show: the rest would be built, kept up to
+    // date on every refresh, and never drawn.
     StringArray names;
 
     if (entry != nullptr)
-    {
-        for (const auto& known : quarry::sampler::taketags::knownTags())
-            names.add(known.name);
-
-        for (const auto& tag : entry->tags)
-            if (quarry::sampler::taketags::knownIndex(tag) < 0)
-                names.addIfNotAlreadyThere(tag, true);
-    }
+        names = quarry::sampler::taketags::controlNames(entry->tags, pillLimit);
 
     auto same = names.size() == (int) mPills.size();
 
@@ -1801,14 +1805,7 @@ void SampleLibraryView::_showTakeTagsMenu()
     if (entry == nullptr || ! _canTag())
         return;
 
-    StringArray names;
-
-    for (const auto& known : tt::knownTags())
-        names.add(known.name);
-
-    for (const auto& tag : entry->tags)
-        if (tt::knownIndex(tag) < 0)
-            names.addIfNotAlreadyThere(tag, true);
+    const auto names = tt::controlNames(entry->tags, menuTagLimit);
 
     PopupMenu menu;
 
@@ -1817,9 +1814,45 @@ void SampleLibraryView::_showTakeTagsMenu()
 
     Component::SafePointer<SampleLibraryView> safe(this);
 
-    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&mTakeTagsButton), [safe, names](int inResult) {
-        if (safe != nullptr && inResult >= menuTagBase && inResult - menuTagBase < names.size())
+    // The menu is for this take. If another is selected by the time an item is chosen (a download
+    // landing selects the new take), the choice is dropped, not applied to the newcomer.
+    const auto take = entry->audioFile;
+
+    menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&mTakeTagsButton), [safe, names, take](int inResult) {
+        if (safe != nullptr && safe->mSelectedFile == take && inResult >= menuTagBase && inResult - menuTagBase < names.size())
             safe->_toggleTag(names[inResult - menuTagBase]);
+    });
+}
+
+void SampleLibraryView::_dropReleasedTakeSoon(int inTriesLeft)
+{
+    Component::SafePointer<SampleLibraryView> safe(this);
+
+    Timer::callAfterDelay(40, [safe, inTriesLeft]() {
+        if (safe == nullptr)
+            return;
+
+        // Not under a held button: the rows would move beneath the click, and a drag begun on
+        // one take could end up carrying its neighbour. Asked of the system, because a drag out
+        // to another application is not reported here.
+        if (inTriesLeft > 0 && ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+        {
+            safe->_dropReleasedTakeSoon(inTriesLeft - 1);
+            return;
+        }
+
+        auto& list = safe->mTakeList;
+        const auto before = list.getSelectedRow();
+
+        safe->_rebuildList(Scroll::keep);
+
+        // If the take that left was above the picked one, the view moves up with it, so the
+        // picked row is still where the pointer is.
+        const auto after = list.getSelectedRow();
+
+        if (after >= 0 && after < before)
+            if (auto* viewport = list.getViewport())
+                viewport->setViewPosition(0, jmax(0, viewport->getViewPositionY() - (before - after) * list.getRowHeight()));
     });
 }
 
@@ -2170,10 +2203,15 @@ void SampleLibraryView::TakeModel::selectedRowsChanged(int lastRowSelected)
     owner.mSelectedIndex = owner.mRows[(size_t) lastRowSelected].entry;
     owner.mSelectedFile = owner.mEntries[(size_t) owner.mSelectedIndex].audioFile;
 
-    // Picking another take lets go of the one that was being held in the list. It leaves at the
-    // next rebuild and not now, because rebuilding here would move the rows under the click.
-    if (owner.mSelectedFile != owner.mPinnedFile)
+    // Picking another take lets go of the one that was being held in the list. It leaves once
+    // the click is over and not now, because rebuilding here would move the rows under it; left
+    // until some later rebuild, it would stay listed (and selectable) in a view it no longer
+    // belongs to, one more row than the panel's count.
+    if (owner.mPinnedFile != File() && owner.mSelectedFile != owner.mPinnedFile)
+    {
         owner.mPinnedFile = File();
+        owner._dropReleasedTakeSoon(250);
+    }
 
     owner._selectionChanged();
 }

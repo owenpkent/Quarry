@@ -6,8 +6,10 @@
 #ifndef QUARRY_TAKE_TAGS_TEST_H
 #define QUARRY_TAKE_TAGS_TEST_H
 
+#include <atomic>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/TakeTags.h"
@@ -166,7 +168,107 @@ inline bool take_tags_test()
               "the rest of the sidecar is on disk too");
         check(dir.findChildFiles(juce::File::findFiles, false).size() == 1, "no temporary file is left behind");
 
+        //----------------------------------------------------------------------
+        // A write that came up short. The sidecar is the only record of the take, so a staged
+        // file that does not hold exactly what was meant must never be swapped in. JUCE's own
+        // replaceWithText ignores a failed write and swaps in whatever is there, which is how a
+        // full disk turned a sidecar into an empty file with "success" reported.
+        {
+            const auto good = entry.sidecarFile.loadFileAsString();
+            const auto wanted = juce::String(R"({"tags":["Idea"]})");
+
+            const auto empty = dir.getChildFile("staged-empty.tmp");
+            empty.create();
+            check(! SampleLibrary::publishIfIntact(empty, entry.sidecarFile, wanted), "an empty staged file is refused");
+            check(entry.sidecarFile.loadFileAsString() == good, "and the sidecar is exactly as it was");
+
+            const auto cut = dir.getChildFile("staged-cut.tmp");
+            cut.replaceWithText(wanted.substring(0, 9));
+            check(! SampleLibrary::publishIfIntact(cut, entry.sidecarFile, wanted), "a staged file cut short is refused");
+            check(entry.sidecarFile.loadFileAsString() == good, "and the sidecar is still as it was");
+
+            check(! SampleLibrary::publishIfIntact(dir.getChildFile("never-written.tmp"), entry.sidecarFile, wanted),
+                  "a staged file that is not there is refused");
+            check(entry.sidecarFile.loadFileAsString() == good, "and nothing was lost");
+
+            empty.deleteFile();
+            cut.deleteFile();
+
+            // A sidecar that cannot be written: refused, quickly, and left alone. Windows only:
+            // elsewhere a rename replaces a read-only file, and a test run as root can write it.
+           #if JUCE_WINDOWS
+            entry.sidecarFile.setReadOnly(true);
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+            check(! SampleLibrary::setTag(entry, "Idea", true, after), "a read-only sidecar is refused");
+            check(juce::Time::getMillisecondCounterHiRes() - started < 250.0, "without the page waiting on it");
+            check(entry.sidecarFile.loadFileAsString() == good, "and is left as it was");
+            entry.sidecarFile.setReadOnly(false);
+           #endif
+
+            check(SampleLibrary::replaceText(entry.sidecarFile, good) && entry.sidecarFile.loadFileAsString() == good,
+                  "a whole write goes through and reads back the same");
+            check(dir.findChildFiles(juce::File::findFiles, false).size() == 1, "and leaves nothing beside it");
+        }
+
+        //----------------------------------------------------------------------
+        // Two changes at the same moment. Each reads the sidecar, changes one tag and swaps the
+        // file; without a lock both read the same old text and the second swap takes the first
+        // one's tag away, with both reporting success.
+        {
+            auto lost = 0, failed = 0;
+
+            for (int round = 0; round < 16; ++round)
+            {
+                entry.sidecarFile.replaceWithText(R"({"capturedAt":"2026-12-21T09:00:00Z","tags":[]})");
+
+                juce::WaitableEvent go(true);
+                std::atomic<int> refused { 0 };
+
+                const auto writer = [&](const char* tag) {
+                    go.wait(-1);
+                    juce::StringArray seen;
+
+                    if (! SampleLibrary::setTag(entry, tag, true, seen))
+                        ++refused;
+                };
+
+                std::thread first(writer, "Keeper");
+                std::thread second(writer, "Loop");
+                go.signal();
+                first.join();
+                second.join();
+
+                const auto tags = juce::JSON::parse(entry.sidecarFile.loadFileAsString()).getProperty("tags", juce::var());
+
+                failed += refused.load();
+
+                if (refused.load() == 0 && tags.size() != 2)
+                    ++lost;
+            }
+
+            check(lost == 0, "two tags put on at the same moment are both on disk, sixteen times out of sixteen");
+            check(failed == 0, "and neither writer was turned away");
+            check(dir.findChildFiles(juce::File::findFiles, false).size() == 1, "with nothing left beside the sidecar");
+        }
+
         dir.deleteRecursively();
+    }
+
+    //==========================================================================
+    // The controls a take gets: bounded, whatever the sidecar holds.
+    {
+        juce::StringArray many { "Loop" };
+
+        for (int i = 0; i < 2000; ++i)
+            many.add("imported " + juce::String(i));
+
+        const auto names = taketags::controlNames(many, 12);
+        check(names.size() == 12, "a take with two thousand tags gets twelve controls");
+        check(names[0] == "Keeper" && names[4] == "Idea", "the known five come first");
+        check(names[5] == "imported 0", "then the take's own, in order");
+        check(taketags::controlNames({}, 12).size() == 5, "a take with none gets the five");
+        check(taketags::controlNames({ "Loop", "mine", "MINE" }, 12).size() == 6, "an unknown tag is offered once");
+        check(taketags::normalise(many).size() == many.size(), "and the take keeps every tag it has");
     }
 
     if (failures == 0)
