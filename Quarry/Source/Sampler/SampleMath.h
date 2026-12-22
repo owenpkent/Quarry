@@ -358,6 +358,89 @@ inline juce::String slugify(const juce::String& text, int maxLength = 48)
 }
 
 /**
+ * Text reduced to something every filesystem accepts, but still readable: case, spaces and
+ * Unicode letters are kept. Characters Windows, macOS or Linux refuse in a file name
+ * (`<>:"/\|?*` and control characters) become spaces, runs of whitespace collapse to one
+ * space, and trailing dots and spaces go, since Windows silently drops them.
+ *
+ * Capped on a word boundary under the same rule as slugify: keep the last whole word unless
+ * that throws away more than half the name.
+ */
+inline juce::String fileSafeTitle(const juce::String& text, int maxLength = 60)
+{
+    juce::String out;
+    bool pendingSpace = false;
+
+    for (auto character : text)
+    {
+        const auto illegal = character < 32 || character == 127 || juce::String("<>:\"/\\|?*").containsChar(character);
+
+        if (illegal || juce::CharacterFunctions::isWhitespace(character))
+        {
+            pendingSpace = true;
+            continue;
+        }
+
+        if (pendingSpace && out.isNotEmpty())
+            out += ' ';
+
+        pendingSpace = false;
+        out += character;
+    }
+
+    if (maxLength > 0 && out.length() > maxLength)
+    {
+        out = out.substring(0, maxLength);
+
+        const auto lastSpace = out.lastIndexOfChar(' ');
+        if (lastSpace > maxLength / 2)
+            out = out.substring(0, lastSpace);
+    }
+
+    return out.trimCharactersAtEnd(" .");
+}
+
+/**
+ * The part of a URL's host that names the site: "youtube" for youtube.com and for
+ * music.youtube.com, "spotify" for open.spotify.com. Empty when there is no usable host.
+ * Plain string parsing, no public suffix list: a two letter country code after a short
+ * second level label ("bbc.co.uk") is treated as a two part suffix, which covers the
+ * common cases.
+ */
+inline juce::String siteLabelFromUrl(const juce::String& url)
+{
+    auto host = url.trim();
+
+    if (host.contains("://"))
+        host = host.fromFirstOccurrenceOf("://", false, false);
+
+    host = host.upToFirstOccurrenceOf("/", false, false)
+               .upToFirstOccurrenceOf("?", false, false)
+               .upToFirstOccurrenceOf("#", false, false)
+               .fromLastOccurrenceOf("@", false, false)
+               .upToLastOccurrenceOf(":", false, false)
+               .toLowerCase();
+
+    // upToLastOccurrenceOf returns the whole string when there is no colon, which is what
+    // we want; with a port it drops the port.
+    auto labels = juce::StringArray::fromTokens(host, ".", "");
+    labels.removeEmptyStrings();
+
+    while (labels.size() > 2 && (labels[0] == "www" || labels[0] == "m"))
+        labels.remove(0);
+
+    if (labels.size() < 2)
+        return {};
+
+    auto index = labels.size() - 2;
+
+    if (labels.size() >= 3 && labels[labels.size() - 1].length() == 2 && labels[index].length() <= 3)
+        --index;
+
+    return labels[index];
+}
+
+/**
  * A window title with the noise the application put in it taken back out.
  *
  * Browsers pad their titles at both ends. A real capture came back as
@@ -368,8 +451,14 @@ inline juce::String slugify(const juce::String& text, int maxLength = 48)
  * The trailing rule is general rather than a list of browsers: a segment goes only when it
  * names the source itself, so "silence - YouTube" keeps YouTube, and Spotify or a game does
  * the same thing without being enumerated here.
+ *
+ * When the page's URL is known, a trailing segment that names the site goes too, because
+ * the site is also in the metadata and only crowds the name: with a youtube.com address,
+ * "(273) 18+ / Demo - YouTube - Google Chrome" becomes "18+ / Demo". Without a URL the
+ * site name stays, since there is nothing to say it is the site rather than the title.
  */
-inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName)
+inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName,
+                                    const juce::String& url = {})
 {
     auto out = title.trim();
 
@@ -383,12 +472,18 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
     }
 
     const auto sourceSlug = slugify(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+    auto siteLabel = siteLabelFromUrl(url);
 
-    if (sourceSlug.isEmpty())
+    // A label of one or two letters would match inside almost any title.
+    if (siteLabel.length() < 3)
+        siteLabel = {};
+
+    if (sourceSlug.isEmpty() && siteLabel.isEmpty())
         return out;
 
     // Titles separate with a hyphen, sometimes an en or em dash. Peel trailing segments off
-    // for as long as they are naming the application rather than the thing being played.
+    // for as long as they are naming the application or the site rather than the thing
+    // being played.
     for (;;)
     {
         auto cut = out.lastIndexOf(" - ");
@@ -408,9 +503,12 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
         if (cut <= 0)
             break;
 
-        const auto tail = out.substring(cut + width).trim();
+        const auto tailSlug = slugify(out.substring(cut + width).trim(), 64);
 
-        if (! slugify(tail, 64).contains(sourceSlug))
+        const auto namesSource = sourceSlug.isNotEmpty() && tailSlug.contains(sourceSlug);
+        const auto namesSite   = siteLabel.isNotEmpty() && tailSlug.contains(siteLabel);
+
+        if (! namesSource && ! namesSite)
             break;
 
         out = out.substring(0, cut).trim();
@@ -419,37 +517,40 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
     return out;
 }
 
-/** The folders a capture lands in, date first: "2026-08/2026-08-16". */
+/** The folder a capture lands in: one per month, "2026-08". A month holds few enough files
+    to browse, and the date and time are in each file's own name. */
 inline juce::String dateFolder(juce::Time when)
 {
-    return when.formatted("%Y-%m") + "/" + when.formatted("%Y-%m-%d");
+    return when.formatted("%Y-%m");
 }
 
 /**
- * The filename, without extension: "143052-chrome-never-gonna-give-you-up".
+ * The filename, without extension: "18+ Demo 2026-11-21 1300".
  *
- * Time first so a folder sorts chronologically, then the source the date-first layout
- * dropped, then whatever the thing called itself. Any part that is missing is skipped
- * rather than left as an empty gap, so a capture with no title is still a sensible name.
+ * Title first, as the person would say it, then the date and the time to the minute so a
+ * folder still sorts by name within a title. The title keeps its case and spaces. With no
+ * title the application's name stands in, capitalised and without ".exe" ("Chrome 2026-12-20
+ * 2011"), and with nothing known at all the name starts "Take".
  */
-inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title)
+inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
+                               const juce::String& url = {})
 {
-    juce::StringArray parts;
-    parts.add(when.formatted("%H%M%S"));
+    auto name = fileSafeTitle(tidyWindowTitle(title, sourceName, url));
 
-    // "chrome.exe" is the source's name, but ".exe" says nothing in a filename.
-    const auto source = slugify(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
-    if (source.isNotEmpty())
-        parts.add(source);
+    if (name.isEmpty())
+    {
+        name = fileSafeTitle(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
 
-    const auto titleSlug = slugify(tidyWindowTitle(title, sourceName), 48);
-    if (titleSlug.isNotEmpty())
-        parts.add(titleSlug);
+        if (name.isNotEmpty())
+            name = name.substring(0, 1).toUpperCase() + name.substring(1);
+        else
+            name = "Take";
+    }
 
-    return parts.joinIntoString("-");
+    return name + " " + when.formatted("%Y-%m-%d %H%M");
 }
 
-/** `stem`, or `stem-02`, or the first number after that which is not taken. Nothing a
+/** `stem`, or `stem (2)`, or the first number after that which is not taken. Nothing a
     capture writes ever replaces something already on disk. */
 inline juce::String uniqueStem(const juce::String& stem,
                                const std::function<bool(const juce::String&)>& isTaken)
@@ -459,13 +560,13 @@ inline juce::String uniqueStem(const juce::String& stem,
 
     for (int suffix = 2; suffix < 1000; ++suffix)
     {
-        const auto candidate = stem + "-" + juce::String(suffix).paddedLeft('0', 2);
+        const auto candidate = stem + " (" + juce::String(suffix) + ")";
 
         if (! isTaken(candidate))
             return candidate;
     }
 
-    return stem + "-" + juce::String(juce::Time::getHighResolutionTicks());
+    return stem + " " + juce::String(juce::Time::getHighResolutionTicks());
 }
 
 } // namespace quarry::sampler

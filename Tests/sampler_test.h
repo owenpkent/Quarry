@@ -182,26 +182,65 @@ inline bool sampler_test()
     }
 
     {
-        const auto when = juce::Time(2026, 7, 16, 14, 30, 52); // month is zero based: August
-        check(dateFolder(when) == "2026-08/2026-08-16", "date folders are year-month then full date");
+        // The site is peeled only when the URL says it is the site.
+        const auto yt = juce::String("https://www.youtube.com/watch?v=abc");
+        check(tidyWindowTitle("(273) 18+ / Demo - YouTube - Google Chrome", "chrome.exe", yt) == "18+ / Demo",
+              "a browser title loses its count, its browser and its site");
+        check(tidyWindowTitle("(273) 18+ / Demo - YouTube - Google Chrome", "chrome.exe") == "18+ / Demo - YouTube",
+              "without a URL the site name stays");
+        check(tidyWindowTitle("Mix - YouTube Music", "chrome.exe", "https://music.youtube.com/watch?v=1") == "Mix",
+              "a subdomain still names its site");
+        check(tidyWindowTitle("Song - Spotify", "chrome.exe", "https://open.spotify.com/track/1") == "Song",
+              "open.spotify.com is spotify");
+        check(tidyWindowTitle("Album | Artist - Bandcamp", "chrome.exe", "https://x.bandcamp.com/album/a") == "Album | Artist",
+              "x.bandcamp.com is bandcamp");
+        check(tidyWindowTitle("Show - BBC", "chrome.exe", "https://www.bbc.co.uk/iplayer") == "Show",
+              "a two part suffix is handled");
+        check(tidyWindowTitle("A - Other Site", "chrome.exe", yt) == "A - Other Site",
+              "a segment that names neither is kept");
+    }
 
-        const auto stem = sampleStem(when, "chrome.exe", "Never Gonna Give You Up - YouTube");
-        check(stem.startsWith("143052-chrome-"), "the stem is time then source");
-        check(stem.contains("never-gonna-give-you-up"), "the stem carries the title");
-        check(! stem.contains("exe"), "the stem drops the exe extension");
+    {
+        check(fileSafeTitle("18+ / Demo") == "18+ Demo", "slashes become one space");
+        check(fileSafeTitle("a<b>c:d\"e|f?g*h") == "a b c d e f g h", "every illegal character becomes a space");
+        check(fileSafeTitle(juce::String::fromUTF8("  Caf\xc3\xa9   au   lait. . ")) == juce::String::fromUTF8("Caf\xc3\xa9 au lait"),
+              "Unicode letters stay, runs collapse, trailing dots and spaces go");
+        check(fileSafeTitle("Keeps Its CASE") == "Keeps Its CASE", "case is kept");
+        check(fileSafeTitle("???").isEmpty(), "only illegal characters leaves nothing");
 
-        check(sampleStem(when, "chrome.exe", "") == "143052-chrome",
-              "a capture with no title is still a sensible name");
-        check(sampleStem(when, "", "") == "143052", "a capture with nothing known is still named");
+        const auto capped = fileSafeTitle("the quick brown fox jumps over the lazy dog", 20);
+        check(capped.length() <= 20, "a long title is capped");
+        check(capped == "the quick brown fox", "capping keeps whole words");
+        check(! capped.endsWithChar(' '), "a capped title never ends on a space");
+    }
+
+    {
+        const auto when = juce::Time(2026, 10, 21, 13, 0, 38); // month is zero based: November
+        check(dateFolder(when) == "2026-11", "one folder per month");
+
+        check(sampleStem(when, "chrome.exe", "(273) 18+ / Demo - YouTube - Google Chrome", "https://youtube.com/watch?v=1")
+                  == "18+ Demo 2026-11-21 1300",
+              "the stem is title, date and time to the minute");
+        check(sampleStem(when, "chrome.exe", "Never Gonna Give You Up - YouTube")
+                  == "Never Gonna Give You Up - YouTube 2026-11-21 1300",
+              "a hyphen is a legal character and is kept as typed");
+
+        const auto later = juce::Time(2026, 11, 20, 20, 11, 5);
+        check(sampleStem(later, "chrome.exe", "") == "Chrome 2026-12-20 2011",
+              "no title falls back to the capitalised application name");
+        check(sampleStem(later, "", "") == "Take 2026-12-20 2011", "nothing known is still named");
     }
 
     {
         // Nothing a capture writes ever replaces something already on disk.
-        const juce::StringArray taken { "143052-chrome", "143052-chrome-02" };
+        const juce::StringArray taken { "Take 2026-12-20 2011", "Take 2026-12-20 2011 (2)" };
         const auto isTaken = [&taken](const juce::String& s) { return taken.contains(s); };
 
-        check(uniqueStem("143052-chrome", isTaken) == "143052-chrome-03", "collisions count past what is taken");
-        check(uniqueStem("143052-firefox", isTaken) == "143052-firefox", "a free name is left alone");
+        check(uniqueStem("Take 2026-12-20 2011", isTaken) == "Take 2026-12-20 2011 (3)", "collisions count past what is taken");
+        check(uniqueStem("Other 2026-12-20 2011", isTaken) == "Other 2026-12-20 2011", "a free name is left alone");
+        check(uniqueStem("Take 2026-12-20 2011", [](const juce::String&) { return true; })
+                  .startsWith("Take 2026-12-20 2011 "),
+              "when everything is taken it still returns a distinct name");
     }
 
     //==========================================================================

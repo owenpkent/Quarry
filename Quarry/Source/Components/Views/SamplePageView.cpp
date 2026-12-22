@@ -23,6 +23,7 @@
 // Colours::transparentBlack: windows.h declares a Rectangle() that makes the unqualified
 // name ambiguous, and wingdi.h defines TRANSPARENT as the integer 1, which turns
 // UIDefines' colour of that name into a number halfway through an argument list.
+#include "Sampler/SampleMath.h"
 #include "Sampler/SampleRecorder.h"
 #include "Sampler/ScreenRecorder.h"
 #include "Sampler/TakeDrag.h"
@@ -1928,9 +1929,11 @@ void SamplePageView::LibraryModel::paintListBoxItem(int row, Graphics& g, int wi
                Justification::centredLeft, false);
     text.removeFromLeft(10);
 
-    // What the window said, which is what the capture is of. The file name is a slug built
-    // from it and reads like one; it stays the name on disk and in search, not on the row.
-    const auto name = entry.windowTitle.isNotEmpty() ? entry.windowTitle : entry.displayName();
+    // What the window said, tidied the same way the file name is (no notification count, no
+    // browser or site name), because that is what the capture is of. If nothing is left, the
+    // file name, which is now readable on its own.
+    const auto tidied = quarry::sampler::tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
+    const auto name = tidied.isNotEmpty() ? tidied : entry.displayName();
 
     g.setColour(TEXT_MAIN);
     g.setFont(UIDefines::ROW_TITLE_FONT());
