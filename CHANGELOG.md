@@ -23,8 +23,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   owns the window, so a browser does not change places when the audio process behind one of its
   tabs comes and goes. While the pointer is on the list the visible rows are frozen: a window
   that opens waits until the pointer leaves, and one that closes stays as a dimmed row that
-  cannot be picked. The list re-ranks once, when the pointer leaves it. Closing the window you picked no longer
-  moves the recording to another window of the same application: Record waits for a new pick.
+  cannot be picked. The list re-ranks once, when the pointer leaves it. Once the list has
+  refreshed, closing the window you picked no longer moves the recording to another window of
+  the same application: Record waits until you pick again or the window comes back. A window's
+  meter shows only the process Record captures.
 
 ### Changed
 

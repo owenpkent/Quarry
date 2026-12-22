@@ -145,6 +145,11 @@ private:
             than stepping four times a second. */
         float shownPeak = 0.0f;
 
+        /** The loudest of every process reporting this window, which can be more than `peak`
+            when a sibling of the recorded process is the one playing. The ranking hears this;
+            the meter shows `peak`, which is what Record captures. */
+        float activityPeak = 0.0f;
+
         /** Carried across refreshes like shownPeak, so a pause between notes does not move
             the row: see audibleHoldMs. */
         SourceOrder::Hearing hearing;
@@ -191,6 +196,9 @@ private:
     const SourceRow* _selectedSource() const;
 
     SourceOrder::Key _selectionKey() const;
+
+    /** This row is the chosen window: same window or windowless pid, same owner. */
+    bool _isSelected(const SourceRow& inRow) const;
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
@@ -400,6 +408,11 @@ private:
     // pid names the choice only for a windowless session, or the everything / nothing sentinels.
     uint32 mSelectedPid = 0xfffffffeu; // nothingPid; zero is a real pid and cannot mean "none"
     uint64 mSelectedWindow = 0;
+
+    /** The process that owned the chosen window when it was picked (or the session's pid for a
+        windowless one). A window handle can be reused by another application, so the handle
+        alone does not name the window that was picked. */
+    uint32 mSelectedOwnerPid = 0;
 
     /** The "window closed" status has been given for the current choice. */
     bool mLostSelectionNoted = false;

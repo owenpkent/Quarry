@@ -326,24 +326,41 @@ inline bool source_order_test()
         const std::vector<Key> keysNow { SourceOrder::key(100, 0xA), SourceOrder::key(100, 0xB),
                                          SourceOrder::key(77, 0) };
         const std::vector<bool> none3(3, false);
+        const std::vector<juce::uint32> owners { 100, 100, 77 };
 
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(100, 0xB)) == 1, "windowed selection resolves");
+        check(SourceOrder::resolve(keysNow, owners, none3, SourceOrder::key(100, 0xB), 100) == 1,
+              "windowed selection resolves");
 
-        // Window A chosen, its pid then changes under the same HWND (a tab starts to play).
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(150, 0xA)) == 0,
+        // Window A chosen, its pid then changes under the same HWND (a tab starts to play). The
+        // owner is still the browser.
+        check(SourceOrder::resolve(keysNow, owners, none3, SourceOrder::key(150, 0xA), 100) == 0,
               "windowed selection survives a pid change under the same window");
 
         // Window A closed; B of the same application is still there under the same pid.
         const std::vector<Key> closed { SourceOrder::key(100, 0xB), SourceOrder::key(77, 0) };
-        check(SourceOrder::resolve(closed, { false, false }, SourceOrder::key(100, 0xA)) == SourceOrder::none,
+        check(SourceOrder::resolve(closed, { 100, 77 }, { false, false }, SourceOrder::key(100, 0xA), 100)
+                  == SourceOrder::none,
               "a closed window does not resolve to its sibling");
 
         // A held placeholder for the window is not a window.
-        check(SourceOrder::resolve(keysNow, { true, false, false }, SourceOrder::key(100, 0xA)) == SourceOrder::none,
+        check(SourceOrder::resolve(keysNow, owners, { true, false, false }, SourceOrder::key(100, 0xA), 100)
+                  == SourceOrder::none,
               "a gone placeholder never resolves");
 
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(77, 0)) == 2, "windowless selection resolves by pid");
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(0xfffffffeu, 0)) == SourceOrder::none,
+        // The handle of the chosen window comes back owned by another application: Windows reuses
+        // handles, so it is another window and must not re-arm Record.
+        const std::vector<Key> reused { SourceOrder::key(400, 0xA), SourceOrder::key(100, 0xB) };
+        check(SourceOrder::resolve(reused, { 400, 100 }, { false, false }, SourceOrder::key(100, 0xA), 100)
+                  == SourceOrder::none,
+              "a reused window handle under another owner does not resolve");
+
+        // The same window back under its own owner (hidden, then shown again) does.
+        check(SourceOrder::resolve(keysNow, owners, none3, SourceOrder::key(100, 0xA), 100) == 0,
+              "the same window back under its owner resolves");
+
+        check(SourceOrder::resolve(keysNow, owners, none3, SourceOrder::key(77, 0), 77) == 2,
+              "windowless selection resolves by pid");
+        check(SourceOrder::resolve(keysNow, owners, none3, SourceOrder::key(0xfffffffeu, 0), 0) == SourceOrder::none,
               "nothing picked resolves to nothing");
     }
 

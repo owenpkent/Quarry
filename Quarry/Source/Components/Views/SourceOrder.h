@@ -216,11 +216,18 @@ constexpr size_t none = std::numeric_limits<size_t>::max();
  * windowed choice therefore keeps resolving when the audio pid reporting its window changes, and
  * when the window closes it resolves to nothing: a sibling of the same application is another
  * window, not the one that was chosen. `isGone` marks placeholders, which never resolve.
+ *
+ * The owner has to match as well (`rowOwners`, `selectedOwner`: the process owning the window,
+ * or the session's own pid for a windowless one). Windows reuses window handles, so a handle that
+ * comes back under another application is another window. The owner does not change when a
+ * browser's audio child starts or stops, so that still resolves.
  */
-inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
+inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<juce::uint32>& rowOwners,
+                      const std::vector<bool>& isGone, const Key& selected, juce::uint32 selectedOwner)
 {
     for (size_t i = 0; i < rowKeys.size(); ++i)
-        if (rowKeys[i] == selected && ! (i < isGone.size() && isGone[i]))
+        if (rowKeys[i] == selected && i < rowOwners.size() && rowOwners[i] == selectedOwner
+            && ! (i < isGone.size() && isGone[i]))
             return i;
 
     return none;

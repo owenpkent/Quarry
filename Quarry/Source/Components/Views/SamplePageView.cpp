@@ -210,6 +210,7 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
         {
             mSelectedPid = everythingPid;
             mSelectedWindow = 0;
+            mSelectedOwnerPid = 0;
         }
         else if (id >= 2 && (size_t) (id - 2) < mShownSources.size())
         {
@@ -219,6 +220,7 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
             {
                 mSelectedPid = picked.processId;
                 mSelectedWindow = picked.windowHandle;
+                mSelectedOwnerPid = picked.ownerPid;
             }
         }
 
@@ -1266,8 +1268,11 @@ void SamplePageView::_refreshSources()
     // One row per window. It keeps the pid it carried last refresh while that process still
     // reports the window, with that session's volume: sessions arrive in peak order, so taking the
     // first would swap two children's pids whenever their levels reversed, and a selection that
-    // follows the window would be re-bound under it each time. The meter shows the window's sound,
-    // so peak and playing are the loudest and any of them.
+    // follows the window would be re-bound under it each time. The meter and "playing" come from
+    // that pid alone, because it is the one Record captures: process loopback takes a process and
+    // its children, not a sibling, so a sibling's level on the meter would be a sound the take
+    // leaves out. The ranking still hears any of them (activityPeak), so a window does not drop
+    // down the list while its sound comes from the other process.
     {
         std::vector<SourceOrder::Key> merged;
 
@@ -1281,15 +1286,13 @@ void SamplePageView::_refreshSources()
             merged.push_back(rowKey);
 
             std::vector<uint32> reporters;
-            float peak = 0.0f;
-            auto playing = false;
+            float activity = 0.0f;
 
             for (const auto& other : reported)
                 if (SourceOrder::key(other.processId, other.windowHandle) == rowKey)
                 {
                     reporters.push_back(other.processId);
-                    peak = jmax(peak, other.peak);
-                    playing |= other.isPlaying;
+                    activity = jmax(activity, other.peak);
                 }
 
             std::optional<uint32> previousPid;
@@ -1307,9 +1310,19 @@ void SamplePageView::_refreshSources()
                 return other.processId == bound && SourceOrder::key(other.processId, other.windowHandle) == rowKey;
             });
 
+            // One pid can hold several sessions for the window: its own level is the loudest of them.
             auto merge = *chosen;
-            merge.peak = peak;
-            merge.isPlaying = playing;
+            merge.peak = 0.0f;
+            merge.isPlaying = false;
+
+            for (const auto& other : reported)
+                if (other.processId == bound && SourceOrder::key(other.processId, other.windowHandle) == rowKey)
+                {
+                    merge.peak = jmax(merge.peak, other.peak);
+                    merge.isPlaying |= other.isPlaying;
+                }
+
+            merge.activityPeak = activity;
             merge.hasAudioSession = true;
             found.push_back(std::move(merge));
         }
@@ -1359,7 +1372,7 @@ void SamplePageView::_refreshSources()
                 break;
             }
 
-        row.hearing = SourceOrder::hear(row.hearing, row.peak > 0.0001f, now);
+        row.hearing = SourceOrder::hear(row.hearing, jmax(row.peak, row.activityPeak) > 0.0001f, now);
     }
 
     // Audible first, then the rest by name, with each row kept where it was wherever it can be:
@@ -1424,7 +1437,7 @@ void SamplePageView::_applySourceFilter(bool hold)
 
         // The selection always survives the filter. Typing to find the next thing to record
         // should not silently drop what is already armed, or worse, what is being recorded.
-        const auto isSelected = SourceOrder::key(row.processId, row.windowHandle) == _selectionKey();
+        const auto isSelected = _isSelected(row);
 
         matches.push_back(wanted.isEmpty() || isSelected
                           || row.name.containsIgnoreCase(wanted)
@@ -1574,8 +1587,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
     const auto isEverything = row == 0;
     const auto chosen = isEverything
                           ? mSelectedPid == everythingPid
-                          : SourceOrder::key(_shownSource(row - 1).processId, _shownSource(row - 1).windowHandle)
-                                == _selectionKey();
+                          : _isSelected(_shownSource(row - 1));
 
     const auto fullRow = juce::Rectangle<int>(0, 0, width, height);
     const auto edges = _sourceBandEdges(row);
@@ -1699,6 +1711,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
     {
         mSelectedPid = everythingPid;
         mSelectedWindow = 0;
+        mSelectedOwnerPid = 0;
         mStatusText = _inHost() ? "Ready to record everything except " + mHostName + ". The source will be a guess."
                                 : String("Ready to record everything. The source will be a guess.");
     }
@@ -1715,6 +1728,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
 
         mSelectedPid = picked.processId;
         mSelectedWindow = picked.windowHandle;
+        mSelectedOwnerPid = picked.ownerPid;
 
         // Say the window back, because on a row that is one of several it is the only part
         // that identifies what was picked.
@@ -1743,21 +1757,29 @@ const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
     // closed window resolves to nothing, never to another window of the same application, and
     // whatever pid is reporting the window now is the one the row carries.
     std::vector<SourceOrder::Key> keys;
+    std::vector<uint32> owners;
     std::vector<bool> isGone;
 
     for (const auto& source : mSources)
     {
         keys.push_back(SourceOrder::key(source.processId, source.windowHandle));
+        owners.push_back(source.ownerPid);
         isGone.push_back(source.gone);
     }
 
-    const auto index = SourceOrder::resolve(keys, isGone, _selectionKey());
+    const auto index = SourceOrder::resolve(keys, owners, isGone, _selectionKey(), mSelectedOwnerPid);
     return index == SourceOrder::none ? nullptr : &mSources[index];
 }
 
 SourceOrder::Key SamplePageView::_selectionKey() const
 {
     return SourceOrder::key(mSelectedPid, mSelectedWindow);
+}
+
+bool SamplePageView::_isSelected(const SourceRow& inRow) const
+{
+    return SourceOrder::key(inRow.processId, inRow.windowHandle) == _selectionKey()
+        && inRow.ownerPid == mSelectedOwnerPid;
 }
 
 bool SamplePageView::_selectionLost() const
@@ -2294,7 +2316,7 @@ void SamplePageView::_syncChooserSelection()
         {
             const auto& shown = _shownSource((int) i);
 
-            if (! shown.gone && SourceOrder::key(shown.processId, shown.windowHandle) == _selectionKey())
+            if (! shown.gone && _isSelected(shown))
                 wanted = (int) i + 2;
         }
 
