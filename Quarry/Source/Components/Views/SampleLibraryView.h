@@ -118,6 +118,23 @@ private:
         int maxWidth = 0, maxHeight = 0;
     };
 
+    /** A list that moves about one row for one notch of the wheel. A ListBox steps by its whole
+        row height, and juce multiplies that again, so a 44 px row list jumps three takes at a
+        notch and the one being looked for goes past. A third of a row per step lands a notch on
+        about one row. */
+    struct StepList : public ListBox
+    {
+        using ListBox::ListBox;
+
+        void resized() override
+        {
+            ListBox::resized();
+
+            if (auto* viewport = getViewport())
+                viewport->setSingleStepSizes(20, jmax(1, getRowHeight() / 3));
+        }
+    };
+
     struct NavModel : public ListBoxModel
     {
         explicit NavModel(SampleLibraryView& inOwner) : owner(inOwner) {}
@@ -260,7 +277,7 @@ private:
     TextButton mLengthButton { "LENGTH" };
 
     TextButton mTabButtons[3];
-    ListBox mNavList { "Navigation", nullptr };
+    StepList mNavList { "Navigation", nullptr };
 
     TextButton mOlderButton { "<" };
     TextButton mNewerButton { ">" };
@@ -268,7 +285,7 @@ private:
     TextButton mClearFiltersButton { "CLEAR FILTERS" };
     TextButton mSortButton { "SORT: NEWEST" };
 
-    ListBox mTakeList { "Takes", nullptr };
+    StepList mTakeList { "Takes", nullptr };
     EmptyState mEmptyState { *this };
 
     TextButton mAllOfThisButton { "ALL TAKES OF THIS" };
