@@ -314,7 +314,7 @@ private:
     bool mTranscribeAllowed = true;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
-    juce::Rectangle<int> mNavBounds, mListBounds, mHeadingRow, mHeadingTextBounds, mDetailBounds;
+    juce::Rectangle<int> mNavBounds, mCentreBounds, mListBounds, mHeadingRow, mHeadingTextBounds, mDetailBounds;
     juce::Rectangle<int> mDetailPicture, mDetailTitle, mDetailWhen, mDetailFrom, mDetailWave, mDetailTags;
     String mHeadingName, mHeadingCount;
     bool mWide = true;

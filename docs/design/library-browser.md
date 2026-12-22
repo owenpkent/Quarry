@@ -90,8 +90,11 @@ list will not show.
   hidden otherwise. An arrow with nowhere to go is disabled, not hidden.
 - Then where you are and how many takes: "Today . 5 takes". With a search in the box:
   `Search: "piano" . 5 takes`.
-- "show all" returns to All takes. "clear filters" appears while VIDEO or LENGTH is on.
-- SORT is a menu: Newest, Oldest, Longest, Name.
+- "show all" returns to All takes. "clear filters" appears while VIDEO or LENGTH is on. When
+  the column is too narrow for the text and these two side by side (it is, at the default window
+  width, when both show), they take a line of their own under the heading and the
+  list gives up one row. They are never the part that is squeezed out.
+- SORT is a menu: Newest, Oldest, Longest, Name. A new order scrolls to the selected take.
 
 ### Search and filters
 
@@ -121,6 +124,9 @@ list will not show.
 - A take recorded in this session is tagged NEW until the page is closed.
 - Selection is kept by file, not by row, so a rescan or a new filter does not lose it. If the
   selected take is filtered out, the first row is selected.
+- The selected take is always a row that can be seen after the list changes, because DELETE
+  acts on it. A search, a filter or a place in the panel shows the list from its top: a
+  selection on the first screen stays, and one further down gives way to the first row.
 - Rows can still be dragged out to another application as a copy (`TakeDrag.h`).
 - Each row has an accessible name: title, when, length.
 
@@ -129,7 +135,8 @@ list will not show.
 - Picture (aspect kept, up to 230 x 96), full title on up to three lines, then
   "0:12 . Today 21:15" and "YouTube . with video", then a waveform of the whole take
   (peaks read from the WAV off the message thread, cached for the last few takes).
-- "ALL 3 TAKES OF THIS" appears when other takes share the title, and shows them.
+- "ALL 3 TAKES OF THIS" appears when other takes share the title, and shows them: all three,
+  so pressing it turns VIDEO and LENGTH off.
 - TRANSCRIBE, SHOW IN FOLDER, DELETE: the three buttons the footer has today, with the same
   behaviour and roles. DELETE still moves the take to the recycle bin.
 - **No PLAY button.** The mockup draws one. The page has no player today, by a recorded

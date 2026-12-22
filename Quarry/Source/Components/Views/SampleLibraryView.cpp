@@ -354,6 +354,11 @@ SampleLibraryView::SampleLibraryView() : mImagePool(1), mPeaksPool(1)
         // Copied first: the rebuilds below replace what a reference would point into.
         const auto title = mInfos[(size_t) mSelectedIndex].title;
 
+        // The button's number counts every take of the title, so the filters go: left on, VIDEO
+        // or a length would show fewer than the button just promised.
+        mFilters = {};
+        _syncFilterControls();
+
         _setTab(Tab::name);
         _setScope({ browse::ScopeKind::title, title });
     };
@@ -573,12 +578,9 @@ void SampleLibraryView::resized()
         mDeleteButton.setBounds(row);
     }
 
-    mHeadingRow = area.removeFromTop(hitHeight);
-    area.removeFromTop(4);
-
-    mListBounds = area;
-    mTakeList.setBounds(area);
-    mEmptyState.setBounds(area);
+    // The heading and the list share what is left; _layoutHeading divides it, because the
+    // heading is one line or two depending on what it has to hold.
+    mCentreBounds = area;
 
     if (mWide)
     {
@@ -631,7 +633,9 @@ void SampleLibraryView::resized()
 
 void SampleLibraryView::_layoutHeading()
 {
-    auto row = mHeadingRow;
+    auto area = mCentreBounds;
+    auto row = area.removeFromTop(hitHeight);
+    mHeadingRow = row;
 
     mSortButton.setBounds(row.removeFromRight(sortWidth));
     row.removeFromRight(paneGap);
@@ -652,20 +656,53 @@ void SampleLibraryView::_layoutHeading()
         row.removeFromLeft(6);
     }
 
+    // Only what is showing asks for room.
     const auto showAll = mShowAllButton.isVisible();
     const auto clear = mClearFiltersButton.isVisible();
-    const auto buttonsWidth = (showAll ? showAllWidth + 4 : 0) + (clear ? clearFiltersWidth + 4 : 0);
+    const auto actionsWidth = (showAll ? showAllWidth : 0) + (clear ? clearFiltersWidth : 0) + (showAll && clear ? 4 : 0);
 
     const auto font = UIDefines::ROW_TITLE_FONT();
     const auto wanted = GlyphArrangement::getStringWidthInt(font, mHeadingName)
                       + GlyphArrangement::getStringWidthInt(font, mHeadingCount) + 6;
 
-    mHeadingTextBounds = row.removeFromLeft(jlimit(0, jmax(0, row.getWidth() - buttonsWidth), wanted));
-    row.removeFromLeft(4);
+    // SHOW ALL and CLEAR FILTERS are the way back out of a view with too little in it, so they
+    // are never the part that gives way: beside the text when the column holds both, and on a
+    // line of their own, at the cost of one row of the list, when it does not.
+    const auto plan = browse::planHeading(row.getWidth(), wanted, actionsWidth);
 
-    mShowAllButton.setBounds(row.removeFromLeft(showAllWidth));
-    row.removeFromLeft(4);
-    mClearFiltersButton.setBounds(row.removeFromLeft(clearFiltersWidth));
+    mHeadingTextBounds = row.removeFromLeft(plan.textWidth);
+
+    auto actions = row;
+
+    if (plan.actionsBelow)
+    {
+        area.removeFromTop(4);
+        actions = area.removeFromTop(hitHeight);
+    }
+    else
+    {
+        actions.removeFromLeft(4);
+    }
+
+    // A column too narrow even for the two on their own line shares it between them.
+    const auto share = showAll && clear && actions.getWidth() < actionsWidth;
+    const auto showAllTakes = share ? (actions.getWidth() - 4) * showAllWidth / (showAllWidth + clearFiltersWidth)
+                                    : showAllWidth;
+
+    if (showAll)
+    {
+        mShowAllButton.setBounds(actions.removeFromLeft(jmin(showAllTakes, actions.getWidth())));
+        actions.removeFromLeft(4);
+    }
+
+    if (clear)
+        mClearFiltersButton.setBounds(actions.removeFromLeft(jmin(clearFiltersWidth, actions.getWidth())));
+
+    area.removeFromTop(4);
+
+    mListBounds = area;
+    mTakeList.setBounds(area);
+    mEmptyState.setBounds(area);
 }
 
 //==============================================================================
@@ -1159,6 +1196,16 @@ void SampleLibraryView::_rebuildList(Scroll inScroll)
     if (replaced)
         selectRow = inScroll == Scroll::keep ? jlimit(0, (int) mRows.size() - 1, previousRow) : 0;
 
+    // The heading is laid out now, because it can take a second line and the list's height with
+    // it, and what follows has to know how many rows are on screen.
+    _updateChrome();
+
+    // Shown from the top, a kept selection further down than the first screen would be out of
+    // sight with DELETE still aimed at it (and in the narrow layout nothing else says which take
+    // that is). The first row takes over, as it does when the selection is gone.
+    if (inScroll == Scroll::top)
+        selectRow = browse::selectionFromTop(selectRow, mTakeList.getHeight() / jmax(1, mTakeList.getRowHeight()));
+
     mTakeList.updateContent();
 
     if (selectRow >= 0)
@@ -1194,7 +1241,6 @@ void SampleLibraryView::_rebuildList(Scroll inScroll)
     }
 
     mTakeList.repaint();
-    _updateChrome();
     _selectionChanged();
 }
 
@@ -1694,8 +1740,10 @@ void SampleLibraryView::_showSortMenu()
         if (safe == nullptr || inResult < 1 || inResult > 4)
             return;
 
+        // To the picked take, not to the top: the order changed, what is picked did not, and
+        // DELETE must not be left aimed at a row that scrolled out of sight.
         safe->mSort = orders[inResult - 1];
-        safe->_rebuildList(Scroll::top);
+        safe->_rebuildList(Scroll::toSelection);
     });
 }
 
@@ -1953,7 +2001,9 @@ void SampleLibraryView::_requestPeaks()
                     // take's shape, and reading every sample of a long one is what it must not do.
                     const auto start = length * bucket / peakBuckets;
                     const auto end = length * (bucket + 1) / peakBuckets;
-                    const auto frames = (int) jmin<juce::int64>(peakFramesPerBucket, jmax<juce::int64>(1, end - start));
+                    // std::clamp and not jmin/jmax: naming the 64-bit type on those brings JUCE's
+                    // SIMD overloads into the running, which GCC then fails to build.
+                    const auto frames = (int) std::clamp<juce::int64>(end - start, 1, peakFramesPerBucket);
 
                     buffer.clear();
                     reader->read(&buffer, 0, frames, start, true, true);

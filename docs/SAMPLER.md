@@ -43,7 +43,7 @@ source is the metadata, and transcription is something you may never run.
 | Metadata | BWF + RIFF INFO chunks in the WAV, full record in a `.json` sidecar. No database |
 | Source ID | Process + window title, browser tab URL, media session (track/artist), window screenshot |
 | Layout | One folder per month: `Samples/2026-08/` |
-| Naming | `Never Gonna Give You Up 2026-08-16 1430.wav` |
+| Naming | `Never Gonna Give You Up 2026-08-16 143052.wav` |
 | Post-capture | Trim edge silence, measure loudness. No fades, no loop detection |
 | Quarry analysis | Nothing automatic. Key, tempo and MIDI are one click, never a default |
 | Semantic tagging | Deferred, with a schema slot reserved. See *Open: classification* |
@@ -202,19 +202,29 @@ hosts, DWM-cloaked suspended UWP shells, and Quarry itself.
 Three files per sample, sharing one stem, and a fourth when the take was filmed:
 
 ```
-Samples/2026-08/Never Gonna Give You Up 2026-08-16 1430.wav
-               /Never Gonna Give You Up 2026-08-16 1430.json
-               /Never Gonna Give You Up 2026-08-16 1430.png
-               /Never Gonna Give You Up 2026-08-16 1430.mp4   (only with picture)
+Samples/2026-08/Never Gonna Give You Up 2026-08-16 143052.wav
+               /Never Gonna Give You Up 2026-08-16 143052.json
+               /Never Gonna Give You Up 2026-08-16 143052.png
+               /Never Gonna Give You Up 2026-08-16 143052.mp4   (only with picture)
 ```
 
-Stem is `<Title> <YYYY-MM-DD> <HHMM>`. The title is the media title if the page reported one,
-else the window title, with the leading notification count and any trailing segment that names
-the application or (when the URL is known) the site taken off, so
-`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. It keeps its case, spaces and Unicode letters; only
-characters a file name cannot hold (`<>:"/\|?*` and control characters) become spaces, and it is
-capped at 60 characters on a word boundary. With no title the stem starts with the
-capitalised application name (`Chrome 2026-12-20 2011`), and with nothing known at all, `Take`.
+Stem is `<Title> <YYYY-MM-DD> <HHMMSS>`. The time is to the second so that a name is used once: to
+the minute, a take deleted and recorded again inside that minute took the first one's name, and
+anything that remembered the file by its path would then point at other audio. The one hole left
+is the hour that repeats when the clocks go back: two takes of one title exactly an hour apart in
+that hour, the first deleted before the second is made, share a name.
+
+The title is the media title if the page reported one, else the window title, with the leading
+notification count taken off, then the last segment if it names the application, then one
+segment if it is the site (when the URL is known), so
+`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. Only whole segments count:
+`Band - YouTube Star - YouTube - Google Chrome` keeps `Band - YouTube Star`. It keeps its case,
+spaces and Unicode letters; only characters a file name cannot hold (`<>:"/\|?*` and control
+characters) become spaces, a run of dots becomes one dot (`Wait... What` is `Wait. What`, because
+the library refuses a companion file with `..` in its name), and it is capped at 60 characters on
+a word boundary. A name Windows reserves for a device gets an underscore in front
+(`_NUL.demo 2026-11-21 130038`). With no title the stem starts with the capitalised application
+name (`Chrome 2026-12-20 201105`), and with nothing known at all, `Take`.
 Collisions are resolved with ` (2)`, ` (3)`. Existing files are never renamed, and the library
 library reads every sidecar under the captures folder, so older captures in `Samples/2026-08/2026-08-16/` with the
 `143052-chrome-...` style names still list. The library row and the status line show the tidied

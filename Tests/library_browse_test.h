@@ -286,6 +286,20 @@ inline bool library_browse_test()
         check(countIn(lib, scopeOf(ScopeKind::month, "2026-12"), none, now) == 5, "month count");
         check(countIn(lib, scopeOf(ScopeKind::year, "2025"), none, now) == 1, "year count");
         check(countIn(lib, scopeOf(ScopeKind::title, "Alpha"), none, now) == 2, "title count");
+
+        // "ALL 2 TAKES OF THIS" counts without filters, so the view drops them when it is
+        // pressed: with VIDEO left on, the same title would list fewer than the button said.
+        {
+            Query all;
+            all.scope = scopeOf(ScopeKind::title, "Alpha");
+            check((int) apply(lib, all, now).size() == countIn(lib, all.scope, none, now),
+                  "every take of a title is listed once the filters are off");
+
+            auto filtered = all;
+            filtered.filters = video;
+            check((int) apply(lib, filtered, now).size() < countIn(lib, all.scope, none, now),
+                  "and a filter left on would list fewer than the count");
+        }
         check(countIn(lib, scopeOf(ScopeKind::site, "YouTube"), none, now) == 3, "site count");
         check(countIn(lib, scopeOf(ScopeKind::withVideo), none, now) == 2, "with video count");
         check(countIn(lib, scopeOf(ScopeKind::soundOnly), none, now) == 4, "sound only count");
@@ -553,6 +567,33 @@ inline bool library_browse_test()
                   && oddGroups[7].label == "zebra" && oddGroups[7].count == 2,
               "other tags: one row per name whatever the case, A to Z");
     }
+
+    // The selection when the list is shown from the top: on the first screen it stays, further
+    // down the first row takes over, so the selected take is always one that can be seen.
+    check(selectionFromTop(0, 8) == 0 && selectionFromTop(7, 8) == 7, "a selection on the first screen stays");
+    check(selectionFromTop(8, 8) == 0 && selectionFromTop(31, 8) == 0, "one below it gives way to the first row");
+    check(selectionFromTop(-1, 8) == -1, "no selection stays none");
+    check(selectionFromTop(31, 0) == 31, "with no height yet the row is left alone");
+
+    // The heading at the three widths the centre column has in a 700, 760 and 884 px library
+    // (244, 304 and 428), less the arrows (80) and the sort button (136). SHOW ALL is 90 wide,
+    // CLEAR FILTERS 130, 4 between them.
+    for (const auto column : { 244, 304, 428 })
+    {
+        const auto room = column - 80 - 136;
+        const auto both = planHeading(room, 110, 90 + 4 + 130);
+
+        check(both.actionsBelow, "the two actions drop to their own line when the text and they do not fit");
+        check(90 + 4 + 130 <= column, "where the column holds both at full width");
+        check(both.textWidth == juce::jmin(110, room), "and the text has the whole first line");
+
+        const auto none = planHeading(room, 110, 0);
+        check(! none.actionsBelow, "with no action showing there is no second line");
+    }
+
+    check(! planHeading(428 - 136, 110, 130).actionsBelow && planHeading(428 - 136, 110, 130).textWidth == 110,
+          "an action that fits beside the text stays beside it");
+    check(planHeading(-5, 110, 0).textWidth == 0, "no room is no room, not a negative width");
 
     if (failures == 0)
         std::cout << "  all library browse checks passed" << std::endl;
