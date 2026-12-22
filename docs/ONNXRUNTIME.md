@@ -101,8 +101,10 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
 2. **Link Quarry against it. Done for the unit tests, with no source changes.** `Features.cpp`
    uses a small, old part of the C++ API (`Env`, `SessionOptions`, `Session` from memory,
    `MemoryInfo`, `Value::CreateTensor`, `Run`), and none of it needed a change.
-   To repeat the test, stage the library **and** the model, in a clean build tree:
-   - copy the trial `include/` and `lib/` into `ThirdParty/onnxruntime/`;
+   To repeat the test, use a disposable checkout and stage the library **and** the model there:
+   - make a fresh clone of Quarry for the trial alone (never the main checkout, and never one
+     that releases are built from), with its own build directory; delete it when done;
+   - copy the trial `include/` and `lib/` into its `ThirdParty/onnxruntime/`;
    - copy the trial `model.with_runtime_opt.ort` to `Lib/ModelData/features_model.ort`;
    - run `py run.py --tests`;
    - then compare both staged files with the builder's output (`certutil -hashfile <file> SHA256`
@@ -114,6 +116,13 @@ From `build-win.bat` and `convert-model-to-ort.bat` in the upstream repo:
    the trial library. The tests pass either way, so a pass alone does not say which pair ran.
    The 2026-12-12 runs did not record that comparison: until the steps above are rerun, read
    the 1.32.0 column in the table at the top as unconfirmed.
+
+   Why a separate checkout: both staged paths are git-ignored, so the trial leaves `git status`
+   clean, and the same presence check then accepts the trial pair on every later build, release
+   builds included (`tools/release/release.py`, run from the main checkout per `PACKAGING.md`).
+   The release's dependency manifest would still report the pinned 1.14.1 archive and its
+   hash, so it would ship one runtime and credit another. A throwaway clone avoids that without
+   a restore step that a failed run could skip.
 3. **Prove it. Unit tests done; the rest is open.** `py run.py --tests` (the features test compares the transform against the Python
    reference in `Tests`), then the bench in `docs/BENCH.md`, then the standalone and the VST3.
 4. **Make it a script. Done, in `owenpkent/libonnxruntime-okstudio`.** One checked-in script that pins the ONNX Runtime commit and the Python
