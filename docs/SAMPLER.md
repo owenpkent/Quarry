@@ -421,10 +421,13 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     replacing only that property through a temporary file in the same folder, so everything
     else in the sidecar survives and a scan never reads half a file. A tick is applied to the
     tags the file holds at that moment, not to the list on screen, so a view that is out of
-    date cannot write away a tag it has not seen. The read, the change and the swap happen
-    under a lock on that sidecar, across threads and across Quarry processes on one machine,
-    so two ticks at the same moment both land (two machines writing one shared folder at the
-    same instant are not covered). The new file is read back before it replaces the old one,
+    date cannot write away a tag it has not seen. Inside one Quarry the saves happen one at
+    a time, so two cannot overlap. Nothing keeps two Quarry processes apart (the app and the
+    plugin in a host, or two machines on one shared folder): if both tick the same take within
+    the same few milliseconds, both report success and one tick is lost. A lock across
+    processes was tried and taken out again, because it could hold the page for two seconds
+    and a second spelling of the folder's path got round it. The new file is read back
+    before it replaces the old one,
     and anything but an exact copy is refused, so a full disk cannot leave an empty sidecar
     where the record was. A save that fails puts the pill back and says so in the status line,
     which holds the message for six seconds while a take is being recorded. The write is on

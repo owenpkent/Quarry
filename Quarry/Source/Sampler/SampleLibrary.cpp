@@ -188,23 +188,19 @@ bool SampleLibrary::setTag(const LibraryEntry& entry, const juce::String& name, 
     if (! entry.sidecarFile.existsAsFile())
         return false;
 
-    // One change to one sidecar at a time. Two writers that both read before either wrote would
-    // each put back the other's tag as absent, and both would report success. The process lock
-    // alone does not keep two threads of one process apart on every platform, hence both.
+    // One change at a time in this process. Two writers that both read before either wrote would
+    // each put back the other's tag as absent, and both would report success. The application
+    // only ever calls this on the message thread, where two calls cannot overlap anyway; this
+    // makes the same true for any other caller. It is held for one small read and write, so
+    // nobody waits on it for long.
+    //
+    // There is no lock across processes, on purpose. One was tried, named for the sidecar's
+    // path, and it was wrong twice: a second spelling of the same path (a short name, a mapped
+    // drive) was a second lock, and waiting for it held the message thread for up to two
+    // seconds. Two Quarry processes changing one take's tags within the same few milliseconds
+    // are therefore not kept apart; docs/SAMPLER.md says so.
     static juce::CriticalSection oneAtATime;
     const juce::ScopedLock inProcess(oneAtATime);
-
-    juce::InterProcessLock acrossProcesses("quarry-sidecar-"
-                                           + juce::String::toHexString(entry.sidecarFile.getFullPathName().toLowerCase().hashCode64()));
-
-    if (! acrossProcesses.enter(2000))
-        return false;
-
-    struct Release
-    {
-        juce::InterProcessLock& lock;
-        ~Release() { lock.exit(); }
-    } release { acrossProcesses };
 
     // Read fresh, not taken from the entry: the entry is what the last scan saw, and the file may
     // have gained properties since (a transcript, a picture finishing, another tag) that must

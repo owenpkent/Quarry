@@ -211,9 +211,10 @@ inline bool take_tags_test()
         }
 
         //----------------------------------------------------------------------
-        // Two changes at the same moment. Each reads the sidecar, changes one tag and swaps the
-        // file; without a lock both read the same old text and the second swap takes the first
-        // one's tag away, with both reporting success.
+        // Two changes at the same moment, from two threads of this process. Each reads the
+        // sidecar, changes one tag and swaps the file; if they were not taken one at a time both
+        // would read the same old text and the second swap would take the first one's tag away,
+        // with both reporting success. (Two processes are not kept apart, and are not tested.)
         {
             auto lost = 0, failed = 0;
 

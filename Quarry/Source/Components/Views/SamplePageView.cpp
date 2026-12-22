@@ -1987,9 +1987,10 @@ void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, con
 
     // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
     // view has already shown the change, so there is nothing to wait for and nothing to hide. A
-    // sidecar that cannot be written is refused at once, and a swap that fails gives up within
-    // 60 ms (SampleLibrary::replaceText). What is left is a folder on a share that has stalled,
-    // which holds this up as it holds up delete and every other thing the page does with a file.
+    // sidecar that cannot be written is refused at once, a swap that fails gives up within
+    // 60 ms (SampleLibrary::replaceText), and nothing here waits on a lock another process could
+    // be holding. What is left is a folder on a share that has stalled, which holds this up as
+    // it holds up delete and every other thing the page does with a file.
     if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk))
     {
         // The sidecar is untouched, so what is on disk is what the take had before. Put the view

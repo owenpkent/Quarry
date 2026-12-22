@@ -1895,18 +1895,11 @@ void SampleLibraryView::_dropReleasedTakeSoon(int inTriesLeft)
             return;
         }
 
-        auto& list = safe->mTakeList;
-        const auto before = list.getSelectedRow();
-
+        // A list rebuilt in place is measured from the picked take, so if the take that left
+        // was above it the list moves up by that row and the picked row stays under the pointer.
+        // Nothing more is done here: moving the list a second time put the picked take out of
+        // sight when it was the last row.
         safe->_rebuildList(Scroll::keep);
-
-        // If the take that left was above the picked one, the view moves up with it, so the
-        // picked row is still where the pointer is.
-        const auto after = list.getSelectedRow();
-
-        if (after >= 0 && after < before)
-            if (auto* viewport = list.getViewport())
-                viewport->setViewPosition(0, jmax(0, viewport->getViewPositionY() - (before - after) * list.getRowHeight()));
     });
 }
 
