@@ -709,4 +709,42 @@ inline juce::String scopeName(const Scope& scope, juce::Time now)
     return {};
 }
 
+//==============================================================================
+// Two rules of the view that are arithmetic, kept here so they can be tested without a window.
+
+/**
+ * The row to select when the list is shown from its top. `keptRow` is where the take that was
+ * selected has ended up (or the row chosen in its place), `pageRows` how many whole rows are on
+ * screen. A selection on the first screen stays; one further down gives way to the first row,
+ * because the list is at the top and a selected row nobody can see is what DELETE would remove.
+ * With no height yet (`pageRows` of 0) nothing is on screen and the row is left alone.
+ */
+inline int selectionFromTop(int keptRow, int pageRows) noexcept
+{
+    return pageRows > 0 && keptRow >= pageRows ? 0 : keptRow;
+}
+
+/** How the heading's text and its two actions (SHOW ALL, CLEAR FILTERS) share the line. */
+struct HeadingPlan
+{
+    int textWidth = 0;         // what the name and the count get
+    bool actionsBelow = false; // the actions take a line of their own under the heading
+};
+
+/**
+ * `room` is the width the text and the actions have between them, `textWanted` the width of
+ * the name and count, `actionsWidth` the width of whichever actions are showing (0 for none).
+ * The actions are never squeezed out by the text: if both do not fit, the actions drop to
+ * their own line and the text has the whole of this one.
+ */
+inline HeadingPlan planHeading(int room, int textWanted, int actionsWidth) noexcept
+{
+    room = juce::jmax(0, room);
+
+    if (actionsWidth <= 0 || textWanted + 4 + actionsWidth <= room)
+        return { juce::jmin(textWanted, room), false };
+
+    return { juce::jmin(textWanted, room), true };
+}
+
 } // namespace quarry::sampler::browse
