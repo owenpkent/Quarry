@@ -24,7 +24,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and tagged NEW.
 - The Sample page opens in a wider window, about 1300 across, so the list has room for whole
   titles with the picked take beside it. The window goes back to its usual width on
-  Transcribe, and a display too small for the wider window keeps the old width.
+  Transcribe. A display too small for the wider window gets as wide a one as it has room
+  for, and never a narrower one than before.
 
 ### Fixed
 
