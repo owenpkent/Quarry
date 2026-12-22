@@ -198,6 +198,20 @@ inline bool sampler_test()
               "a two part suffix is handled");
         check(tidyWindowTitle("A - Other Site", "chrome.exe", yt) == "A - Other Site",
               "a segment that names neither is kept");
+
+        // The words that name a site or an application also turn up in titles.
+        check(tidyWindowTitle("Band - YouTube Star - YouTube - Google Chrome", "chrome.exe", yt) == "Band - YouTube Star",
+              "a title segment that only starts with the site's name is kept");
+        check(tidyWindowTitle("Band - YouTube Star - Google Chrome", "chrome.exe", yt) == "Band - YouTube Star",
+              "and it is kept when the site did not sign the title");
+        check(tidyWindowTitle("Song - YouTube - YouTube - Google Chrome", "chrome.exe", yt) == "Song - YouTube",
+              "the site is taken off once");
+        check(tidyWindowTitle("Song - Chrome Hearts - Google Chrome", "chrome.exe") == "Song - Chrome Hearts",
+              "the application is only the last segment");
+        check(tidyWindowTitle("Song - Chromeo", "chrome.exe") == "Song - Chromeo",
+              "the application's name has to be a whole word");
+        check(tidyWindowTitle("Page - Mozilla Firefox Private Browsing", "firefox.exe") == "Page",
+              "a browser that says more than its name is still the browser");
     }
 
     {
@@ -207,6 +221,10 @@ inline bool sampler_test()
               "Unicode letters stay, runs collapse, trailing dots and spaces go");
         check(fileSafeTitle("Keeps Its CASE") == "Keeps Its CASE", "case is kept");
         check(fileSafeTitle("???").isEmpty(), "only illegal characters leaves nothing");
+        check(fileSafeTitle("Wait... What") == "Wait. What", "a run of dots is one dot");
+        check(fileSafeTitle("a..b....c") == "a.b.c", "wherever the run is");
+        check(fileSafeTitle("Vol. 2 .5") == "Vol. 2 .5", "single dots are left alone");
+        check(! fileSafeTitle(". .. ... ....").contains(".."), "no name holds two dots together");
 
         const auto capped = fileSafeTitle("the quick brown fox jumps over the lazy dog", 20);
         check(capped.length() <= 20, "a long title is capped");
@@ -236,6 +254,67 @@ inline bool sampler_test()
         check(sampleStem(later, "", "") < sampleStem(again, "", ""), "and the two sort in the order they were made");
         check(appDisplayName("chrome.exe") == "Chrome", "an application name loses .exe and is capitalised");
         check(appDisplayName("").isEmpty(), "no application name stays empty");
+
+        // Windows opens a device, not a file, for these, whatever follows the first dot. Checked
+        // as strings: nothing here opens one.
+        check(sampleStem(when, "", "NUL.demo") == "_NUL.demo 2026-11-21 130038", "a device name is stepped around");
+        check(sampleStem(when, "", "aux.live") == "_aux.live 2026-11-21 130038", "in any case");
+        check(sampleStem(when, "", "com1 .mix") == "_com1 .mix 2026-11-21 130038", "and with a space before the dot");
+        check(sampleStem(when, "", "NUL") == "NUL 2026-11-21 130038", "a name that only starts with one is not a device");
+        check(sampleStem(when, "", "Console.log") == "Console.log 2026-11-21 130038", "nor is a longer word");
+        check(isWindowsDeviceName("LPT9.wav") && isWindowsDeviceName("conout$") && ! isWindowsDeviceName("COM10.wav")
+                  && ! isWindowsDeviceName("Take 2026-12-20 201105.wav"),
+              "the reserved names are the documented ones");
+    }
+
+    //==========================================================================
+    // From the name to the list and to Delete: whatever sampleStem makes, the library has to
+    // find the picture and the video beside it, or Delete leaves them on disk.
+    {
+        using quarry::sampler::SampleLibrary;
+
+        const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("quarry-sampler-naming-test");
+        dir.deleteRecursively();
+        dir.createDirectory();
+
+        const auto when = juce::Time(2026, 10, 21, 13, 0, 38);
+
+        for (const auto* title : { "Normal", "Wait... What", "End of the line...", "NUL.demo", "a..b" })
+        {
+            const auto stem = sampleStem(when, "chrome.exe", title);
+
+            dir.getChildFile(stem + ".wav").replaceWithText("x");
+            dir.getChildFile(stem + ".png").replaceWithText("x");
+            dir.getChildFile(stem + ".mp4").replaceWithText("x");
+
+            auto* source = new juce::DynamicObject();
+            source->setProperty("windowTitle", juce::String(title));
+            source->setProperty("screenshot", stem + ".png");
+            auto* video = new juce::DynamicObject();
+            video->setProperty("file", stem + ".mp4");
+            auto* record = new juce::DynamicObject();
+            record->setProperty("schema", 1);
+            record->setProperty("capturedAt", "2026-11-21T13:00:38.000Z");
+            record->setProperty("source", juce::var(source));
+            record->setProperty("video", juce::var(video));
+
+            dir.getChildFile(stem + ".json").replaceWithText(juce::JSON::toString(juce::var(record)));
+        }
+
+        const auto entries = SampleLibrary::scan(dir);
+        check(entries.size() == 5, "every named take is listed");
+
+        for (const auto& entry : entries)
+        {
+            const auto stem = entry.sidecarFile.getFileNameWithoutExtension();
+
+            check(entry.imageFile == dir.getChildFile(stem + ".png"), "the take's picture is found beside it");
+            check(entry.videoFile == dir.getChildFile(stem + ".mp4"), "and so is its video");
+            check(entry.windowTitle.isNotEmpty(), "the title as it was is still in the sidecar");
+        }
+
+        dir.deleteRecursively();
     }
 
     {
