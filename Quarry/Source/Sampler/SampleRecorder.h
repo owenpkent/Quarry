@@ -67,9 +67,10 @@ public:
 
         `windowHandle` is which of the application's windows this take is of, and `ownerPid` the
         process that owned it when it was picked. A chosen window is never replaced by a guess:
-        if it is no longer a window owned by `ownerPid`, start fails before anything is opened.
-        Zero leaves the window to be guessed, which is what it was before there was anything to
-        pass; `ownerPid` is ignored then. */
+        if it is no longer a window owned by `ownerPid`, or is hidden or cloaked, start fails
+        before anything is opened. Zero is a session pick (an application with no window): the
+        take is its audio only, with no window title, address or screenshot, because nothing is
+        guessed for a window nobody chose. `ownerPid` is ignored then. */
     juce::Result start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
                        juce::uint64 windowHandle = 0, juce::uint32 ownerPid = 0);
 

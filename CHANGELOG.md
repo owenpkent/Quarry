@@ -10,16 +10,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,
-  or Record refuses to start. Its sound is the row's capture root, as the list shows it. (Sound is
-  recorded per application, never per window, so two windows of one application share it.)
-  What you picked is one row key (owner, window, capture root), so a window handle Windows
-  gives to another application can never be picked by mistake. Before, closing the picked window and pressing Record within a
-  quarter of a second could name the take after, and film, another window of the same
-  application, and save that window's screenshot even with the picture off; and the compact
-  dropdown could select a different window than the one clicked if the list changed while its
-  menu was open. Record now asks Windows whether the window is still there, a picked window
-  that was destroyed is dropped with a message, one that is only hidden is kept until it comes
-  back, and the dropdown no longer changes under an open menu.
+  or Record refuses to start. What you picked is one row key (owner, window, process recorded), so
+  a window handle Windows gives to another application can never be picked by mistake. Before,
+  closing the picked window and pressing Record within a quarter of a second could name the take
+  after, and film, another window of the same application, and save that window's screenshot even
+  with the picture off. Record now asks Windows whether the window is still there: a picked window
+  that was destroyed is dropped with a message. One that is hidden or cloaked (minimised to the
+  tray, on another desktop, suspended) is kept, and cannot be recorded until it is showing again.
+  The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
+  not change under an open menu; picking a window that has just closed leaves the previous pick
+  as it was. A pick of an application with no window records its sound only, with no title or
+  screenshot, instead of describing a window that opened since.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries

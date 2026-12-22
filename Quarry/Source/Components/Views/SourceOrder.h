@@ -8,6 +8,7 @@
 #include <JuceHeader.h>
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -460,6 +461,42 @@ inline std::optional<SourcePick> pickForItem(const std::vector<SourcePick>& item
         return std::nullopt;
 
     return items[(size_t) itemId - 1];
+}
+
+/**
+ * What a dropdown menu's result came to.
+ *
+ *  - `dismissed`: nothing was chosen, or the id was not one of the items.
+ *  - `picked`: the item's pick, to become the pick as it was when the menu was built.
+ *  - `closed`: the item named a row that is no longer there; the current pick is unchanged.
+ */
+struct MenuChoice
+{
+    enum class Kind { dismissed, picked, closed };
+
+    Kind kind = Kind::dismissed;
+    SourcePick pick;
+};
+
+/**
+ * The result of the dropdown's menu, resolved from the items the menu was built with (`snapshot`,
+ * id N at index N - 1) and never from the combo's selected id or the current list: both can have
+ * been rewritten by a refresh between the menu closing and this running. `stillThere` is the
+ * caller's live check for a row pick (the window still exists under its owner, or the session is
+ * still listed); a pick that fails it is `closed` and changes nothing.
+ */
+inline MenuChoice resolveMenuChoice(const std::vector<SourcePick>& snapshot, int resultId,
+                                    const std::function<bool(const SourcePick&)>& stillThere)
+{
+    const auto picked = pickForItem(snapshot, resultId);
+
+    if (! picked.has_value())
+        return {};
+
+    if (picked->isRow() && stillThere && ! stillThere(*picked))
+        return {MenuChoice::Kind::closed, {}};
+
+    return {MenuChoice::Kind::picked, *picked};
 }
 
 } // namespace SourceOrder

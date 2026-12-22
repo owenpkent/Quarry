@@ -78,6 +78,24 @@ private:
     ComClass* ptr = nullptr;
 };
 
+/**
+ * True for the windows Windows keeps but nobody is looking at.
+ *
+ * A suspended UWP app - Mail, Settings, anything from the Store that has been minimised long
+ * enough - keeps a visible, titled, unowned top-level window that draws nothing and cannot be
+ * switched to. IsWindowVisible says yes to all of them. DWM knows better, and this is the only
+ * way to ask it.
+ */
+bool isCloaked(HWND window)
+{
+    DWORD cloaked = 0;
+
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))))
+        return false;
+
+    return cloaked != 0;
+}
+
 struct WindowSearch
 {
     DWORD processId = 0;
@@ -93,7 +111,7 @@ BOOL CALLBACK collectWindows(HWND window, LPARAM userData)
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
 
-    if (owner != search->processId || ! IsWindowVisible(window))
+    if (owner != search->processId || ! IsWindowVisible(window) || isCloaked(window))
         return TRUE;
 
     // Owned windows are tooltips, popups and menus. The title is on the frame.
@@ -185,6 +203,20 @@ HWND asWindow(juce::uint64 handle)
     return (window != nullptr && IsWindow(window)) ? window : nullptr;
 }
 
+/** What Windows says about a live window right now. */
+WindowState stateOf(HWND window)
+{
+    WindowState state;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+
+    state.exists = true;
+    state.ownerPid = (juce::uint32) owner;
+    state.visible = IsWindowVisible(window) != FALSE;
+    state.cloaked = isCloaked(window);
+    return state;
+}
+
 /** The window to describe a capture by: the one chosen, or (only when none was) the best guess. */
 WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen, juce::uint32 chosenOwner)
 {
@@ -200,11 +232,9 @@ WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen, juce::uint32
         if (window == nullptr)
             return {};
 
-        DWORD owner = 0;
-        GetWindowThreadProcessId(window, &owner);
-
-        return isSamePickedWindow(true, (juce::uint32) owner, chosenOwner) ? WindowChoice { window, false }
-                                                                          : WindowChoice {};
+        return judgePickedWindow(stateOf(window), chosenOwner) == PickedWindow::usable
+                 ? WindowChoice { window, false }
+                 : WindowChoice {};
     }
 
     auto current = (DWORD) processId;
@@ -326,24 +356,6 @@ juce::String addressBarOf(HWND window)
     }
 
     return {};
-}
-
-/**
- * True for the windows Windows keeps but nobody is looking at.
- *
- * A suspended UWP app - Mail, Settings, anything from the Store that has been minimised long
- * enough - keeps a visible, titled, unowned top-level window that draws nothing and cannot be
- * switched to. IsWindowVisible says yes to all of them. DWM knows better, and this is the only
- * way to ask it.
- */
-bool isCloaked(HWND window)
-{
-    DWORD cloaked = 0;
-
-    if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))))
-        return false;
-
-    return cloaked != 0;
 }
 
 struct DesktopWindowRow
@@ -509,21 +521,25 @@ WindowState windowState(juce::uint64 windowHandle)
     WindowState state;
 
     if (auto* window = asWindow(windowHandle))
-    {
-        DWORD owner = 0;
-        GetWindowThreadProcessId(window, &owner);
-
-        state.exists = true;
-        state.ownerPid = (juce::uint32) owner;
-    }
+        state = stateOf(window);
 
     return state;
+}
+
+PickedWindow checkPickedWindow(juce::uint64 windowHandle, juce::uint32 ownerPid)
+{
+    return judgePickedWindow(windowState(windowHandle), ownerPid);
 }
 
 bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid)
 {
     const auto state = windowState(windowHandle);
     return isSamePickedWindow(state.exists, state.ownerPid, ownerPid);
+}
+
+bool isPickableWindow(juce::uint64 windowHandle, juce::uint32 ownerPid)
+{
+    return checkPickedWindow(windowHandle, ownerPid) == PickedWindow::usable;
 }
 
 SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle, juce::uint32 ownerPid)

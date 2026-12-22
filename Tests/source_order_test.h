@@ -584,6 +584,98 @@ inline bool source_order_test()
               "an id outside the items is nothing");
     }
 
+    // The dropdown's result is resolved from the menu's own copy, after the live list has changed
+    // in the gap between the menu closing and the result being read.
+    {
+        using SourceOrder::MenuChoice;
+        using SourceOrder::SourcePick;
+
+        const SourcePick browser = SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const SourcePick player = SourcePick::onRow(SourceOrder::key(300, 0xC, 300));
+        const SourcePick editor = SourcePick::onRow(SourceOrder::key(200, 0xE, 200));
+
+        // Built from: everything, browser, player, editor. The current pick is the browser.
+        const std::vector<SourcePick> snapshot { SourcePick::everythingPick(), browser, player, editor };
+
+        // The live list is now re-ranked (player first, editor second) and the browser dropped out.
+        const std::vector<Key> live { SourceOrder::key(300, 0xC, 300), SourceOrder::key(200, 0xE, 200) };
+        const auto isLive = [&](const SourcePick& p) {
+            return SourceOrder::resolvePick(p, live, {false, false}) != SourceOrder::none;
+        };
+
+        const auto chose = SourceOrder::resolveMenuChoice(snapshot, 4, isLive);
+        check(chose.kind == MenuChoice::Kind::picked && chose.pick == editor,
+              "item 4 is the editor it was when the menu was built, not the row now in its place");
+
+        const auto closed = SourceOrder::resolveMenuChoice(snapshot, 2, isLive);
+        check(closed.kind == MenuChoice::Kind::closed, "an item whose row is gone is closed, not another row");
+
+        const auto everything = SourceOrder::resolveMenuChoice(snapshot, 1, isLive);
+        check(everything.kind == MenuChoice::Kind::picked && everything.pick.kind == SourcePick::Kind::everything,
+              "everything needs no row");
+
+        check(SourceOrder::resolveMenuChoice(snapshot, 0, isLive).kind == MenuChoice::Kind::dismissed,
+              "id 0 is a dismissed menu");
+        check(SourceOrder::resolveMenuChoice(snapshot, 9, isLive).kind == MenuChoice::Kind::dismissed,
+              "an id outside the snapshot is dismissed");
+        check(SourceOrder::resolveMenuChoice({}, 1, isLive).kind == MenuChoice::Kind::dismissed,
+              "the placeholder item of an empty menu chooses nothing");
+
+        // The live check can also be Windows' answer about a window the list no longer shows.
+        const auto hiddenButThere = SourceOrder::resolveMenuChoice(snapshot, 2, [](const SourcePick&) { return true; });
+        check(hiddenButThere.kind == MenuChoice::Kind::picked && hiddenButThere.pick == browser,
+              "a window that exists but is not listed is still picked");
+    }
+
+    // Hidden, cloaked, destroyed, taken over: what is kept, what clears, what may be captured.
+    {
+        using quarry::sampler::PickedWindow;
+        using quarry::sampler::WindowState;
+        using quarry::sampler::judgePickedWindow;
+
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+
+        const auto judge = [](bool exists, juce::uint32 owner, bool visible, bool cloaked) {
+            WindowState state;
+            state.exists = exists;
+            state.ownerPid = owner;
+            state.visible = visible;
+            state.cloaked = cloaked;
+            return judgePickedWindow(state, 100);
+        };
+
+        check(judge(true, 100, true, false) == PickedWindow::usable, "showing under its owner: capturable");
+        check(judge(true, 100, false, false) == PickedWindow::notShowing, "hidden: kept, not capturable");
+        check(judge(true, 100, true, true) == PickedWindow::notShowing, "cloaked though visible: kept, not capturable");
+        check(judge(true, 100, false, true) == PickedWindow::notShowing, "hidden and cloaked: kept, not capturable");
+        check(judge(false, 0, false, false) == PickedWindow::gone, "destroyed: over");
+        check(judge(true, 400, true, false) == PickedWindow::gone, "a new owner: over, however visible");
+        check(judge(true, 0, true, false) == PickedWindow::gone, "no owner: over");
+
+        // The pick clears exactly when the window is gone, and a hidden or cloaked one never clears.
+        for (const auto exists : {false, true})
+            for (const auto owner : {0u, 100u, 400u})
+                for (const auto visible : {false, true})
+                    for (const auto cloaked : {false, true})
+                    {
+                        const auto gone = judge(exists, owner, visible, cloaked) == PickedWindow::gone;
+                        check(SourceOrder::shouldClearPick(pick, false, exists, owner) == gone,
+                              "the pick clears when, and only when, the window is gone");
+                    }
+
+        check(! SourceOrder::shouldClearPick(pick, false, true, 100), "hidden or cloaked under its owner: kept");
+    }
+
+    // A pick with no window describes none: audio only.
+    {
+        check(! quarry::sampler::describesWindow(0), "a session pick (no window) takes no title, address or screenshot");
+        check(quarry::sampler::describesWindow(0xA), "a window pick is described by that window");
+        check(! quarry::sampler::describesWindow(SourceOrder::windowlessKey(77).windowHandle),
+              "a session key has no window to describe");
+        check(quarry::sampler::describesWindow(SourceOrder::key(100, 0xA, 100).windowHandle),
+              "a window key has one");
+    }
+
     // A held slot whose handle comes back under a new owner shows as gone.
     {
         const std::vector<Key> slots { SourceOrder::key(100, 0xA, 100), K(2, 20) };

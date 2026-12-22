@@ -50,8 +50,17 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     if (recording.load())
         return juce::Result::fail("Already recording");
 
-    if (windowHandle != 0 && ! isWindowOwnedBy(windowHandle, ownerPid))
-        return juce::Result::fail("The window you picked closed. Pick another.");
+    // Checked with Windows now, before anything is opened. Only a chosen window can fail here;
+    // a choice with no window (a session) is audio only and has nothing to check.
+    if (describesWindow(windowHandle))
+    {
+        switch (checkPickedWindow(windowHandle, ownerPid))
+        {
+            case PickedWindow::usable:     break;
+            case PickedWindow::notShowing: return juce::Result::fail("The window you picked is not showing. Record waits for it.");
+            case PickedWindow::gone:       return juce::Result::fail("The window you picked closed. Pick another.");
+        }
+    }
 
     reset();
     root = libraryRoot;
@@ -65,12 +74,17 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     pending.source.sessionVolume = source.volume;
 
     // Asked once, at the start. The window may be showing something else by the time this
-    // take ends, and what a sample records is what was playing.
-    const auto identity = identifySource(source.processId, windowHandle, ownerPid);
-    pending.source.windowTitle = identity.windowTitle;
-    pending.source.url = identity.url;
+    // take ends, and what a sample records is what was playing. Only for a window somebody chose:
+    // a session pick is audio only, and a title, address or screenshot found by guessing would
+    // describe a window nobody picked (one that opened since the list was drawn, or an ancestor's).
+    if (describesWindow(windowHandle))
+    {
+        const auto identity = identifySource(source.processId, windowHandle, ownerPid);
+        pending.source.windowTitle = identity.windowTitle;
+        pending.source.url = identity.url;
 
-    sourceImage = captureWindowImage(source.processId, windowHandle, ownerPid);
+        sourceImage = captureWindowImage(source.processId, windowHandle, ownerPid);
+    }
 
     usingEndpoint = false;
 
