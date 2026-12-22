@@ -363,6 +363,12 @@ inline juce::String slugify(const juce::String& text, int maxLength = 48)
  * (`<>:"/\|?*` and control characters) become spaces, runs of whitespace collapse to one
  * space, and trailing dots and spaces go, since Windows silently drops them.
  *
+ * A run of dots becomes one dot ("Wait... What" is "Wait. What"). The library refuses any
+ * companion file whose name holds "..", as a guard against a crafted sidecar reaching out of
+ * its folder (SampleLibrary::siblingNamed), so a take named with an ellipsis would lose its
+ * picture and its video in the list, and Delete would leave them on disk. The title as it
+ * was is still in the sidecar.
+ *
  * Capped on a word boundary under the same rule as slugify: keep the last whole word unless
  * that throws away more than half the name.
  */
@@ -380,6 +386,9 @@ inline juce::String fileSafeTitle(const juce::String& text, int maxLength = 60)
             pendingSpace = true;
             continue;
         }
+
+        if (character == '.' && ! pendingSpace && out.endsWithChar('.'))
+            continue;
 
         if (pendingSpace && out.isNotEmpty())
             out += ' ';
@@ -456,6 +465,14 @@ inline juce::String siteLabelFromUrl(const juce::String& url)
  * the site is also in the metadata and only crowds the name: with a youtube.com address,
  * "(273) 18+ / Demo - YouTube - Google Chrome" becomes "18+ / Demo". Without a URL the
  * site name stays, since there is nothing to say it is the site rather than the title.
+ *
+ * Both rules are narrow on purpose, because the words that name an application or a site
+ * also turn up in titles. The application is only ever the very last segment and must hold
+ * its name as a whole word ("Google Chrome", not "Chromeo"). The site is taken off once, and
+ * only when the segment is the site and nothing else ("YouTube"), or the site and "Music"
+ * ("YouTube Music"). So "Band - YouTube Star - YouTube - Google Chrome" keeps
+ * "Band - YouTube Star". The cost is that a site which signs its pages some other way
+ * ("Spotify Web Player") stays in the name.
  */
 inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName,
                                     const juce::String& url = {})
@@ -483,7 +500,10 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
 
     // Titles separate with a hyphen, sometimes an en or em dash. Peel trailing segments off
     // for as long as they are naming the application or the site rather than the thing
-    // being played.
+    // being played: the application first, if it is there, then the site, each once.
+    auto peeled = 0;
+    auto siteGone = false;
+
     for (;;)
     {
         auto cut = out.lastIndexOf(" - ");
@@ -505,13 +525,17 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
 
         const auto tailSlug = slugify(out.substring(cut + width).trim(), 64);
 
-        const auto namesSource = sourceSlug.isNotEmpty() && tailSlug.contains(sourceSlug);
-        const auto namesSite   = siteLabel.isNotEmpty() && tailSlug.contains(siteLabel);
+        const auto namesSource = peeled == 0 && sourceSlug.isNotEmpty()
+                                 && ("-" + tailSlug + "-").contains("-" + sourceSlug + "-");
+        const auto namesSite = ! siteGone && siteLabel.isNotEmpty()
+                               && (tailSlug == siteLabel || tailSlug == siteLabel + "-music");
 
         if (! namesSource && ! namesSite)
             break;
 
+        siteGone = siteGone || (namesSite && ! namesSource);
         out = out.substring(0, cut).trim();
+        ++peeled;
     }
 
     return out;
@@ -525,6 +549,26 @@ inline juce::String appDisplayName(const juce::String& sourceName)
     return name.isEmpty() ? name : name.substring(0, 1).toUpperCase() + name.substring(1);
 }
 
+/**
+ * True when Windows would open a device and not a file of this name. The reserved names are
+ * CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM and LPT followed by one digit, in any case,
+ * and a name is reserved when the part before its first dot is one of them, whatever follows:
+ * "NUL.demo 2026-11-21 130038.wav" is the null device, and a take written to it is gone.
+ * Trailing spaces before the dot do not help ("NUL .txt" is still the device).
+ */
+inline bool isWindowsDeviceName(const juce::String& fileName)
+{
+    const auto base = fileName.upToFirstOccurrenceOf(".", false, false).trimEnd().toUpperCase();
+
+    for (const auto* name : { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" })
+        if (base == name)
+            return true;
+
+    // The digit may also be a superscript one, two or three, which Windows treats the same.
+    return base.length() == 4 && (base.startsWith("COM") || base.startsWith("LPT"))
+           && juce::String::fromUTF8("0123456789\xc2\xb9\xc2\xb2\xc2\xb3").containsChar(base[3]);
+}
+
 /** The folder a capture lands in: one per month, "2026-08". A month holds few enough files
     to browse, and the date and time are in each file's own name. */
 inline juce::String dateFolder(juce::Time when)
@@ -533,12 +577,23 @@ inline juce::String dateFolder(juce::Time when)
 }
 
 /**
- * The filename, without extension: "18+ Demo 2026-11-21 1300".
+ * The filename, without extension: "18+ Demo 2026-11-21 130038".
  *
- * Title first, as the person would say it, then the date and the time to the minute so a
- * folder still sorts by name within a title. The title keeps its case and spaces. With no
+ * Title first, as the person would say it, then the date and the time so a folder still sorts
+ * by name within a title. The time is to the second, not the minute, so that a name is used
+ * once: to the minute, a take deleted and recorded again within that minute got the first
+ * one's name, and anything that had remembered the file by its path (a library catalog, a
+ * project) would then be pointing at other audio. The title keeps its case and spaces. With no
  * title the application's name stands in, capitalised and without ".exe" ("Chrome 2026-12-20
- * 2011"), and with nothing known at all the name starts "Take".
+ * 201105"), and with nothing known at all the name starts "Take".
+ *
+ * A name Windows reserves for a device gets an underscore in front ("_NUL.demo 2026-11-21
+ * 130038"), see isWindowsDeviceName.
+ *
+ * The time is the local wall clock, so "used once" has one known hole: in the hour that is
+ * repeated when the clocks go back, the same second comes round twice. Two takes of one title
+ * exactly an hour apart in that hour, the first deleted before the second is made, share a
+ * name. uniqueStem covers the case where the first is still there.
  */
 inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
                                const juce::String& url = {})
@@ -551,7 +606,8 @@ inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, 
     if (name.isEmpty())
         name = "Take";
 
-    return name + " " + when.formatted("%Y-%m-%d %H%M");
+    const auto stem = name + " " + when.formatted("%Y-%m-%d %H%M%S");
+    return isWindowsDeviceName(stem) ? "_" + stem : stem;
 }
 
 /** `stem`, or `stem (2)`, or the first number after that which is not taken. Nothing a
