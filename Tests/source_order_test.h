@@ -11,7 +11,9 @@
 #ifndef QUARRY_SOURCE_ORDER_TEST_H
 #define QUARRY_SOURCE_ORDER_TEST_H
 
+#include <algorithm>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,7 +26,7 @@ static int failures = 0;
 using SourceOrder::Entry;
 using SourceOrder::Key;
 
-/** A row as the list shows it: (capture root, window). Rows here are their own owner unless
+/** A row as the list shows it: (process recorded, window). Rows here are their own owner unless
     `owned` says otherwise, so the pair is enough to tell them apart. */
 using Shown = std::pair<juce::uint32, juce::uint64>;
 
@@ -61,10 +63,63 @@ static std::vector<Key> keys(const std::vector<Shown>& shown)
     return out;
 }
 
-/** A row that is its own owner and root. */
+/** A row that is its own owner and process. */
 static Key K(juce::uint32 pid, juce::uint64 window)
 {
     return SourceOrder::key(pid, window, pid);
+}
+
+/** One row as the page finds it on a refresh, before it is ranked. */
+struct Found
+{
+    juce::uint32 pid;
+    juce::uint64 window;
+    const char* name;
+    juce::uint32 ownerPid;
+    const char* ownerName;
+    bool loud;
+    bool session;
+};
+
+/** What the page does on a refresh: the application's sound memory is updated from the loudest of
+    its rows, the rows are ranked with it, and the result is returned as keys in list order. */
+static std::vector<Key> refresh(std::map<juce::uint32, SourceOrder::Hearing>& hearing,
+                                const std::vector<Found>& found, const std::vector<Key>& previous,
+                                juce::uint32 nowMs)
+{
+    constexpr juce::uint32 hold = 3000;
+
+    std::vector<std::pair<juce::uint32, bool>> loudness;
+
+    for (const auto& f : found)
+        loudness.emplace_back(f.ownerPid, f.loud);
+
+    SourceOrder::hearApplications(hearing, loudness, nowMs);
+
+    std::vector<Entry> rows;
+
+    for (const auto& f : found)
+        rows.push_back({f.pid, f.window, SourceOrder::audible(hearing[f.ownerPid], nowMs, hold), f.session,
+                        f.ownerPid, f.ownerName});
+
+    std::vector<Key> out;
+
+    for (const auto index : SourceOrder::order(rows, previous))
+        out.push_back(SourceOrder::keyOf(rows[index]));
+
+    return out;
+}
+
+/** The owners of a list of keys, each once, in order. */
+static std::vector<juce::uint32> owners(const std::vector<Key>& list)
+{
+    std::vector<juce::uint32> out;
+
+    for (const auto& k : list)
+        if (std::find(out.begin(), out.end(), k.ownerPid) == out.end())
+            out.push_back(k.ownerPid);
+
+    return out;
 }
 
 static void check(bool condition, const std::string& what)
@@ -172,40 +227,136 @@ inline bool source_order_test()
         expect(ordered(oneWay, {}), ordered(otherWay, {}), "same-named processes order by pid");
     }
 
-    // A browser's windows are reported under the audio child's pid while a tab plays and under
-    // the browser's own when the child's session drops for a refresh. Same program, so the row is
-    // rooted at the owner either way: same key, and the rank follows the owner, so two audible apps
-    // both named "Browser" do not trade places when that happens.
+    // Sound is remembered per application. A browser (owner 100) has its window reported by a
+    // helper (150) while a tab plays; a player (300) plays too. When the helper's session drops for
+    // a refresh the window is still listed, as the browser's own silent row, and nothing the
+    // browser's hearing held may be lost: the browser stays above the player, which is louder in
+    // name only and ranks after it. Run with a helper of another name too: the owner's name ranks.
+    for (const auto* helperName : { "audiohelper", "browser" })
     {
-        const auto childOn  = std::vector<Entry> { owned(100, 1, "browser", 100, "Browser", true, true),
-                                                   owned(120, 8, "browser", 120, "Browser", true, true) };
-        const auto childOff = std::vector<Entry> { owned(100, 1, "browser", 100, "Browser", true, false),
-                                                   owned(120, 8, "browser", 120, "Browser", true, true) };
+        std::map<juce::uint32, SourceOrder::Hearing> hearing;
 
-        const auto windows = [](const std::vector<Shown>& s) {
-            std::vector<juce::uint64> out;
-
-            for (const auto& x : s)
-                out.push_back(x.second);
-
-            return out;
+        const auto withHelper = std::vector<Found> {
+            {150, 1, helperName, 100, "Browser", true, true},
+            {300, 4, "player", 300, "Player", true, true},
         };
 
-        // Starting from either side, toggling the session off and on moves nothing.
-        for (const auto startOn : { true, false })
-        {
-            const auto& start = startOn ? childOn : childOff;
-            const auto& other = startOn ? childOff : childOn;
+        const auto helperDropped = std::vector<Found> {
+            {100, 1, "browser", 100, "Browser", false, false},
+            {300, 4, "player", 300, "Player", true, true},
+        };
 
-            const auto first = ordered(start, {});
-            const auto base = windows(first);
+        const std::vector<juce::uint32> expected { 100, 300 };
 
-            const auto second = ordered(other, keys(first));
-            const auto third = ordered(start, keys(second));
+        auto list = refresh(hearing, withHelper, {}, 1000);
+        check(owners(list) == expected, "browser then player to begin with");
 
-            check(windows(second) == base, "a child session toggling off or on keeps the window order");
-            check(windows(third) == base, "and toggling back keeps it too");
-        }
+        list = refresh(hearing, helperDropped, list, 1256);
+        check(owners(list) == expected, "the helper's row disappearing for a refresh keeps the owner order");
+
+        list = refresh(hearing, helperDropped, list, 1512);
+        check(owners(list) == expected, "and for the next one");
+
+        list = refresh(hearing, withHelper, list, 1768);
+        check(owners(list) == expected, "the helper's row returning keeps it");
+    }
+
+    // The hold is the application's and it runs out: three seconds after the first silent refresh
+    // the quiet browser ranks after the player that is still playing.
+    {
+        std::map<juce::uint32, SourceOrder::Hearing> hearing;
+
+        const auto playing = std::vector<Found> {
+            {100, 1, "browser", 100, "Browser", true, true},
+            {300, 4, "player", 300, "Player", true, true},
+        };
+
+        const auto browserQuiet = std::vector<Found> {
+            {100, 1, "browser", 100, "Browser", false, true},
+            {300, 4, "player", 300, "Player", true, true},
+        };
+
+        auto list = refresh(hearing, playing, {}, 1000);
+        list = refresh(hearing, browserQuiet, list, 1256);
+        check(owners(list) == std::vector<juce::uint32>({100, 300}), "held just after the sound stops");
+
+        list = refresh(hearing, browserQuiet, list, 1256 + 2999);
+        check(owners(list) == std::vector<juce::uint32>({100, 300}), "held just inside three seconds");
+
+        list = refresh(hearing, browserQuiet, list, 1256 + 3000);
+        check(owners(list) == std::vector<juce::uint32>({300, 100}), "ranked after the player once the hold has passed");
+    }
+
+    // An application with no row left is forgotten, and comes back unheard.
+    {
+        std::map<juce::uint32, SourceOrder::Hearing> hearing;
+        const auto loud = std::vector<Found> { {100, 1, "browser", 100, "Browser", true, true} };
+        const auto other = std::vector<Found> { {300, 4, "player", 300, "Player", false, false} };
+
+        refresh(hearing, loud, {}, 1000);
+        check(hearing.count(100) == 1, "an application with rows is remembered");
+
+        refresh(hearing, other, {}, 1256);
+        check(hearing.count(100) == 0 && hearing.count(300) == 1, "one with no row left is dropped");
+
+        refresh(hearing, std::vector<Found> { {100, 1, "browser", 100, "Browser", false, false} }, {}, 1512);
+        check(! SourceOrder::audible(hearing[100], 1512, 3000), "and comes back unheard");
+    }
+
+    // A window keeps its place in its application when the process recorded for it changes: a
+    // silent window (owner, window, owner) whose tab starts to play is now (owner, window, helper).
+    {
+        const std::vector<Key> before { SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xB, 100),
+                                        SourceOrder::key(100, 0xC, 100) };
+
+        const std::vector<Entry> now {
+            owned(100, 0xB, "browser", 100, "Browser"),
+            owned(150, 0xA, "audiohelper", 100, "Browser", true, true),
+            owned(100, 0xC, "browser", 100, "Browser"),
+        };
+
+        std::vector<Key> got;
+
+        for (const auto index : SourceOrder::order(now, before))
+            got.push_back(SourceOrder::keyOf(now[index]));
+
+        check(got == std::vector<Key>({SourceOrder::key(100, 0xA, 150), SourceOrder::key(100, 0xB, 100),
+                                       SourceOrder::key(100, 0xC, 100)}),
+              "a window keeps its position when its recorded process changes");
+
+        // A window with no previous position at all goes to the end, in the order found.
+        const std::vector<Entry> withNew {
+            owned(100, 0xD, "browser", 100, "Browser"),
+            owned(150, 0xA, "audiohelper", 100, "Browser", true, true),
+            owned(100, 0xB, "browser", 100, "Browser"),
+            owned(100, 0xE, "browser", 100, "Browser"),
+        };
+
+        std::vector<juce::uint64> windows;
+
+        for (const auto index : SourceOrder::order(withNew, before))
+            windows.push_back(withNew[index].windowHandle);
+
+        check(windows == std::vector<juce::uint64>({0xA, 0xB, 0xD, 0xE}),
+              "windows never seen go after the rest, in the order found");
+
+        // Two rows of one window, one of them unchanged: the changed one cannot take its place.
+        const std::vector<Key> twoPlaces { SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xB, 100) };
+
+        const std::vector<Entry> split {
+            owned(100, 0xB, "browser", 100, "Browser"),
+            owned(150, 0xB, "audiohelper", 100, "Browser", true, true),
+            owned(100, 0xA, "browser", 100, "Browser"),
+        };
+
+        std::vector<Key> splitGot;
+
+        for (const auto index : SourceOrder::order(split, twoPlaces))
+            splitGot.push_back(SourceOrder::keyOf(split[index]));
+
+        check(splitGot == std::vector<Key>({SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xB, 100),
+                                            SourceOrder::key(100, 0xB, 150)}),
+              "an exact match keeps its place and the changed row follows its window");
     }
 
     // The rank follows the owner's name, not the child's: a browser whose audio process is called
@@ -328,7 +479,7 @@ inline bool source_order_test()
         check(! SourceOrder::audible({}, 5000, hold), "never heard is never audible");
     }
 
-    // The chosen row is what Record uses: a selection resolves by key (owner, window, root).
+    // The chosen row is what Record uses: a selection resolves by key (owner, window, process).
     {
         const std::vector<Key> keysNow { SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xB, 100),
                                          SourceOrder::windowlessKey(77) };
@@ -355,10 +506,10 @@ inline bool source_order_test()
         check(SourceOrder::resolve(keysNow, none3, SourceOrder::windowlessKey(77)) == 2, "windowless selection resolves");
         check(SourceOrder::windowlessKey(77) == SourceOrder::key(77, 0, 77), "a windowless session's key is (pid, 0, pid)");
 
-        // A different program on the window is not the row that was picked.
-        const std::vector<Key> otherRoot { SourceOrder::key(100, 0xA, 150) };
-        check(SourceOrder::resolve(otherRoot, {false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
-              "another root on the same window is another row");
+        // A different process on the window is not the row that was picked.
+        const std::vector<Key> otherProcess { SourceOrder::key(100, 0xA, 150) };
+        check(SourceOrder::resolve(otherProcess, {false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+              "another process on the same window is another row");
     }
 
     // A held slot whose handle comes back under a new owner shows as gone.
@@ -371,67 +522,55 @@ inline bool source_order_test()
               "held: the same handle under a new owner resolves to gone");
     }
 
+    // A held slot whose recorded process changes shows as gone: it would otherwise record another
+    // process than the one it showed.
+    {
+        const std::vector<Key> slots { SourceOrder::key(100, 0xA, 100), K(2, 20) };
+        const std::vector<Key> now { SourceOrder::key(100, 0xA, 150), K(2, 20) };
+
+        const auto s = SourceOrder::shown(now, {true, true}, slots, true);
+        check(s.size() == 2 && s[0] == SourceOrder::gone && s[1] == 1,
+              "held: a window whose recorded process changed resolves to gone");
+
+        check(SourceOrder::resolve(now, {false, false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+              "and a pick of it does not resolve to the changed row");
+    }
+
     // Sessions to rows.
     {
         using R = SourceOrder::SessionReport;
 
-        // Same-executable children 150 and 151 behind owner 100's window: one row rooted at 100.
-        const auto same = SourceOrder::mergeSessions({R{150, 0xA, 100, true, 0.2f, 0.9f, true},
-                                                       R{151, 0xA, 100, true, 0.7f, 0.5f, false}});
-        check(same.size() == 1, "same-executable children behind one window are one row");
+        // Two sessions of one pid behind one window are one row.
+        const auto same = SourceOrder::mergeSessions({R{150, 0xA, 100, 0.2f, 0.9f, true},
+                                                       R{150, 0xA, 100, 0.7f, 0.5f, false}});
+        check(same.size() == 1, "sessions of one pid behind one window are one row");
 
         if (same.size() == 1)
         {
-            check(same[0].root == 100, "rooted at the window's owner");
-            check(same[0].key == SourceOrder::key(100, 0xA, 100), "keyed (owner, window, owner)");
-            check(same[0].audioPids == std::vector<juce::uint32>({150, 151}), "carries both audio pids");
+            check(same[0].key == SourceOrder::key(100, 0xA, 150), "keyed (owner, window, session pid)");
+            check(same[0].first == 0, "remembers the first report");
             check(same[0].peak == 0.7f, "peak is the maximum");
             check(same[0].volume == 0.5f, "volume is the minimum");
             check(same[0].playing, "playing if either is");
         }
 
-        // A child pid change under the same owner keeps the key.
-        const auto swapped = SourceOrder::mergeSessions({R{152, 0xA, 100, true, 0.2f, 1.0f, true}});
-        check(swapped.size() == 1 && same.size() == 1 && swapped[0].key == same[0].key,
-              "a different child under the same owner keeps the key");
-
-        // A different executable on the same window is its own row, rooted at its pid.
-        const auto mixed = SourceOrder::mergeSessions({R{150, 0xA, 100, true, 0.2f, 1.0f, true},
-                                                        R{300, 0xA, 100, false, 0.4f, 0.6f, true}});
-        check(mixed.size() == 2, "a different executable on the window is its own row");
-
-        if (mixed.size() == 2)
-        {
-            check(mixed[1].root == 300 && mixed[1].key == SourceOrder::key(100, 0xA, 300), "rooted at its own pid");
-            check(mixed[1].audioPids == std::vector<juce::uint32>({300}), "and carries only its pid");
-            check(mixed[1].key != SourceOrder::key(100, 0xA, 100), "the owner's own key is free for its desktop row");
-        }
-
-        // An unreadable path is reported by the caller as not the same.
-        const auto unknown = SourceOrder::mergeSessions({R{150, 0xA, 100, false, 0.2f, 1.0f, true}});
-        check(unknown.size() == 1 && unknown[0].root == 150, "an unreadable path is treated as different");
+        // Two pids behind one window are two rows, as on master.
+        const auto two = SourceOrder::mergeSessions({R{150, 0xA, 100, 0.2f, 1.0f, true},
+                                                      R{151, 0xA, 100, 0.4f, 0.6f, true}});
+        check(two.size() == 2, "two session pids on one window are two rows");
+        check(two.size() == 2 && two[1].key == SourceOrder::key(100, 0xA, 151) && two[1].first == 1,
+              "each recorded from its own pid");
 
         // A windowless session: (pid, 0, pid), whatever owner was passed.
-        const auto bare = SourceOrder::mergeSessions({R{77, 0, 77, false, 0.1f, 1.0f, false}});
-        check(bare.size() == 1 && bare[0].key == SourceOrder::windowlessKey(77) && bare[0].root == 77,
+        const auto bare = SourceOrder::mergeSessions({R{77, 0, 12, 0.1f, 1.0f, false}});
+        check(bare.size() == 1 && bare[0].key == SourceOrder::windowlessKey(77),
               "a windowless session keeps (pid, 0, pid)");
 
-        // Two sessions of one pid are one audio pid.
-        const auto twice = SourceOrder::mergeSessions({R{77, 0, 77, false, 0.1f, 1.0f, false},
-                                                        R{77, 0, 77, false, 0.3f, 0.8f, true}});
-        check(twice.size() == 1 && twice[0].audioPids.size() == 1 && twice[0].peak == 0.3f && twice[0].volume == 0.8f,
-              "two sessions of one pid merge");
-    }
-
-    // The same owner, window and root held in a slot survives a change of audio child.
-    {
-        const auto before = SourceOrder::mergeSessions({{150, 0xA, 100, true, 0.2f, 1.0f, true}});
-        const auto after  = SourceOrder::mergeSessions({{151, 0xA, 100, true, 0.2f, 1.0f, true}});
-        const std::vector<Key> slots { before[0].key };
-        const std::vector<Key> now { after[0].key };
-
-        const auto s = SourceOrder::shown(now, {true}, slots, true);
-        check(s.size() == 1 && s[0] == 0, "held: a child pid change does not flicker the slot");
+        // Two windowless sessions of one pid are one row.
+        const auto twice = SourceOrder::mergeSessions({R{77, 0, 77, 0.1f, 1.0f, false},
+                                                        R{77, 0, 77, 0.3f, 0.8f, true}});
+        check(twice.size() == 1 && twice[0].peak == 0.3f && twice[0].volume == 0.8f,
+              "two windowless sessions of one pid merge");
     }
 
     if (failures == 0)

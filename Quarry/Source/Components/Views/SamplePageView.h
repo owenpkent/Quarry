@@ -126,29 +126,22 @@ private:
     friend struct LibraryModel;
 
     /** One thing you can record: an application, or one window of an application showing
-        several. Two browser windows are two rows and one process. What a row is, and which
-        process it records, is described in SourceOrder.h. */
+        several. Two browser windows are two rows and one process. What a row is, and what keeps
+        it in place from one refresh to the next, is described in SourceOrder.h. */
     struct SourceRow
     {
-        /** The capture root: the process Record captures, and with it everything that process
-            started. For a window whose sound comes from the same program that owns it, that is
-            the owner, whichever of its children plays; for a different program on the window, that
-            program's own pid; for a silent window, its owner. Not necessarily a process holding an
-            audio session: see `audioPids`. */
+        /** The process Record captures: the audio session's pid, or for a window with no session
+            its owner. */
         uint32 processId = 0;
 
-        /** Every process reporting an audio session for this row, so a volume fix reaches all of
-            them. Empty for a window with no session. */
-        std::vector<uint32> audioPids;
-
-        /** Describes the capture root. */
+        /** Describes `processId`. */
         String name;
 
-        /** The lowest session volume of the row's audio processes, which is what is baked into
-            the take. */
+        /** The session's volume (the lowest, if one process reports the window twice), which is
+            what is baked into the take. */
         float volume = 1.0f;
 
-        /** The loudest of them. */
+        /** The loudest of the row's sessions. */
         float peak = 0.0f;
         bool isPlaying = false;
 
@@ -161,10 +154,6 @@ private:
             heading. Carried across refreshes so the level glides between enumerations rather
             than stepping four times a second. */
         float shownPeak = 0.0f;
-
-        /** Carried across refreshes like shownPeak, so a pause between notes does not move
-            the row: see audibleHoldMs. */
-        SourceOrder::Hearing hearing;
 
         /** Which window this row stands for, or 0 when the application showed none. */
         uint64 windowHandle = 0;
@@ -210,7 +199,7 @@ private:
     static SourceOrder::Key _keyOf(const SourceRow& inRow);
 
     /** This row is the chosen one: the same key, which is the same window under the same owner
-        recorded from the same root. */
+        recorded from the same process. */
     bool _isSelected(const SourceRow& inRow) const;
 
     /** Makes this row the choice, and takes down the notice that the last pick closed. */
@@ -431,6 +420,11 @@ private:
         a window handle can be reused by another application, so the handle alone does not name the
         window that was picked. */
     SourceOrder::Key mSelectedKey;
+
+    /** Each application's sound history, by owner pid, carried across refreshes and dropped when
+        the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
+        disappears for a refresh does not make its application silent. */
+    std::map<uint32, SourceOrder::Hearing> mApplicationHearing;
 
     /** The "window closed" status has been given for the current choice. */
     bool mLostSelectionNoted = false;

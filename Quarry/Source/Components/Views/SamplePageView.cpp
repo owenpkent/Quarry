@@ -1185,19 +1185,6 @@ void SamplePageView::_refreshSources()
     for (const auto& window : desktop)
         ownerOf[window.handle] = { window.processId, window.processName };
 
-    // The full image path of a process, asked once per pid in this refresh. Empty when the
-    // process would not say, which counts as "not the same program" below.
-    std::map<uint32, String> pathCache;
-
-    const auto pathOf = [&pathCache](uint32 inPid) {
-        const auto cached = pathCache.find(inPid);
-
-        if (cached != pathCache.end())
-            return cached->second;
-
-        return pathCache[inPid] = quarry::sampler::executablePathOf(inPid);
-    };
-
     // What the merge needs besides SourceOrder::SessionReport, kept beside it.
     struct Reported
     {
@@ -1266,23 +1253,13 @@ void SamplePageView::_refreshSources()
                     perWindow.report.owner = (uint32) ownerPid;
             }
 
-            // The same program as the session? Then Record captures the window's owner, whichever
-            // of its children plays (SourceOrder.h). Either path unreadable is "not the same".
-            if (perWindow.report.owner != session.processId)
-            {
-                const auto sessionPath = pathOf(session.processId);
-                const auto ownerPath = pathOf(perWindow.report.owner);
-
-                perWindow.report.sameExecutable = sessionPath.isNotEmpty() && ownerPath.isNotEmpty()
-                                                  && sessionPath.equalsIgnoreCase(ownerPath);
-            }
-
             reported.push_back(std::move(perWindow));
         }
     }
 
-    // One row per key. Sessions behind one window from the same program are one row, recorded from
-    // the window's owner; a different program on the window is a row of its own.
+    // One row per (session pid, window), as always; only sessions of one pid reporting one window
+    // merge, because two rows with one key would break the held slots. The row records the
+    // session's own pid, as it always did: the owner is only for ranking and grouping.
     {
         std::vector<SourceOrder::SessionReport> reports;
         reports.reserve(reported.size());
@@ -1292,16 +1269,11 @@ void SamplePageView::_refreshSources()
 
         for (const auto& merged : SourceOrder::mergeSessions(reports))
         {
-            const auto source = std::find_if(reported.begin(), reported.end(), [&](const Reported& entry) {
-                const auto& r = entry.report;
-                return merged.audioPids.front() == r.pid
-                    && merged.key == SourceOrder::key(r.window != 0 ? r.owner : r.pid, r.window,
-                                                      SourceOrder::rootOf(r.pid, r.window, r.owner, r.sameExecutable));
-            });
+            const auto source = reported.begin() + (std::ptrdiff_t) merged.first;
 
             SourceRow row;
-            row.processId       = merged.root;
-            row.audioPids       = merged.audioPids;
+            row.processId       = merged.key.processId;
+            row.name            = source->sessionName;
             row.volume          = merged.volume;
             row.peak            = merged.peak;
             row.isPlaying       = merged.playing;
@@ -1310,11 +1282,6 @@ void SamplePageView::_refreshSources()
             row.ownerPid        = merged.key.ownerPid;
             row.windowTitle     = source->title;
             row.ownerName       = source->ownerName;
-
-            // Described by the process that is recorded: the owner when it stands in for its
-            // child, the session's own otherwise.
-            row.name = merged.root == merged.key.ownerPid && merged.key.windowHandle != 0 ? source->ownerName
-                                                                                          : source->sessionName;
             found.push_back(std::move(row));
         }
     }
@@ -1325,13 +1292,9 @@ void SamplePageView::_refreshSources()
     // and the old list could not express it at all.
     for (const auto& window : desktop)
     {
-        // Only a row recorded from the owner covers the owner's window. A different program's
-        // session mapped onto it (a helper whose window search climbs to explorer.exe) does not:
-        // the owner's window stays listed, silent, as it was before.
-        const auto windowKey = SourceOrder::key(window.processId, window.handle, window.processId);
-
+        // A window some session already reports is covered, whoever owns it, as it always was.
         const auto covered = std::any_of(found.begin(), found.end(), [&](const SourceRow& row) {
-            return _keyOf(row) == windowKey;
+            return row.windowHandle == window.handle;
         });
 
         if (covered)
@@ -1349,11 +1312,9 @@ void SamplePageView::_refreshSources()
         found.push_back(std::move(row));
     }
 
-    // Carry each row's meter position and its sound history over from the last enumeration.
-    // Without the first every refresh would restart the level from zero and the bar would tick
-    // rather than move; without the second a pause between notes would move the row. Matched by
-    // SourceOrder::key: a browser tab starting to play, or one audio child replacing another,
-    // changes none of owner, window or root, so it is the same row.
+    // Carry each row's meter position over from the last enumeration. Without this every refresh
+    // would restart the level from zero and the bar would tick rather than move. Matched by
+    // SourceOrder::key, so a row whose recorded process changed starts its meter afresh.
     const auto now = Time::getMillisecondCounter();
 
     for (auto& row : found)
@@ -1364,11 +1325,21 @@ void SamplePageView::_refreshSources()
             if (! previous.gone && _keyOf(previous) == rowKey)
             {
                 row.shownPeak = previous.shownPeak;
-                row.hearing   = previous.hearing;
                 break;
             }
+    }
 
-        row.hearing = SourceOrder::hear(row.hearing, row.peak > 0.0001f, now);
+    // Sound is remembered per application, not per row: a helper row that drops out for a refresh
+    // would otherwise take the application's hold with it. The loudest of an owner's rows speaks
+    // for it, and an owner with no row left is forgotten.
+    {
+        std::vector<std::pair<uint32, bool>> loudness;
+        loudness.reserve(found.size());
+
+        for (const auto& row : found)
+            loudness.emplace_back(row.ownerPid, row.peak > 0.0001f);
+
+        SourceOrder::hearApplications(mApplicationHearing, loudness, now);
     }
 
     // Audible first, then the rest by name, with each row kept where it was wherever it can be:
@@ -1379,7 +1350,7 @@ void SamplePageView::_refreshSources()
 
     for (const auto& row : found)
         entries.push_back({row.processId, row.windowHandle,
-                           SourceOrder::audible(row.hearing, now, audibleHoldMs),
+                           SourceOrder::audible(mApplicationHearing[row.ownerPid], now, audibleHoldMs),
                            row.hasAudioSession, row.ownerPid, row.ownerName});
 
     std::vector<SourceOrder::Key> previousOrder;
@@ -1461,7 +1432,7 @@ void SamplePageView::_applySourceFilter(bool hold)
         {
             placeholder.ownerPid = slot.ownerPid;
             placeholder.windowHandle = slot.windowHandle;
-            placeholder.processId = slot.root;
+            placeholder.processId = slot.processId;
         }
 
         placeholder.gone = true;
@@ -1953,8 +1924,6 @@ void SamplePageView::_toggleRecording()
     else
     {
         okstudio::capture::AudioSession session;
-        // The capture root, described as the root: its name and its image. Process loopback records
-        // it and everything it started, so that is the process the take is of.
         session.processId   = source->processId;
         session.processName = source->name;
         session.volume      = source->volume;
@@ -1962,8 +1931,8 @@ void SamplePageView::_toggleRecording()
         session.isPlaying   = source->isPlaying;
 
         // The executable path is not carried on the row, and the sidecar wants it, so it is
-        // fetched fresh here from the root: from its session when it holds one, otherwise (an
-        // owner standing in for its audio child, a silent window) from the process itself.
+        // fetched fresh here from the one session that matches. A window that holds no session
+        // matches nothing, so the process is asked directly instead.
         for (const auto& live : WasapiProcessLoopback::sessions())
             if (live.processId == source->processId)
                 session.executablePath = live.executablePath;
@@ -2035,14 +2004,7 @@ void SamplePageView::_fixSelectedVolume()
     if (source == nullptr)
         return;
 
-    // Every process holding a session for this row, not the capture root, which may be an owner
-    // with no session of its own. All of them are reset, or the quietest would stay in the take.
-    auto allSet = ! source->audioPids.empty();
-
-    for (const auto pid : source->audioPids)
-        allSet = WasapiProcessLoopback::setSessionVolume(pid, 1.0f) && allSet;
-
-    if (allSet)
+    if (WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f))
         mStatusText = "Set " + source->name + " back to full volume.";
     else
         mStatusText = "Could not change that application's volume.";
