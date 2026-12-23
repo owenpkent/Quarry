@@ -56,8 +56,9 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
                     std::int64_t to, double sampleRate, const juce::StringPairArray& tags);
 
 /**
- * Makes a wav that writeWav() could not finish readable, and returns how many frames of it can be
- * read back, which is the only count worth telling anybody.
+ * Makes a wav that writeWav() could not finish readable, and returns how many frames of sound can be
+ * read back from it, which is the only count worth telling anybody. Never more than the file holds,
+ * whatever its header says.
  *
  * A stream that has failed once takes nothing more, not even the header that says how long the wav
  * is, so the file is opened afresh and told here. `wanted` is how many frames went out. Harmless on

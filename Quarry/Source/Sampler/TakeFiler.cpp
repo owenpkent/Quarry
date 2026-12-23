@@ -92,7 +92,9 @@ std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::in
         out.flush();
     }
 
-    return readableFrames(file);
+    // The header may be one that could not be put right, and says more than is there. A reader makes
+    // up silence for the difference, so what it finds is not enough to go by.
+    return juce::jmin(frames, readableFrames(file));
 }
 
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,

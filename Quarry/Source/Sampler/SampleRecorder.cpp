@@ -23,6 +23,10 @@ SampleRecorder::SampleRecorder() = default;
 
 SampleRecorder::~SampleRecorder()
 {
+    // A read that is nearly done gets to end here. reset() waits for none.
+    if (reader != nullptr)
+        reader->waitUntilIdle(1000);
+
     discard();
 }
 
@@ -40,6 +44,7 @@ void SampleRecorder::reset()
     titleWatch.reset();
     marks.clear();
     readings.reset();
+    reader.reset();
 
     const juce::ScopedLock lock(failureLock);
     failure.clear();
@@ -78,6 +83,7 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
             watched = std::move(life);
             titleWatch.emplace(source.processName, title);
             readings = std::make_shared<HeldReadings<PinnedReading>>();
+            reader = std::make_unique<NewestJob>(keepThisModuleLoaded, 0);
             _readWindow(0, title);
         }
     }
@@ -380,7 +386,7 @@ void SampleRecorder::_readWindow(int index, const juce::String& title)
 {
     // Off this thread, because it waits on the other application, and only the newest question is
     // worth asking.
-    reader.post([window = watched->window(), into = readings, index, source = pending.source.processName,
+    reader->post([window = watched->window(), into = readings, index, source = pending.source.processName,
                  wanted = tidyWindowTitle(title, pending.source.processName)]
     {
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

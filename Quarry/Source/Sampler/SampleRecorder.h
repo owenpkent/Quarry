@@ -239,7 +239,9 @@ private:
     /** Puts what is certain about piece `index` into `about` and `picture`. */
     void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
 
-    NewestJob reader { keepThisModuleLoaded };
+    /** One for each take that is watched. A window that never answers then costs its own take the
+        address and picture, and not every take after it. */
+    std::unique_ptr<NewestJob> reader;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleRecorder)
 };

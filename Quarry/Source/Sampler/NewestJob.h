@@ -19,7 +19,7 @@ namespace quarry::sampler
  * window that never answers must not collect a queue behind it.
  *
  * The thread starts with the first job. Destroying this drops what is waiting and gives the job in
- * hand a moment to end. One that does not is left behind to end when it can, because a window that
+ * hand `patienceMs` to end. One that does not is left behind to end when it can, because a window that
  * never answers must not hold up closing this one either. So a job may only use what it owns or
  * shares, and `onAbandon` has to see to it that its code stays loaded.
  */
@@ -40,7 +40,10 @@ public:
         state->waiting = nullptr;
         state->stopping = true;
         state->changed.notify_all();
-        const auto ended = state->changed.wait_for(lock, std::chrono::milliseconds(patienceMs), [this] { return state->ended; });
+
+        // Between jobs it has nothing left to wait for, however little patience there is.
+        const auto ended = ! state->busy
+                        || state->changed.wait_for(lock, std::chrono::milliseconds(patienceMs), [this] { return state->ended; });
         lock.unlock();
 
         if (ended)

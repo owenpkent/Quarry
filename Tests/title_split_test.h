@@ -485,6 +485,14 @@ inline bool title_split_test()
         file.replaceWithData(all.getData(), all.getSize());
         check(repairWav(file, full.headerBytes, full.frames, 2) == full.frames, "a wav that is whole stays as it is");
         check(file.getSize() == (juce::int64) all.getSize(), "to the byte");
+
+        // The end of it never reached the disk, and the header that says it did cannot be changed.
+        file.replaceWithData(all.getData(), all.getSize() - 8000);
+        file.setReadOnly(true);
+        check(framesIn() == full.frames, "a wav can say it holds more than it does");
+        check(repairWav(file, full.headerBytes, full.frames, 2) == full.frames - 1000, "and is not believed when it cannot be put right");
+        file.setReadOnly(false);
+        check(repairWav(file, full.headerBytes, full.frames, 2) == full.frames - 1000 && framesIn() == full.frames - 1000, "or is, when it can");
     }
     {
         // What was silent before the only take is in its trim, or its picture could not be lined up.
@@ -542,6 +550,22 @@ inline bool title_split_test()
         check(shared->ended.wait(5000), "and ends by itself when it can");
         juce::Thread::sleep(20);
         check(late == 0, "without starting what was waiting");
+    }
+    {
+        // The next take asks on a worker of its own, so it does not wait behind the one before it.
+        struct Shared { juce::WaitableEvent begun, release; };
+        const auto shared = std::make_shared<Shared>();
+        auto worker = std::make_unique<NewestJob>(nullptr, 0);
+        worker->post([shared] { shared->begun.signal(); shared->release.wait(10000); });
+        check(shared->begun.wait(5000), "a stuck job in one take");
+        const auto before = juce::Time::getMillisecondCounter();
+        worker.reset();
+        check(juce::Time::getMillisecondCounter() - before < 500, "holds up neither the end of it");
+        worker = std::make_unique<NewestJob>(nullptr, 0);
+        auto ran = false;
+        worker->post([&ran] { ran = true; });
+        check(worker->waitUntilIdle(5000) && ran, "nor the one after");
+        shared->release.signal();
     }
     {
         auto abandoned = 0;

@@ -560,8 +560,9 @@ picked window is recorded, and `stopPieces()` files one take for each thing it s
   A piece that ends within about half a second of its reading goes without an address and
   screenshot. Its title does not depend on this.
 - `NewestJob` asks for them on a thread nobody waits for. An application can answer that it is
-  there and then hang, so a job that does not end within a second of the recorder closing is left
-  behind to end by itself.
+  there and then hang, so a job still running when its take ends is left behind to end by itself,
+  after a second's grace when the recorder closes. Each take has its own, so one that hangs costs
+  no other take its address or screenshot.
 - Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
   `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
   number stays at 1.
