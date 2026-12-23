@@ -1,9 +1,9 @@
 # Split a recording when the window title changes
 
-Status: planned, not built (2026-12-23). Reviewed against the code the same day and
+Status: the sound and the switch are built and in review, the picture is not (2026-12-23). Reviewed against the code the same day and
 revised each time. Part of the Sample page redesign, after the four pull requests in
-[library-browser.md](library-browser.md). The picture has to split too, so sound and picture
-ship together.
+[library-browser.md](library-browser.md). The picture has to split too. Until it
+can, a take with the picture on stays whole, and the status line says so.
 
 ## What it does
 
@@ -12,11 +12,30 @@ the take is divided there. After Stop, each piece is an ordinary take: its own w
 screenshot, title and URL, and its own mp4 if the picture was on.
 
 The control is a switch, "Split when title changes", on the recorder strip beside the picture
-switch. It is off by default, because of the browser tab limit below.
+switch. It is off by default, because of the limits below.
 
 ## How a split is decided
 
 The recording itself is never interrupted. Splits are marks on it, applied after Stop.
+
+**What is watched: the song, or else the window's title.** A browser's title is the tab in front and
+not the tab playing, and the first try with a real browser split wherever a tab was changed. So the
+take goes by what the application tells Windows it is playing (the media session, which is what the
+media keys show), where there is one:
+
+- Until the application says something, the take goes by the window's title. From then on it goes by
+  the song alone, and never falls back, or a tab changed between two songs would divide it.
+- Only a session that is playing counts. Paused, or nothing said, is not a change.
+- What is heard within two seconds of starting is what the take started with, not a change.
+- A session names its application and not a process or a window. The executable's name has to be a
+  whole word of that name, and a near miss is no match.
+- A take is named by artist and song. The window's title, address and screenshot are kept only if
+  the window was showing that song, by its title. Otherwise they are of some other page.
+- The song is the application's, as the sound is. That is the one thing written down that need not
+  come from the picked window.
+
+"A title" below means either one. Deciding where to split knows nothing of Windows, so on Linux the
+same thing could be read from MPRIS.
 
 1. While recording, read the picked window's title on the page's existing timer. This is
    `GetWindowTextW` on one known window, which is cheap.
@@ -268,11 +287,10 @@ some quality. Not both: a path that only runs when another fails is one nobody t
 
 ## Limits
 
-- **Browser tabs.** A browser window's title is the tab in front, not the tab playing. Changing
-  tabs while recording makes a wrong split. Music in its own window avoids it. The likely
-  remedy is the Windows media session, which reports the track being played.
-  `docs/SAMPLER.md` calls that blocked for want of C++/WinRT, but `ScreenRecorder.cpp` has used
-  C++/WinRT since, so it is worth looking at again. It is not part of this work.
+- **Applications that do not say what they play.** They are split by the window's title, and in a
+  browser that is the tab in front. Firefox is one for now: it signs its session with a number.
+- **Two players in one application.** With two tabs playing, the session can be either one's. Both
+  are in the sound already. A long advertisement can be a take of its own.
 - **"Everything" does not split.** That mode deliberately reads no window titles; see "Endpoint
   mode gathers no visual identity" in `docs/SAMPLER.md`.
 - **Titles that never change** give one file, as today.
@@ -289,7 +307,7 @@ some quality. Not both: a path that only runs when another fails is one nobody t
 2. Marks and the sound: title watching, tidying and quiet-point search as plain functions with
    unit tests, then filing several pieces from one take.
 3. The picture: keyframe spacing, the start offset and the cut, with progress shown.
-4. The switch on the recorder strip.
+4. The switch, for the sound first. It gains the picture when step 3 is done.
 
 The sound (step 2) is finished and reviewed first. The picture waits for the redesign under "After
 Stop".
