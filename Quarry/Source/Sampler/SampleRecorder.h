@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NewestJob.h"
+#include "NowPlaying.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
 #include "TakeAudio.h"
@@ -106,7 +107,11 @@ public:
         decides for itself how often to really look. */
     void watchTitle();
 
-    /** How many title changes this take has seen settle so far. */
+    /** True once the application has said what it is playing, from when on that is what divides the
+        take, and not the window's title. */
+    bool followsNowPlaying() const noexcept { return following; }
+
+    /** How many changes of song or title this take has seen settle so far. */
     int titleChanges() const noexcept { return (int) marks.size(); }
 
     /**
@@ -226,6 +231,14 @@ private:
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
+    juce::String startingTitle;                   // what the first piece goes by, as marks' titles are
+
+    /** What the application says it is playing. A take goes by the window's title until it says
+        something, and never again after: a browser's title is the tab in front, and falling back to
+        it between two songs would divide the take by whatever that was. */
+    std::unique_ptr<NowPlaying> nowPlaying;
+    bool following = false;
+    std::map<juce::String, PlayingTrack> tracks;  // by the title they were watched under
 
     /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
         that fill it in, so one that answers after its take is over writes to that take's and not to

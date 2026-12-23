@@ -137,7 +137,7 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     }
 
     const auto titleForName = metadata.media.known && metadata.media.title.isNotEmpty()
-                                ? metadata.media.title
+                                ? mediaName(metadata.media.artist, metadata.media.title)
                                 : metadata.source.windowTitle;
 
     const auto stem = uniqueStem(sampleStem(metadata.capturedAt, metadata.source.processName, titleForName,
@@ -160,8 +160,8 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     tags.set(juce::WavAudioFormat::riffInfoSoftware, "Quarry");
     tags.set(juce::WavAudioFormat::riffInfoSource, metadata.source.processName);
 
-    if (metadata.source.windowTitle.isNotEmpty())
-        tags.set(juce::WavAudioFormat::riffInfoTitle, metadata.source.windowTitle);
+    if (titleForName.isNotEmpty())
+        tags.set(juce::WavAudioFormat::riffInfoTitle, titleForName);
 
     if (metadata.media.known && metadata.media.artist.isNotEmpty())
         tags.set(juce::WavAudioFormat::riffInfoArtist, metadata.media.artist);

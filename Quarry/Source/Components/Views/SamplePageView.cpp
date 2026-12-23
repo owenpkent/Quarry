@@ -1110,7 +1110,9 @@ void SamplePageView::timerCallback()
                     + (! mTakeHasPicture              ? String()
                        : mPictureStoppedNote.isEmpty() ? String(", with picture")
                                                        : mPictureStoppedNote)
-                    + (mSplitting ? ", title " + String(mRecorder->titleChanges() + 1) : mOneTakeNote);
+                    + (! mSplitting ? mOneTakeNote
+                       : mRecorder->followsNowPlaying() ? ", song " + String(mRecorder->titleChanges() + 1) + " (now playing)"
+                                                        : ", title " + String(mRecorder->titleChanges() + 1) + " (window title)");
     }
     else
     {
@@ -1647,8 +1649,8 @@ void SamplePageView::_updateEnablements()
     mSplitButton->setEnabled(! recording);
     mSplitButton->setTooltip(everything ? String("Pick one window to use this. Everything is always one take")
                              : noWindow ? String("This source has no window, so it is always one take")
-                                        : String("Start a new take each time the window's title changes. Sound only for now. A browser's "
-                                                 "title is the tab in front, so keep the one that is playing there"));
+                                        : String("Start a new take for each song. Goes by what the application tells Windows it is "
+                                                 "playing, or by the window's title if it says nothing. Sound only for now"));
 
     mFolderButton->setTooltip("Captures are kept in " + _libraryRoot().getFullPathName());
 

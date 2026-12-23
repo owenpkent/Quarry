@@ -132,6 +132,11 @@ inline bool library_browse_test()
     //==========================================================================
     // Titles and sites, with their fallbacks.
     checkText(takeTitle(lib[0]), "Alpha", "title drops the browser noise");
+    {
+        auto song = lib[0];
+        song.mediaTitle = "Some Band - First Song";
+        checkText(takeTitle(song), "Some Band - First Song", "a song that is known goes before the window's title");
+    }
     checkText(takeTitle(lib[4]), "Notepad", "no title falls back to the application");
     checkText(takeTitle(lib[5]), "Take one", "no title and no application fall back to the file name");
     checkText(siteOf(lib[0]), "YouTube", "site from the url");

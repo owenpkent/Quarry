@@ -11,9 +11,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - One recording can become a take for each thing that played. With the new Split when title
   changes switch on the Sample page, a recording of one window is divided after Stop wherever the
-  window's title changed, and each take gets its own sound, name and screenshot. Off by default,
-  because a browser's title is the tab in front and not the tab playing. A recording with the
-  picture on stays one take for now, and the status line says so.
+  song changed, and each take gets its own sound and name. It goes by what the application tells
+  Windows it is playing, so changing browser tabs does not divide it, and names takes by artist and
+  song. An application that says nothing is divided by its window's title. Off by default. A
+  recording with the picture on stays one take for now, and the status line says so.
 
 ### Changed
 

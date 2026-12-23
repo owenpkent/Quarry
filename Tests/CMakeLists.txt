@@ -84,6 +84,8 @@ if (WIN32)
 
     target_sources(SamplerSmoke PRIVATE
             SamplerSmoke.cpp
+            smoke_player.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/NowPlaying.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleRecorder.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SourceIdentity.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/TakeFiler.cpp
@@ -100,6 +102,7 @@ if (WIN32)
     target_link_libraries(SamplerSmoke PRIVATE
             winmm
             psapi
+            windowsapp
             juce::juce_audio_formats
             juce::juce_audio_basics
             juce::juce_graphics

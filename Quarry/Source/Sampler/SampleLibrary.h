@@ -30,6 +30,7 @@ struct LibraryEntry
     juce::Time capturedAt;
     juce::String appName;
     juce::String windowTitle;
+    juce::String mediaTitle;   // the song, when the application said what it was playing
     juce::String url;
 
     double durationSec = 0.0;

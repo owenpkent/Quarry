@@ -776,6 +776,16 @@ inline juce::String dateFolder(juce::Time when)
     return when.formatted("%Y-%m");
 }
 
+/** What a song is called when there is an artist too. Left out when the title already says it, as a
+    video's does ("Artist - Song", from a channel of nearly that name). */
+inline juce::String mediaName(const juce::String& artist, const juce::String& title)
+{
+    if (artist.isEmpty() || title.isEmpty() || title.contains(" - ") || title.containsIgnoreCase(artist))
+        return title;
+
+    return artist + " - " + title;
+}
+
 /**
  * The filename, without extension: "18+ Demo 2026-11-21 130038".
  *

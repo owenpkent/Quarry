@@ -43,6 +43,10 @@ void SampleRecorder::reset()
     watched.reset();
     titleWatch.reset();
     marks.clear();
+    startingTitle = {};
+    nowPlaying.reset();
+    following = false;
+    tracks.clear();
     readings.reset();
     reader.reset();
 
@@ -79,7 +83,8 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
 
         if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
         {
-            pending.source.windowTitle = title;
+            pending.source.windowTitle = startingTitle = title;
+            nowPlaying = std::make_unique<NowPlaying>(source.processName);
             watched = splitWindow;
             titleWatch.emplace(source.processName, title);
             readings = std::make_shared<Readings>();
@@ -371,7 +376,30 @@ void SampleRecorder::watchTitle()
         return;
     }
 
-    const auto mark = titleWatch->see(title, recordedSeconds());
+    auto shown = title;
+
+    if (const auto track = nowPlaying->now())
+    {
+        shown = mediaName(track->artist, track->title);
+        tracks[shown] = *track;
+
+        // It takes a moment to hear this for the first time. Until then the take went by the window,
+        // which is not a change of anything.
+        if (! std::exchange(following, true) && marks.empty() && recordedSeconds() < 2.0)
+        {
+            startingTitle = shown;
+            titleWatch.emplace(pending.source.processName, shown);
+            _readWindow(0, shown);
+            return;
+        }
+    }
+    else if (following)
+    {
+        // Paused, or between two songs.
+        shown = {};
+    }
+
+    const auto mark = titleWatch->see(shown, recordedSeconds());
 
     if (! mark)
         return;
@@ -385,14 +413,17 @@ void SampleRecorder::_readWindow(int index, const juce::String& title)
 {
     // Off this thread, because it waits on the other application, and only the newest question is
     // worth asking.
+    const auto playing = tracks.find(title);
     reader->post([window = watched->window(), into = readings, index, source = pending.source.processName,
-                 wanted = tidyWindowTitle(title, pending.source.processName)]
+                  wanted = tidyWindowTitle(title, pending.source.processName),
+                  track = playing != tracks.end() ? playing->second.title : juce::String()]
     {
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
         auto reading = readPinned(window, [&](const juce::String& now)
         {
-            return tidyWindowTitle(now, source) == wanted;
+            // The tab in front need not be the one that is playing.
+            return track.isNotEmpty() ? showsTrack(now, track, source) : tidyWindowTitle(now, source) == wanted;
         });
 
         if (SUCCEEDED(com))
@@ -413,6 +444,10 @@ void SampleRecorder::_describe(int index, SampleMetadata& about, juce::Image& pi
     const auto found = readings->found.find(index);
     const auto reading = found != readings->found.end() ? found->second : PinnedReading();
     about.source.url = reading.url;
+
+    if (about.source.windowTitle.isEmpty())
+        about.source.windowTitle = reading.title;
+
     picture = reading.image;
 }
 
@@ -494,7 +529,7 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
         return { nothing };
     }
 
-    juce::StringArray titles { tidyWindowTitle(pending.source.windowTitle, pending.source.processName) };
+    juce::StringArray titles { tidyWindowTitle(startingTitle, pending.source.processName) };
 
     for (const auto& mark : marks)
         titles.add(tidyWindowTitle(mark.title, pending.source.processName));
@@ -514,8 +549,22 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
         auto about = pending;
         auto picture = sourceImage;
 
-        if (piece.titleIndex > 0)
-            about.source.windowTitle = marks[(size_t) piece.titleIndex - 1].title;
+        const auto& title = piece.titleIndex > 0 ? marks[(size_t) piece.titleIndex - 1].title : startingTitle;
+
+        if (watched != nullptr)
+            about.source.windowTitle = title;
+
+        if (const auto track = tracks.find(title); track != tracks.end())
+        {
+            about.media.known = true;
+            about.media.title = track->second.title;
+            about.media.artist = track->second.artist;
+            about.media.album = track->second.album;
+
+            // The window's own title only if it was showing this song, which the reading has settled.
+            // Otherwise it is of some other page, which has nothing to do with the sound.
+            about.source.windowTitle = {};
+        }
 
         _describe(piece.titleIndex, about, picture);
 

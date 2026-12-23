@@ -10,10 +10,9 @@
 //
 // What Windows will tell us about the application behind a pid.
 //
-// Four signals were designed for; two are here. Process and window title always work.
-// Browser tab URL works when the browser cooperates. The media session (track and artist)
-// needs C++/WinRT and a compiler flag this project does not set yet, and the window
-// screenshot is the third of them, below.
+// Four signals were designed for; three are here. Process and window title always work.
+// Browser tab URL works when the browser cooperates. The window screenshot is the third of
+// them, below. The media session (track and artist) is in NowPlaying.
 //
 // Every field is allowed to be empty, and each signal fails on its own. A missing URL never
 // costs you the title, because a capture that half-describes itself is worth much more than
@@ -188,12 +187,13 @@ juce::String titleOfPinned(const PinnedWindow& window);
 /** What a window is showing, for one piece of a recording. */
 struct PinnedReading
 {
+    juce::String title;
     juce::String url;
     juce::Image image;
 };
 
 /**
- * The address and picture of a window, if `stillShowing(title)` agrees both before and after
+ * The title, address and picture of a window, if `stillShowing(title)` agrees both before and after
  * they were read, and nothing otherwise: a title that moved on in between means there is no
  * telling which of the two the reading is of.
  *

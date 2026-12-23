@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Sampler/NewestJob.h"
+#include "Sampler/NowPlaying.h"
 #include "Sampler/TakeAudio.h"
 #include "Sampler/TakeFiler.h"
 #include "Sampler/TitleSplit.h"
@@ -429,6 +430,29 @@ inline bool title_split_test()
     }
 
     //==========================================================================
+    // What an application says it is playing.
+    {
+        check(isPlayerOf("Chrome", "chrome.exe") && isPlayerOf("MSEdge", "msedge.exe") && isPlayerOf("Spotify.exe", "Spotify.exe"),
+              "a session is matched to its application");
+        check(isPlayerOf("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify.exe") && isPlayerOf("Chrome.UserData.Profile1", "chrome.exe"),
+              "by a whole word of a longer name");
+        check(! isPlayerOf("Chromium", "chrome.exe") && ! isPlayerOf("Chrome", "msedge.exe") && ! isPlayerOf("308046B0AF4A39CB", "firefox.exe"),
+              "and a near miss is no match");
+        check(! isPlayerOf("Some.Thing_1!App", "app.exe") && ! isPlayerOf("Chrome", "") && ! isPlayerOf("", "chrome.exe"),
+              "nor is a word that many have, or none");
+
+        check(showsTrack("(3) First Song - YouTube - Google Chrome", "First Song", "chrome.exe"), "the tab that is playing is known by its title");
+        check(! showsTrack("Inbox - Google Chrome", "First Song", "chrome.exe"), "another tab is not it");
+        check(! showsTrack("Go shopping - Google Chrome", "Go", "chrome.exe") && showsTrack("Go - Google Chrome", "Go", "chrome.exe"),
+              "a short title has to be all of it");
+        check(! showsTrack("Inbox", "", "chrome.exe") && ! showsTrack("", "First Song", "chrome.exe"), "and no title is no answer");
+
+        check(mediaName("Some Band", "First Song") == "Some Band - First Song", "a song is called by artist and title");
+        check(mediaName("SomeBandVEVO", "Some Band - First Song") == "Some Band - First Song", "once, when the title has both");
+        check(mediaName("", "First Song") == "First Song" && mediaName("Some Band", "") == "", "or by what there is");
+    }
+
+    //==========================================================================
     // When a take is not divided although it was asked for.
     {
         const SplitChances good { false, true, false, true, true };
@@ -508,6 +532,17 @@ inline bool title_split_test()
         check(split.getProperty("recording", {}).toString() == "abc" && (int) split.getProperty("index", {}) == 2
                   && (double) split.getProperty("startSec", {}) == 10.5, "the sidecar says which part of what it is");
         check(! describe("x").toJson().contains("\"split\""), "a take that was not divided has no split block");
+
+        auto song = describe("");
+        song.media.known = true;
+        song.media.title = "First Song";
+        song.media.artist = "Some Band";
+        const auto named = fileTake(audio, 0, from, rate, song, {}, root);
+        check(named.ok && named.audioFile.getFileName().startsWith("Some Band - First Song 2026-12-23"), "a song that is known names the file");
+        const auto media = juce::JSON::parse(named.sidecarFile).getProperty("media", {});
+        check(media.getProperty("title", {}).toString() == "First Song" && media.getProperty("artist", {}).toString() == "Some Band", "and is in the sidecar");
+        named.audioFile.deleteFile();
+        named.sidecarFile.deleteFile();
         check(filed.audioFile.withFileExtension("png").existsAsFile()
                   && sidecar.getProperty("source", {}).getProperty("screenshot", {}).toString() == filed.audioFile.withFileExtension("png").getFileName(),
               "its picture is beside it");

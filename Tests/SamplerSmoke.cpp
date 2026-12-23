@@ -15,6 +15,9 @@
 //                                      that the take is divided. Needs a playback device and
 //                                      nothing else: its window is far off the screen and never
 //                                      takes the focus, and its tone is at -60 dBFS. 18 seconds
+//   SamplerSmoke playing [dir]         the same, but with Windows told which song is playing while
+//                                      the title is of something else half the time. 18 seconds.
+//                                      The media keys act on it meanwhile
 //   SamplerSmoke reuse [dir]           close the window being recorded, open others until Windows
 //                                      gives one of them the same handle, and check that nothing
 //                                      of it is recorded. About half a minute
@@ -28,6 +31,7 @@
 
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/SampleRecorder.h"
+#include "smoke_player.h"
 
 #include <mmsystem.h>
 #include <psapi.h>
@@ -35,6 +39,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 
 #if JUCE_WINDOWS
 
@@ -370,6 +375,92 @@ int splitItself(const juce::File& root)
     return good ? 0 : 1;
 }
 
+/**
+ * A browser, as far as the recorder can tell: it plays one song and then another, while the tab in
+ * front, and so the window's title, is of something else. Only the songs may divide the take, and
+ * nothing of the other tab may be written down.
+ */
+int playSongs(const juce::File& root)
+{
+    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song - Player", WS_POPUP,
+                                   -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    const auto song = quietSong();
+    const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
+
+    okstudio::capture::AudioSession self;
+    self.processId = GetCurrentProcessId();
+    self.processName = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName();
+
+    SmokePlayer player(window);
+    player.play(L"Some Band", L"First Song");
+
+    SampleRecorder recorder;
+    recorder.setSplitWindow(std::make_shared<WindowTag>(handle));
+
+    if (const auto started = recorder.start(self, root, handle); started.failed())
+    {
+        std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
+        return 1;
+    }
+
+    PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+
+    // Another tab for three seconds, which is long enough to count, and then for good. The second
+    // song starts behind it. At the end the player is paused.
+    const std::vector<std::pair<double, std::function<void()>>> script {
+        { 2.5, [&] { SetWindowTextW(window, L"Private page"); } },
+        { 5.5, [&] { SetWindowTextW(window, L"(4) First Song - Player"); } },
+        { 6.5, [&] { SetWindowTextW(window, L"Private page"); } },
+        { 7.6, [&] { player.play(L"Some Band", L"Second Song"); } },
+        { 14.2, [&] { player.pause(); } },
+        { 14.4, [&] { SetWindowTextW(window, L"Another private page"); } }
+    };
+    size_t next = 0;
+
+    while (recorder.recordedSeconds() < 17.5 && recorder.streamFailure().isEmpty())
+    {
+        if (next < script.size() && recorder.recordedSeconds() >= script[next].first)
+            script[next++].second();
+
+        for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
+            DispatchMessageW(&message);
+
+        recorder.watchTitle();
+        juce::Thread::sleep(16);
+    }
+
+    const auto followed = recorder.followsNowPlaying();
+    const auto changes = recorder.titleChanges();
+    const auto pieces = recorder.stopPieces();
+    PlaySoundW(nullptr, nullptr, 0);
+    DestroyWindow(window);
+
+    std::printf("goes by what is playing: %s, %d changes, %d pieces\n", followed ? "yes" : "NO", changes, (int) pieces.size());
+    auto secret = true;
+
+    for (const auto& piece : pieces)
+    {
+        const auto& about = piece.metadata;
+        secret = secret && ! about.toJson().containsIgnoreCase("private");
+        std::printf("  %s  %-44s %.2f s, window title \"%s\", picture %s\n", piece.ok ? "ok" : "FAILED",
+                    piece.audioFile.getFileName().toRawUTF8(), about.audio.durationSec, about.source.windowTitle.toRawUTF8(),
+                    about.source.screenshotFile.isEmpty() ? "no" : "yes");
+    }
+
+    const auto good = followed && changes == 1 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok && secret
+                   && pieces[0].metadata.media.title == "First Song" && pieces[0].metadata.media.artist == "Some Band"
+                   && pieces[1].metadata.media.title == "Second Song"
+                   && pieces[1].audioFile.getFileName().startsWith("Some Band - Second Song")
+                   && pieces[0].metadata.source.windowTitle.contains("First Song") && pieces[0].metadata.source.screenshotFile.isNotEmpty()
+                   && pieces[1].metadata.source.windowTitle.isEmpty() && pieces[1].metadata.source.screenshotFile.isEmpty()
+                   && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
+                   && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
+
+    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted the two songs, 7.0 s and 6.5 s, and nothing of the other pages");
+    return good ? 0 : 1;
+}
+
 /** Paints a window one colour, so that a picture of it says which it was. */
 LRESULT CALLBACK plainWindow(HWND window, UINT message, WPARAM w, LPARAM l)
 {
@@ -635,6 +726,9 @@ int main(int argc, char** argv)
 
     if (juce::String(argv[1]) == "long")
         return fileLongTake(argc > 2 ? std::atof(argv[2]) : 10.0, root);
+
+    if (juce::String(argv[1]) == "playing")
+        return playSongs(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
 
     if (juce::String(argv[1]) == "reuse")
         return reuseHandle(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);

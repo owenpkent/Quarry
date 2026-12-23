@@ -116,7 +116,7 @@ struct SampleMetadata
         juce::StringArray parts;
 
         if (media.known && media.title.isNotEmpty())
-            parts.add(media.artist.isNotEmpty() ? media.artist + " - " + media.title : media.title);
+            parts.add(mediaName(media.artist, media.title));
         else if (source.windowTitle.isNotEmpty())
             parts.add(source.windowTitle);
 

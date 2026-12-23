@@ -161,9 +161,11 @@ every field is nullable in the schema.
    appears. That is paid by the browser, and it is why this is a deliberate call once at the
    start of a take rather than anything polled.
 3. **Media session.** WinRT `GlobalSystemMediaTransportControlsSessionManager` gives title,
-   artist, album and thumbnail for Spotify, browsers and most media apps. Sessions are keyed
-   by AUMID, which does not map cleanly to a PID, so match by AUMID and treat a
-   near-miss as no answer rather than a wrong one. Must be called off the message thread.
+   artist and album for Spotify, browsers and most media apps. Read by `Sampler/NowPlaying`, on a
+   thread of its own, and only for a take that is to be divided. Sessions are keyed by AUMID, which
+   does not map cleanly to a PID, so the executable's name has to be one whole word of it, and a
+   near-miss is no answer rather than a wrong one. Firefox signs with a number and is not
+   recognised.
 4. **Window screenshot.** `PrintWindow` with `PW_RENDERFULLCONTENT` first, falling back to
    Windows.Graphics.Capture for hardware-composited windows that come back black. Written
    as a `.png` beside the audio, downscaled to about 480 px wide.
@@ -543,10 +545,22 @@ Known limits:
 
 The page has a **Split when title changes** on/off switch under Record the picture (remembered, changeable
 between takes only, off by default). With it on, a take of one picked window becomes one take for
-each thing the window's title showed. Everything, a source with no window, a window that will not
+each song. Everything, a source with no window, a window that will not
 take a tag and a take with the picture on all stay one take, and the status line says why while it
-records. A browser's title is the tab in front, so changing tabs splits in the wrong place. The
-design is `docs/design/title-split.md`.
+records. The design is `docs/design/title-split.md`.
+
+**What counts as a change.** A browser's title is the tab in front and not the tab playing, so where
+it can the take goes by what the application tells Windows it is playing (`Sampler/NowPlaying`):
+
+- Until the application says something, the take goes by the window's title. From then on it goes by
+  the song alone, and never falls back, so changing tabs does nothing. Paused, or between two songs,
+  is not a change.
+- What is heard in the first two seconds is what the take started with, not a change.
+- A take is named by artist and song. It has the window's title, address and screenshot only if the
+  window was showing that song when it began. Otherwise they are of some other page and are left out.
+- The status line says which it goes by: "(now playing)" or "(window title)".
+- The record is the application's, not the window's. With two tabs playing at once it can be either,
+  and both are in the sound. A long advertisement can be a take of its own.
 
 The page tags the window when its row is clicked, or when the switch goes on over a row already
 picked, and lets the tag go when another is. It compares the title with the row's right after, and
@@ -580,6 +594,8 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   number stays at 1.
 
 `SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
+`SamplerSmoke playing` does the same with Windows told what is playing, while the window's title is
+of something else.
 `SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
 another, and checks that nothing of that one is read. It takes about half a minute.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.
@@ -658,11 +674,10 @@ them into RAM at startup, which is how search works without ever adding a databa
    allocation instead of copying everything so far, which at a hundred megabytes would drop
    audio on the floor.
 4. Source identification, one signal at a time, each independently skippable.
-   **Three of four done** in `Sampler/SourceIdentity`: process and window title, browser
+   **Done** in `Sampler/SourceIdentity`: process and window title, browser
    URL, and the window screenshot, all measured working against a live browser. The media
-   session is the one left, and it is blocked rather than merely pending: SMTC needs
-   C++/WinRT, and this project is on C++17 with no `/await`. Raising that is a build change
-   to argue for on its own, not something to slip in beside a metadata field.
+   session is read for takes that are divided (`Sampler/NowPlaying`); an ordinary take does not
+   use it yet. It needed no newer C++ after all: `ScreenRecorder.cpp` already used C++/WinRT.
 5. ~~Endpoint fallback path.~~ **Done.** The loudest session at the start of a take is
    written down as the guess, and the sidecar says `isolation: endpoint` so nothing reads a
    guess as a fact.
