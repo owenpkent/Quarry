@@ -551,7 +551,9 @@ picked window is recorded, and `stopPieces()` files one take for each thing it s
 - `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
   `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
 - `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its address and screenshot. It
-  never falls back to another window, unlike `identifySource`.
+  never falls back to another window, unlike `identifySource`, and that goes for the first piece
+  too. `WindowLifetime` listens for the window closing, because Windows can give its handle to
+  another window of the same process.
 - Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
   `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
   number stays at 1.

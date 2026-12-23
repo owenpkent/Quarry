@@ -222,7 +222,7 @@ private:
     //==========================================================================
     // Splitting on the title. Message thread only, except where it says otherwise.
     bool splitOnTitle = false;
-    PinnedWindow watched;                       // set only while a take is being watched
+    std::unique_ptr<WindowLifetime> watched;    // set only while a take is being watched
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;

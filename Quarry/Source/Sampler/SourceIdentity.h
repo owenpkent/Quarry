@@ -3,7 +3,9 @@
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <vector>
 
 //
@@ -137,17 +139,44 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
  * something nobody chose, whose address and picture would end up in the recording. What takes
  * one of these never guesses. If the window has closed, or its handle now belongs to another
  * process, the answer is nothing.
+ *
+ * Windows gives a closed window's handle out again, and it can go to another window of the same
+ * process, which no look at the handle can tell apart. `ended` is what does, when the window is
+ * pinned by a WindowLifetime.
  */
 struct PinnedWindow
 {
     juce::uint64 handle = 0;
     juce::uint32 ownerProcessId = 0;
+    std::shared_ptr<std::atomic<bool>> ended; // true for good once it has closed
 
     bool isSet() const noexcept { return handle != 0; }
 };
 
 /** Not set if there is no such window. */
 PinnedWindow pinWindow(juce::uint64 windowHandle);
+
+/**
+ * Pins a window and listens for it closing, so that nothing is ever read through its handle
+ * once that has been given to another.
+ *
+ * Make it and destroy it on one thread that pumps messages, since that is where Windows says a
+ * window has gone. window() is not set if there is no such window, or if Windows will not say.
+ */
+class WindowLifetime
+{
+public:
+    explicit WindowLifetime(juce::uint64 windowHandle);
+    ~WindowLifetime();
+
+    const PinnedWindow& window() const noexcept { return pinned; }
+
+private:
+    PinnedWindow pinned;
+    void* hook = nullptr;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WindowLifetime)
+};
 
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
 juce::String titleOfPinned(const PinnedWindow& window);

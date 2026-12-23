@@ -36,7 +36,7 @@ void SampleRecorder::reset()
     peakSinceRead[0].store(0.0f);
     peakSinceRead[1].store(0.0f);
     sourceImage = juce::Image();
-    watched = {};
+    watched.reset();
     titleWatch.reset();
     marks.clear();
     readings.reset();
@@ -64,23 +64,38 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
 
     // Asked once, at the start. The window may be showing something else by the time this
     // take ends, and what a sample records is what was playing.
-    const auto identity = identifySource(source.processId, windowHandle);
-    pending.source.windowTitle = identity.windowTitle;
-    pending.source.url = identity.url;
-
-    sourceImage = captureWindowImage(source.processId, windowHandle);
-
-    // Only a window somebody picked. With none, the title above is a guess, and a guess that
-    // changed its mind would divide the take by something nobody was recording.
+    //
+    // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
+    // changed its mind would divide the take by something nobody was recording. A take that is to
+    // be divided never guesses, not for its first piece either.
     if (splitOnTitle && windowHandle != 0)
     {
-        watched = pinWindow(windowHandle);
+        auto life = std::make_unique<WindowLifetime>(windowHandle);
 
-        if (watched.isSet())
+        if (const auto title = titleOfPinned(life->window()); title.isNotEmpty())
         {
-            titleWatch.emplace(source.processName, identity.windowTitle);
+            const auto shown = tidyWindowTitle(title, source.processName);
+            const auto reading = readPinned(life->window(), [&](const juce::String& now)
+            {
+                return tidyWindowTitle(now, source.processName) == shown;
+            });
+
+            pending.source.windowTitle = title;
+            pending.source.url = reading.url;
+            sourceImage = reading.image;
+
+            watched = std::move(life);
+            titleWatch.emplace(source.processName, title);
             readings = std::make_shared<Readings>();
         }
+    }
+    else
+    {
+        const auto identity = identifySource(source.processId, windowHandle);
+        pending.source.windowTitle = identity.windowTitle;
+        pending.source.url = identity.url;
+
+        sourceImage = captureWindowImage(source.processId, windowHandle);
     }
 
     usingEndpoint = false;
@@ -338,7 +353,7 @@ juce::String SampleRecorder::streamFailure() const
 //==============================================================================
 void SampleRecorder::watchTitle()
 {
-    if (! recording.load() || ! titleWatch)
+    if (! recording.load() || ! titleWatch || watched == nullptr)
         return;
 
     // Four times a second is plenty for something that has to hold for two.
@@ -349,7 +364,7 @@ void SampleRecorder::watchTitle()
 
     lastLookMs = now;
 
-    const auto mark = titleWatch->see(titleOfPinned(watched), recordedSeconds());
+    const auto mark = titleWatch->see(titleOfPinned(watched->window()), recordedSeconds());
 
     if (! mark)
         return;
@@ -358,7 +373,7 @@ void SampleRecorder::watchTitle()
 
     // Its address and picture, while it is still showing. Off this thread, because both wait on
     // the other application, and only the newest question is worth asking.
-    reader.post([window = watched, into = readings, index = (int) marks.size(),
+    reader.post([window = watched->window(), into = readings, index = (int) marks.size(),
                  source = pending.source.processName, wanted = tidyWindowTitle(mark->title, pending.source.processName)]
     {
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

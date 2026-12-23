@@ -300,12 +300,25 @@ int splitItself(const juce::File& root)
 
     const auto readable = readPinned(pinned, anything).image.isValid();
     const auto movedOn = readPinned(pinned, [](const juce::String& title) { return title == "Second Song"; }).image.isValid();
+
+    // Windows can give a closed window's handle to another window of the same process. Pretended
+    // here by pointing what was pinned at one: the answer has to be nothing, though it is open.
+    const WindowLifetime life((juce::uint64) (juce::pointer_sized_uint) window);
+    auto reused = life.window();
+    reused.handle = (juce::uint64) (juce::pointer_sized_uint) other;
+    const auto heldOn = titleOfPinned(life.window()) == "Paused" && titleOfPinned(reused) == "Private";
     DestroyWindow(window);
+
+    for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
+        DispatchMessageW(&message);
+
+    const auto letGo = titleOfPinned(reused).isEmpty() && ! readPinned(reused, anything).image.isValid();
+    std::printf("a handle given to another window is not read: %s\n", heldOn && letGo ? "yes" : "NO");
     const auto guessed = identifySource(GetCurrentProcessId(), pinned.handle).windowTitle;
     const auto closed = titleOfPinned(pinned).isNotEmpty() || readPinned(pinned, anything).image.isValid();
     DestroyWindow(other);
 
-    const auto strict = readable && ! movedOn && ! closed;
+    const auto strict = readable && ! movedOn && ! closed && heldOn && letGo;
     std::printf("closed or changed windows are left alone: %s (a guess would have said \"%s\")\n",
                 strict ? "yes" : "NO", guessed.toRawUTF8());
 

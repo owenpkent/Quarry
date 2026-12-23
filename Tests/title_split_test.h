@@ -324,6 +324,11 @@ inline bool title_split_test()
     checkPlan(planned(makeTake({ { 10, 0.5f }, { 6, 0.0f }, { 14, 0.5f } }), { { 10, "Paused" }, { 16, "b" } }, "a"), "a 0-10 b 16-30",
               "a silent piece between two others is not filed");
     checkPlan(planned(makeTake({ { 10, 0.5f }, { 10, 0.0f } }), { { 10, "Paused" } }, "a"), "a 0-10", "nor is one at the end");
+
+    // The title comes back ten seconds after the music does. What is under it has sound, and
+    // nothing says it is not a track of its own, so it is filed as one and none of it is lost.
+    checkPlan(planned(makeTake({ { 30, 0.5f }, { 20, 0.0f }, { 40, 0.5f } }), { { 30, "Paused" }, { 60, "a" } }, "a"),
+              "a 0-30 Paused 30-60 a 60-90", "a title that comes back late leaves a piece of its own");
     checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 10, "b" }, { 13, "a" } }, "a"), "a 0-30", "a short visit elsewhere leaves one piece");
     checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 10, "b" }, { 13, "c" } }, "a"), "a 0-13 c 13-30", "a short piece joins the one before");
     checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 3, "b" } }, "a"), "b 0-30", "a short first piece joins the one after, which names it");

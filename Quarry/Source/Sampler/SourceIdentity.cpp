@@ -606,6 +606,9 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
 /** The window itself, if it is still the one that was pinned. */
 static HWND stillThere(const PinnedWindow& pinned)
 {
+    if (pinned.ended != nullptr && pinned.ended->load())
+        return nullptr;
+
     auto* window = asWindow(pinned.handle);
 
     if (window == nullptr)
@@ -625,7 +628,69 @@ PinnedWindow pinWindow(juce::uint64 windowHandle)
 
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    return { windowHandle, (juce::uint32) owner };
+    PinnedWindow pinned;
+    pinned.handle = windowHandle;
+    pinned.ownerProcessId = (juce::uint32) owner;
+    return pinned;
+}
+
+//==============================================================================
+namespace
+{
+/** Who is listening through each hook. A hook's callback is given the hook and nothing else. It
+    comes on the thread that made the hook, so one list per thread needs no lock. */
+struct Listener { HWINEVENTHOOK hook; HWND window; std::shared_ptr<std::atomic<bool>> ended; };
+thread_local std::vector<Listener> listeners;
+
+void CALLBACK windowEnded(HWINEVENTHOOK hook, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD)
+{
+    if (object != OBJID_WINDOW || child != CHILDID_SELF)
+        return;
+
+    for (const auto& listener : listeners)
+        if (listener.hook == hook && listener.window == window)
+            listener.ended->store(true);
+}
+} // namespace
+
+WindowLifetime::WindowLifetime(juce::uint64 windowHandle)
+{
+    auto* window = asWindow(windowHandle);
+
+    if (window == nullptr)
+        return;
+
+    DWORD owner = 0;
+    const auto thread = GetWindowThreadProcessId(window, &owner);
+    auto* listening = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, nullptr, windowEnded, owner, thread,
+                                      WINEVENT_OUTOFCONTEXT);
+
+    if (listening == nullptr)
+        return;
+
+    hook = listening;
+    const auto ended = std::make_shared<std::atomic<bool>>(false);
+    listeners.push_back({ listening, window, ended });
+
+    // Pinned after listening began, so there is no moment in between for it to close unheard.
+    pinned = pinWindow(windowHandle);
+    pinned.ended = ended;
+}
+
+WindowLifetime::~WindowLifetime()
+{
+    if (hook == nullptr)
+        return;
+
+    auto* listening = static_cast<HWINEVENTHOOK>(hook);
+    UnhookWinEvent(listening);
+    listeners.erase(std::remove_if(listeners.begin(), listeners.end(),
+                                   [listening](const Listener& l) { return l.hook == listening; }),
+                    listeners.end());
+
+    // Nobody would hear of it closing from here on.
+    if (pinned.ended != nullptr)
+        pinned.ended->store(true);
 }
 
 juce::String titleOfPinned(const PinnedWindow& pinned)
