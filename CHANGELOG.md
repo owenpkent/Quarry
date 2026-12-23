@@ -7,6 +7,26 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
+  (title, date, time to the second) in one folder per month, `2026-11`, in place of
+  `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count
+  and the browser and site names, keeps its case and spaces, falls back to the application
+  name and then to "Take", and collisions become ` (2)`, ` (3)`. The library row shows the
+  same tidied title. Existing files are not renamed and still list.
+- The Sample page's library is one list of every take instead of a folder browser. A panel on
+  the left finds takes by date (a fold-out year, month and day tree, with Today, Yesterday and
+  Last 7 days), by name or by where they came from. The search box also matches dates, a WORDS
+  menu offers recent searches and common words so you can search without typing, and VIDEO and
+  LENGTH filters and a sort sit beside it. Each take shows its picture, and the one you pick
+  shows a larger picture and a waveform. A take you just recorded or downloaded lands selected
+  and tagged NEW.
+- The Sample page opens in a wider window, about 1300 across, so the list has room for whole
+  titles with the picked take beside it. The window goes back to its usual width on
+  Transcribe. A display too small for the wider window gets as wide a one as it has room
+  for, and never a narrower one than before.
+
 ### Fixed
 
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked

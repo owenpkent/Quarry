@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quarry library redesign, round 6</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Quarry's own colours (Lib/Components/UIDefines.h). */
+  :root {
+    --void: #0e0f12; --well: #101216; --panel: #22252b; --panel-bot: #1c1f24; --row-alt: #202328;
+    --control: #262a31; --border: #6e7381; --line: #2e333b; --main: #e9ecf0; --dim: #8a919c;
+    --accent: #35c4d7; --hot: #8fe8f2; --star: #f2c94c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #08090b; color: var(--main); font-family: Montserrat, "Segoe UI", sans-serif;
+         padding: 28px 32px 60px; min-width: 1300px; }
+  h1 { font-size: 18px; font-weight: 600; margin-bottom: 4px; }
+  .intro { color: var(--dim); font-size: 13px; margin-bottom: 28px; max-width: 1000px; line-height: 1.55; }
+  .intro b, .why b { color: var(--main); font-weight: 600; }
+  .option { margin-bottom: 48px; }
+  .label { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .label b { font-size: 22px; color: var(--accent); }
+  .label span { font-size: 15px; font-weight: 600; }
+  .label em { font-style: normal; color: var(--dim); font-size: 12px; }
+  .why { color: var(--dim); font-size: 12.5px; margin-top: 8px; max-width: 1000px; line-height: 1.6; }
+
+  /* The whole Sample page, at the size it has in your screenshots (the rail is 340, the library 875). */
+  .page { width: 1233px; height: 440px; display: flex; gap: 14px; background: var(--void); }
+  .page.stack { flex-direction: column; gap: 10px; }
+  .pane { flex: 1; min-width: 0; min-height: 0; background: var(--panel); padding: 8px 10px; overflow: hidden;
+          display: flex; flex-direction: column; }
+
+  /* The sources rail, drawn roughly: it is not what this page is about. */
+  .rail { width: 340px; flex: none; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; }
+  .rhead { height: 30px; display: flex; align-items: center; font-size: 11px; font-weight: 600; letter-spacing: .07em; color: var(--dim); }
+  .fold { margin-left: auto; width: 26px; height: 24px; display: flex; align-items: center; justify-content: center;
+          background: var(--control); border: 1px solid #3a4049; border-radius: 3px; color: var(--main); cursor: pointer; font-size: 13px; }
+  .fold:hover { border-color: var(--border); }
+  .src { height: 34px; display: flex; align-items: center; font-size: 13px; position: relative; background: var(--panel-bot); }
+  .src + .src { border-top: 1px solid var(--line); }
+  .src i { width: 78px; flex: none; font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; color: var(--dim); padding-left: 12px; }
+  .src.on { background: rgba(53,196,215,.16); font-weight: 600; } .src.on i { color: var(--main); }
+  .src.on::before, .will::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--accent); }
+  .grow { flex: 1; }
+  .will { height: 76px; background: rgba(53,196,215,.10); position: relative; padding: 9px 12px 0 16px; margin-bottom: 10px; }
+  .will small { display: block; font-size: 10.5px; font-weight: 600; letter-spacing: .07em; color: var(--dim); }
+  .will b { display: block; font-size: 14px; font-weight: 600; margin: 4px 0 3px; }
+  .will span { font-size: 11.5px; color: var(--dim); }
+  .sw { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; height: 34px; }
+  .pill { display: block; width: 40px; height: 22px; border-radius: 11px; background: var(--accent); position: relative; flex: none; }
+  .pill::after { content: ""; position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--void); }
+  .meter { height: 14px; background: var(--well); margin: 8px 0 12px; position: relative; flex: none; }
+  .meter::after { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 38%; background: linear-gradient(90deg, #2a9aa9, var(--accent)); }
+  .rec { height: 46px; background: var(--accent); color: var(--void); font-size: 14px; font-weight: 700; letter-spacing: .08em;
+         display: flex; align-items: center; justify-content: center; border-radius: 3px; flex: none; }
+  .rail.slim { width: 64px; padding: 8px; align-items: center; }
+  .rail.slim .full, .rail:not(.slim) .mini { display: none; }
+  .tile { width: 48px; height: 48px; background: rgba(53,196,215,.16); position: relative; display: flex; flex-direction: column;
+          align-items: center; justify-content: center; font-size: 17px; font-weight: 700; margin-top: 8px; cursor: pointer; }
+  .tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--accent); }
+  .tile small { font-size: 8.5px; font-weight: 600; letter-spacing: .05em; color: var(--dim); }
+  .rail.slim .meter { width: 48px; margin: 0 0 10px; }
+  .rail.slim .rec { width: 48px; height: 48px; flex-direction: column; font-size: 9.5px; gap: 2px; }
+  .rail.slim .rec::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--void); }
+  .rail.slim .pill { margin-bottom: 10px; }
+
+  /* M: the recorder as a strip across the top */
+  .strip { height: 52px; flex: none; background: var(--panel); display: flex; align-items: center; gap: 16px; padding: 0 10px; }
+  .drop { width: 380px; height: 34px; background: var(--well); border: 1px solid #3a4049; display: flex; align-items: center;
+          font-size: 13px; font-weight: 600; padding-right: 10px; flex: none; }
+  .drop i { width: 74px; font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; color: var(--dim); padding-left: 10px; }
+  .drop span { margin-left: auto; color: var(--dim); font-size: 11px; }
+  .strip .meter { flex: 1; margin: 0; }
+  .strip .rec { width: 170px; height: 36px; }
+
+  /* Search, with click-only help */
+  .bar { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex: none; position: relative; }
+  .sbox { flex: 1; min-width: 200px; height: 30px; background: var(--well); border: 1px solid #3a4049; display: flex;
+          align-items: center; padding: 0 9px; gap: 8px; border-radius: 3px; }
+  .sbox:focus-within { border-color: var(--accent); }
+  .sbox .mag { color: var(--dim); font-size: 14px; }
+  .sbox input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--main);
+                font: 500 13px Montserrat, "Segoe UI", sans-serif; }
+  .sbox input::placeholder { color: var(--dim); }
+  .sbox .clr { color: var(--dim); cursor: pointer; font-size: 15px; padding: 0 4px; visibility: hidden; }
+  .sbox .clr.show { visibility: visible; } .sbox .clr:hover { color: var(--main); }
+  .chip { height: 28px; padding: 0 10px; display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+          color: var(--dim); background: var(--control); border: 1px solid #3a4049; border-radius: 14px;
+          cursor: pointer; user-select: none; white-space: nowrap; flex: none; }
+  .chip:hover { color: var(--main); border-color: var(--border); }
+  .chip.on { background: var(--accent); color: var(--void); border-color: var(--accent); }
+  .csep { width: 1px; height: 18px; background: #3a4049; flex: none; margin: 0 2px; }
+  .sug { display: none; position: absolute; left: 0; top: 33px; width: 440px; z-index: 5; background: #181b20;
+         border: 1px solid var(--border); border-radius: 3px; padding: 4px 10px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .sugopen .sug { display: block; }
+  .sh { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; color: var(--dim); padding: 8px 0 5px; }
+  .swrap { display: flex; flex-wrap: wrap; gap: 5px; }
+  .word { height: 26px; padding: 0 10px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+          background: var(--control); border: 1px solid #3a4049; border-radius: 3px; cursor: pointer; }
+  .word:hover { border-color: var(--accent); }
+  .word small { color: var(--dim); font-weight: 500; font-size: 11px; }
+
+  .body { flex: 1; display: flex; gap: 10px; min-height: 0; }
+  .col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .list { flex: 1; overflow-y: auto; background: var(--panel-bot); min-width: 0; }
+  .list::-webkit-scrollbar, .nav::-webkit-scrollbar { width: 7px; }
+  .list::-webkit-scrollbar-thumb, .nav::-webkit-scrollbar-thumb { background: #3a4049; }
+
+  /* Navigation panel */
+  .nav { width: 200px; flex: none; background: var(--panel-bot); overflow-y: auto; padding-bottom: 8px; }
+  .tabs { display: flex; position: sticky; top: 0; z-index: 2; background: var(--panel-bot); border-bottom: 1px solid var(--line); }
+  .tab { flex: 1; height: 28px; display: flex; align-items: center; justify-content: center; font-size: 10.5px;
+         font-weight: 600; letter-spacing: .07em; color: var(--dim); cursor: pointer; border-bottom: 2px solid transparent; }
+  .tab:hover { color: var(--main); }
+  .tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .nh { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; color: var(--dim); padding: 9px 12px 3px; }
+  .ni { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; font-size: 12.5px;
+        cursor: pointer; position: relative; color: var(--main); }
+  .ni:hover { background: #262a31; }
+  .ni .nt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ni .nc { color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .ni .chev { width: 10px; color: var(--dim); font-size: 10px; flex: none; }
+  .ni.mon .nt { font-weight: 600; }
+  .ni.day { padding-left: 28px; color: #c5cad2; }
+  .sel { background: var(--control) !important; color: var(--main) !important; }
+  .sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+  .ni.sel .nc { color: var(--hot); }
+
+  /* Where you are, and stepping day by day */
+  .crumb { height: 28px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 4px 6px 0; font-size: 12.5px; }
+  .step { width: 24px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 3px;
+          background: var(--control); border: 1px solid #3a4049; color: var(--main); cursor: pointer; font-size: 13px; flex: none; }
+  .step:hover { border-color: var(--border); }
+  .step.off { color: #4a505a; cursor: default; border-color: #2e333b; }
+  .where { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .howmany { color: var(--dim); white-space: nowrap; flex: none; }
+  .back { color: var(--accent); cursor: pointer; white-space: nowrap; flex: none; font-size: 12px; }
+  .sortb { margin-left: auto; color: var(--dim); font-size: 12px; cursor: pointer; white-space: nowrap; flex: none; }
+  .sortb b { color: var(--main); font-weight: 600; } .sortb:hover b { color: var(--hot); }
+
+  /* Rows */
+  .thumb { flex: none; border-radius: 3px; position: relative; overflow: hidden; background: var(--well);
+           display: flex; align-items: center; justify-content: center; }
+  .thumb.vid::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgba(0,0,0,.45)); }
+  .thumb .play { position: relative; z-index: 1; color: rgba(255,255,255,.85); font-size: 12px; }
+  .thumb svg { display: block; }
+  .row { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 10px; position: relative; cursor: pointer; }
+  .row:nth-child(even of .row) { background: var(--row-alt); }
+  .row:hover { background: #262a31; }
+  .rtext { flex: 1; min-width: 0; }
+  .rtitle { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rmeta { font-size: 11px; color: var(--dim); margin-top: 2px; font-variant-numeric: tabular-nums;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rlen { font-size: 12px; color: var(--dim); width: 44px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  .star { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 15px;
+          color: #4a505a; cursor: pointer; flex: none; border-radius: 3px; }
+  .star:hover { color: var(--main); background: #30353d; } .star.on { color: var(--star); }
+  mark { background: rgba(53,196,215,.28); color: var(--main); border-radius: 2px; }
+  .dayh { height: 26px; display: flex; align-items: flex-end; padding: 0 10px 5px; font-size: 10.5px; font-weight: 600;
+          letter-spacing: .07em; color: var(--dim); background: var(--panel); position: sticky; top: 0; z-index: 2;
+          border-bottom: 1px solid var(--line); cursor: pointer; }
+  .dayh:hover { color: var(--main); }
+  .none { padding: 16px 12px; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+
+  /* The picked take */
+  .detail { width: 260px; flex: none; background: var(--panel-bot); padding: 10px; display: flex;
+            flex-direction: column; gap: 8px; overflow: hidden; }
+  .detail .thumb .play { font-size: 24px; }
+  .dtitle { font-size: 13px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical; overflow: hidden; }
+  .dmeta { font-size: 12px; color: var(--dim); line-height: 1.55; font-variant-numeric: tabular-nums; }
+  .dmeta b { color: var(--main); font-weight: 600; }
+  .lnk { color: var(--accent); cursor: pointer; } .lnk:hover { color: var(--hot); }
+  .dwave { background: var(--well); padding: 6px; border-radius: 3px; flex: none; }
+  .acts { display: flex; gap: 6px; margin-top: auto; flex-wrap: wrap; }
+  .btn { flex: 1 1 45%; height: 28px; display: flex; align-items: center; justify-content: center; font-size: 11px;
+         font-weight: 600; letter-spacing: .05em; border: 1px solid var(--border); background: var(--control);
+         color: var(--main); border-radius: 3px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--void); }
+  .btn.quiet { color: var(--dim); border-color: #3a4049; }
+  .detail.tight .dtitle { -webkit-line-clamp: 2; }
+  .detail.under { width: auto; height: 82px; flex-direction: row; align-items: center; gap: 12px; margin-top: 8px; }
+  .under .dcol { flex: 1; min-width: 0; }
+  .under .dtitle { -webkit-line-clamp: 2; margin-bottom: 3px; }
+  .under .dmeta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .under .acts { width: 196px; flex: none; margin-top: 0; }
+
+  /* Round 5: layout M, tightened */
+  .ni { height: 28px; } .tab { height: 30px; }
+  .ni.mon { padding-left: 24px; } .ni.day { padding-left: 44px; color: #c5cad2; }
+  .ni.yr .nt { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; color: var(--dim); }
+  .ni .chev { width: 18px; height: 28px; display: flex; align-items: center; justify-content: center; margin-left: -6px; font-size: 11px; }
+  .ni .chev:hover { color: var(--hot); }
+  .step { width: 28px; height: 26px; }
+  .crumb { height: 32px; position: relative; }
+  .star { color: #6e7381; }
+  .new { font-size: 9.5px; font-weight: 700; letter-spacing: .06em; color: var(--void); background: var(--hot);
+         border-radius: 2px; padding: 1px 5px; margin-right: 7px; vertical-align: 1px; }
+  .menu { display: none; position: absolute; right: 0; top: 28px; z-index: 6; width: 150px; background: #181b20;
+          border: 1px solid var(--border); border-radius: 3px; padding: 4px 0; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .menuopen .menu { display: block; }
+  .mi { height: 30px; display: flex; align-items: center; padding: 0 12px; font-size: 12.5px; cursor: pointer; }
+  .mi:hover { background: var(--control); } .mi.on { color: var(--accent); font-weight: 600; }
+  .tplay { position: relative; flex: none; display: block; cursor: pointer; }
+  .row:hover .tplay::after, .tplay.on::after { content: "\25B6"; position: absolute; inset: 0; display: flex;
+      align-items: center; justify-content: center; background: rgba(14,15,18,.72); color: var(--hot);
+      font-size: 13px; border-radius: 3px; z-index: 2; }
+  .tplay.on::after { content: "\2759\2759"; font-size: 10px; letter-spacing: 1px; }
+
+  /* The recorder strip, live */
+  .strip { height: 56px; }
+  .drop { height: 42px; position: relative; cursor: pointer; }
+  .drop:hover { border-color: var(--border); }
+  .dtxt { flex: 1; min-width: 0; line-height: 1.25; }
+  .dtxt b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dtxt small { display: block; font-size: 11px; font-weight: 500; color: var(--dim); }
+  .dmenu { display: none; position: absolute; left: -1px; top: 44px; width: 380px; z-index: 7; background: #181b20;
+           border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .dropopen .dmenu { display: block; }
+  .dm { height: 34px; display: flex; align-items: center; font-size: 13px; font-weight: 500; position: relative; }
+  .dm:hover { background: var(--control); }
+  .dm.on { background: rgba(53,196,215,.16); font-weight: 600; }
+  .dm.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--accent); }
+  .dm em { margin-left: auto; padding-right: 12px; font-style: normal; font-size: 11px; font-weight: 500; color: var(--dim); }
+  .pill.off { background: var(--well); box-shadow: inset 0 0 0 1px var(--border); }
+  .pill.off::after { right: auto; left: 3px; background: var(--dim); }
+  .sw, .rec { cursor: pointer; user-select: none; }
+  .clock { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; width: 46px; text-align: right;
+           display: none; flex: none; }
+  .dot { display: none; width: 9px; height: 9px; border-radius: 50%; background: #ff6b7f; margin-left: 10px; flex: none;
+         animation: breathe 1.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .75; } }
+  .strip.live .drop { background: #2a1c22; border-color: #d84a60; cursor: default; }
+  .strip.live .drop i { color: #ff6b7f; width: 68px; }
+  .strip.live .dot, .strip.live .clock { display: block; }
+  .strip.live .rec { background: #d84a60; }
+  .strip.live .meter::after { width: 61%; }
+
+  .notes { display: flex; gap: 40px; width: 1233px; margin-top: 6px; }
+  .notes > div { flex: 1; }
+  .notes h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; color: var(--accent); letter-spacing: .04em; }
+  .notes li { font-size: 12.5px; color: var(--dim); line-height: 1.55; margin: 0 0 7px 18px; }
+  .notes li b { color: var(--main); font-weight: 600; }
+
+  /* Round 6: tags, tempo and key */
+  .tabs .tab { letter-spacing: .04em; }
+  .chips { display: flex; gap: 6px; align-items: center; position: relative; flex: none; }
+  .pop { position: absolute; right: 0; top: 33px; z-index: 6; background: #181b20; border: 1px solid var(--border);
+         border-radius: 3px; padding: 5px 0; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  .po { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12.5px; cursor: pointer; }
+  .po:hover { background: var(--control); }
+  .po .pt { flex: 1; } .po .pn { color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .po .pk { width: 14px; color: var(--accent); font-weight: 700; }
+  .po.on .pt { color: var(--accent); font-weight: 600; }
+  .pfoot { border-top: 1px solid var(--line); margin-top: 5px; padding: 8px 12px 4px; font-size: 11.5px; color: var(--dim); line-height: 1.5; }
+  .dotc { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; flex: none; }
+  .po .dotc { margin-right: 0; }
+  .kgrid { display: grid; grid-template-columns: repeat(6, 38px); gap: 4px; padding: 4px 7px 6px; }
+  .kc { height: 32px; border-radius: 3px; border: 1px solid #2e333b; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; font-size: 11.5px; font-weight: 600; color: #5a616c; cursor: pointer; }
+  .kc i { font-style: normal; font-size: 9.5px; font-weight: 500; color: var(--dim); line-height: 1; }
+  .kc.has { color: var(--main); background: var(--control); border-color: #3a4049; }
+  .kc:hover { border-color: var(--border); }
+  .kc.near { border-color: var(--accent); }
+  .kc.on { background: var(--accent); border-color: var(--accent); color: var(--void); } .kc.on i { color: var(--void); }
+  .tg { display: flex; gap: 3px; flex: none; }
+  .d { width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .d.on { background: var(--c); }
+  .row:hover .d:not(.on), .row.sel .d:not(.on) { border-color: #4a505a; }
+  .row .d:hover { border-color: var(--c) !important; }
+  .rbpm { width: 30px; text-align: right; font-size: 12px; color: var(--main); flex: none; font-variant-numeric: tabular-nums; }
+  .rkey { width: 34px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600;
+          color: var(--hot); border: 1px solid #2c5560; border-radius: 3px; flex: none; }
+  .rkey.none { border-color: transparent; color: #5a616c; }
+  .rlen { width: 40px; }
+  .dtags { display: flex; gap: 4px; flex: none; }
+  .tp { height: 22px; padding: 0 7px; border-radius: 11px; border: 1px solid #3a4049; color: var(--dim); font-size: 10.5px;
+        font-weight: 600; display: flex; align-items: center; cursor: pointer; user-select: none; }
+  .tp:hover { border-color: var(--c); color: var(--main); }
+  .tp.on { background: var(--c); border-color: var(--c); color: var(--void); }
+  .detail.tight { gap: 6px; } .detail.tight .btn { height: 26px; }
+  .notes { gap: 32px; }
+</style>
+</head>
+<body>
+<h1>Quarry library, round 6: layout M with tags, tempo and key</h1>
+<p class="intro">Round 5's layout, with the two search options that match Tributary. <b>Everything is live.</b>
+The tempo and key numbers are made up: none of your takes has been analysed yet, and the three 2025 takes are
+still only there to show a second year.</p>
+
+<div class="option">
+  <div class="label"><b>M</b><span>Recorder strip on top, library below</span><em>the whole Sample page, at its size in the app</em></div>
+  <div class="page stack"><div class="strip" id="mstrip"></div><div class="pane" id="mpane"></div></div>
+</div>
+
+<div class="notes">
+  <div><h2>NEW IN THIS ROUND</h2><ul>
+    <li><b>Coloured tags replace the star.</b> Five to start with: Keeper, Loop, Vocal, Drums, Idea. Tag a take by hovering its row and clicking a dot, or with the pills in the right-hand pane. No typing.</li>
+    <li><b>Finding by tag.</b> The left panel has a TAGS tab, and the Tags chip filters by one tag or several at once.</li>
+    <li><b>Tempo and key on every analysed row.</b> The Tempo chip offers ranges. The Key chip is the Camelot grid, with a switch to include the keys that mix with the one you picked.</li>
+    <li><b>Takes that are not analysed.</b> The Tempo and Key menus say how many are missing and offer to analyse them. The right-hand pane offers it for the picked take.</li>
+    <li><b>Sort and search know them too.</b> Sort has Tempo and Key. Typing "loop", "124" or "8a" finds them.</li>
+    <li><b>Length is one chip with a menu</b>, to make room.</li>
+  </ul></div>
+  <div><h2>HOW IT CARRIES TO TRIBUTARY</h2><ul>
+    <li><b>Tags</b> are a name and a colour kept in each take's sidecar file, the same shape as the tags Tributary plans.</li>
+    <li><b>Tempo and key</b> are beats per minute and a Camelot key, the same two values Tributary's catalog holds and filters on.</li>
+    <li><b>No private index.</b> Every search here reads the sidecars, so djlib could read the captures folder and hand the takes to Tributary with nothing lost.</li>
+  </ul></div>
+  <div><h2>STILL OPEN</h2><ul>
+    <li><b>Analysing many at once.</b> Today tempo and key are one click per take, by design. "Analyse them" from a chip is one click for many. Is that still within the rule?</li>
+    <li><b>Your own tags.</b> Renaming a tag or adding a sixth needs typing once. Where should that live?</li>
+    <li><b>From round 5:</b> window height, the volume warning, deleting several takes, dragging a take into a DAW, renaming takes, remembering the view, real pictures.</li>
+  </ul></div>
+</div>
+
+<script>
+const takes = [["2026-12-21T21:15", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 12.4, 1], ["2026-12-21T21:11", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 14.8, 0], ["2026-12-21T21:08", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 202.4, 1], ["2026-12-21T21:05", "KTS014 - Halden | Kiln Tape Sessions", "YouTube", 8.0, 0], ["2026-12-21T20:53", "Bluebird", "YouTube", 18.2, 1], ["2026-12-20T20:11", "Chrome", "Chrome", 12.2, 0], ["2026-12-04T11:54", "Long way round", "YouTube", 2427.8, 0], ["2026-12-02T17:03", "LANTERN | Medieval Tavern Version | Folk Cover", "YouTube", 115.5, 0], ["2026-11-21T17:57", "\"Menu Theme\" - Console (Piano Cover)", "YouTube", 11.5, 0], ["2026-11-21T16:28", "Glass Harbour - Lighthouse - Piano Cover", "YouTube", 46.5, 0], ["2026-11-21T16:25", "Glass Harbour - Lighthouse | Piano cover by Mirela", "YouTube", 23.8, 0], ["2026-11-21T13:12", "18+ / Wren", "YouTube", 92.4, 0], ["2026-11-21T13:01", "18+ / Demo", "YouTube", 14.8, 0], ["2026-11-21T13:00", "18+ / Demo", "YouTube", 20.1, 0], ["2026-11-21T12:54", "Old lecture: Things are going to get stranger and STRANGER", "YouTube", 206.5, 0], ["2026-11-21T12:36", "Copperhead Live - House", "YouTube", 10.4, 0], ["2026-11-21T12:10", "18+ Dusk [Fieldnote]", "YouTube", 10.4, 0], ["2026-10-15T17:26", "Winter Harbour Song", "YouTube", 387.3, 0], ["2026-10-15T17:20", "Sable Finch - Halo (Prod.  J Marsh)", "YouTube", 142.4, 0], ["2026-08-27T21:46", "nocturne by a friend, interpreted by me.", "YouTube", 125.1, 0], ["2026-08-17T21:20", "Paper Lanterns - Moon | Piano Cover", "YouTube", 76.0, 0], ["2026-08-16T18:06", "Winter Jazz Piano for You", "YouTube", 14.7, 0], ["2026-08-16T17:59", "the end of autumn", "YouTube", 20.7, 0], ["2026-08-16T15:47", "the end of autumn", "YouTube", 61.9, 0], ["2026-08-16T14:42", "Chrome", "Chrome", 2.9, 0], ["2026-08-16T14:42", "spring rain", "YouTube", 3.0, 0], ["2026-08-16T14:28", "silence", "YouTube", 4.0, 0], ["2026-08-16T14:23", "silence", "YouTube", 4.0, 0], ["2026-08-16T14:19", "silence", "YouTube", 5.0, 0], ["2026-08-16T14:17", "silence", "YouTube", 8.0, 0], ["2025-11-02T19:42", "Rain on a tin roof (made-up example)", "YouTube", 64.0, 0], ["2025-11-02T19:30", "Lo-fi study beat (made-up example)", "YouTube", 181.0, 0], ["2025-07-19T10:05", "Lo-fi study beat (made-up example)", "YouTube", 47.0, 0]];
+
+const today = "2026-12-21", yesterday = "2026-12-20", weekStart = "2026-12-15";
+const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const wdays = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const len = s => { const m = Math.floor(s / 60), r = Math.round(s - m * 60); return m + ":" + String(r).padStart(2, "0"); };
+const time = at => at.slice(11, 16);
+const dateOf = d => new Date(d + "T12:00");
+const dayShort = d => wdays[dateOf(d).getDay()] + " " + dateOf(d).getDate();
+const dayLong = d => dayShort(d) + " " + months[+d.slice(5, 7) - 1].slice(0, 3) + (d.slice(0, 4) !== today.slice(0, 4) ? " " + d.slice(0, 4) : "");
+const dayHead = d => d === today ? "TODAY" : d === yesterday ? "YESTERDAY" : dayLong(d).toUpperCase();
+const monthLong = m => months[+m.slice(5) - 1] + " " + m.slice(0, 4);
+const when = at => {
+  const d = at.slice(0, 10);
+  return (d === today ? "Today" : d === yesterday ? "Yesterday" : dayLong(d)) + " " + time(at);
+};
+const allDays = [...new Set(takes.map(t => t[0].slice(0, 10)))];
+const allMonths = [...new Set(takes.map(t => t[0].slice(0, 7)))];
+const allYears = [...new Set(takes.map(t => t[0].slice(0, 4)))];
+const fresh = new Set();   // takes recorded on this page, tagged NEW
+// Tags (name, colour) and analysis (tempo, Camelot key). Both live in the sidecar in the app.
+const TAGS = [["Keeper", "#f2c94c"], ["Loop", "#35c4d7"], ["Vocal", "#e77fb3"], ["Drums", "#f2994a"], ["Idea", "#b08cf0"]];
+const none = new Set();
+const tagsOf = new Map();
+const toggleTag = (t, i) => { const g = tagsOf.get(t) || new Set(); g.has(i) ? g.delete(i) : g.add(i); tagsOf.set(t, g); };
+[[0, [2, 6, 14, 17, 20]], [1, [0, 2, 15]], [2, [7, 19]], [3, [11, 12, 13]], [4, [4, 14]]]
+  .forEach(([tag, list]) => list.forEach(i => toggleTag(takes[i], tag)));
+const analysis = new Map();
+const titleHash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+// Made-up values, the same for every take of one video.
+const analyse = t => { if (!analysis.has(t)) { const h = titleHash(t[1]); analysis.set(t, [84 + h % 64, ((h >>> 7) % 12 + 1) + ((h >>> 12) & 1 ? "A" : "B")]); } };
+[0, 1, 2, 4, 6, 7, 9, 10, 11, 15, 17, 18].forEach(i => analyse(takes[i]));
+const RANGES = [["Under 90", 0, 90], ["90 to 110", 90, 110], ["110 to 125", 110, 125], ["125 to 140", 125, 140], ["Over 140", 140, 999]];
+const LENS = [["s", "Under 30 s"], ["m", "30 s to 5 min"], ["l", "Over 5 min"]];
+const KEYS = ["A", "B"].flatMap(letter => Array.from({ length: 12 }, (_, i) => (i + 1) + letter));
+// Keys that mix: the same number in the other mode, or one step round the wheel in the same mode.
+const mixes = (a, b) => {
+  const na = parseInt(a), nb = parseInt(b), same = a.slice(-1) === b.slice(-1);
+  return a === b || (na === nb && !same) || (same && ((na - nb + 12) % 12 === 1 || (nb - na + 12) % 12 === 1));
+};
+const keyRank = t => { const a = analysis.get(t); return a ? parseInt(a[1]) * 2 + (a[1].endsWith("B") ? 1 : 0) : 1e9; };   // a few starred to start with, so the chip has something to show
+
+// Placeholder pictures and waveforms, seeded from the take so they stay put.
+const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+const rng = seed => () => (seed = Math.imul(seed ^ (seed >>> 15), 2246822507) >>> 0, (seed & 0xffff) / 0xffff);
+const wave = (t, w, h, color = "#35c4d7") => {
+  const r = rng(hash(t[0] + t[1])), n = Math.floor(w / 3);
+  let bars = "", env = 0.5;
+  for (let i = 0; i < n; i++) {
+    env = Math.min(1, Math.max(0.12, env + (r() - 0.5) * 0.35));
+    const a = Math.max(1, env * (0.55 + r() * 0.45) * h);
+    bars += `<rect x="${i * 3}" y="${(h - a) / 2}" width="2" height="${a}"/>`;
+  }
+  return `<svg width="${w}" height="${h}" fill="${color}" opacity=".8">${bars}</svg>`;
+};
+const thumb = (t, w, h) => {
+  if (t[4]) {
+    const hue = hash(t[1]) % 360;
+    return `<div class="thumb vid" style="width:${w}px;height:${h}px;background:linear-gradient(135deg,hsl(${hue} 35% 30%),hsl(${(hue + 50) % 360} 30% 16%))"><span class="play">&#9654;</span></div>`;
+  }
+  return `<div class="thumb" style="width:${w}px;height:${h}px">${wave(t, w - 8, h - 12, "#5a616c")}</div>`;
+};
+
+// What a navigation entry shows.
+const pass = (t, f) => f === "all" || (f.startsWith("g:") && (tagsOf.get(t) || none).has(+f.slice(2))) || (f.startsWith("y:") && t[0].startsWith(f.slice(2))) || (f === "video" && !!t[4]) || (f === "sound" && !t[4])
+  || (f === "today" && t[0].startsWith(today)) || (f === "yesterday" && t[0].startsWith(yesterday))
+  || (f === "week" && t[0] >= weekStart) || (f.startsWith("m:") && t[0].startsWith(f.slice(2)))
+  || (f.startsWith("d:") && t[0].startsWith(f.slice(2))) || (f.startsWith("s:") && t[2] === f.slice(2))
+  || (f.startsWith("t:") && t[1] === takes[+f.slice(2)][1]);
+const nameOf = f => f === "all" ? "All takes" : f === "today" ? "Today" : f === "yesterday" ? "Yesterday"
+  : f === "week" ? "Last 7 days" : f === "video" ? "With video" : f === "sound" ? "Sound only"
+  : f.startsWith("g:") ? TAGS[+f.slice(2)][0] : f.startsWith("y:") ? f.slice(2) : f.startsWith("m:") ? monthLong(f.slice(2)) : f.startsWith("d:") ? dayLong(f.slice(2))
+  : f.startsWith("s:") ? f.slice(2) : takes[+f.slice(2)][1];
+const dayKey = f => f === "today" ? today : f === "yesterday" ? yesterday : f.startsWith("d:") ? f.slice(2) : "";
+const count = f => takes.filter(t => pass(t, f)).length;
+const band = s => s < 30 ? "s" : s <= 300 ? "m" : "l";
+
+const SORTS = ["Newest", "Oldest", "Longest", "Name", "Tempo", "Key"];
+const sortKey = s => s.replace(/^[^a-z0-9]+/i, "").toLowerCase();
+const words = q => q.toLowerCase().split(/\s+/).filter(Boolean);
+const haystack = t => {
+  const d = t[0].slice(0, 10);
+  return (t[1] + " " + t[2] + " " + dayLong(d) + " " + monthLong(d.slice(0, 7)) + " " + d
+        + (d === today ? " today" : d === yesterday ? " yesterday" : "") + (t[4] ? " video" : " sound") + " " + [...(tagsOf.get(t) || none)].map(i => TAGS[i][0]).join(" ")
+        + (analysis.has(t) ? " " + analysis.get(t)[0] + " " + analysis.get(t)[1] : "")).toLowerCase();
+};
+const mark = (text, toks) => {
+  if (!toks.length) return esc(text);
+  const re = new RegExp("(" + toks.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "ig");
+  return text.split(re).map((part, i) => i % 2 ? "<mark>" + esc(part) + "</mark>" : esc(part)).join("");
+};
+
+// The words that turn up in more than one video's title, for the click-to-search panel.
+const skip = new Set(["the", "and", "for", "you", "are", "with", "down", "going", "get", "things", "version", "prod"]);
+const common = (() => {
+  const n = new Map();
+  new Set(takes.map(t => t[1])).forEach(title => new Set(title.toLowerCase().match(/[a-z0-9+]{3,}/g) || []).forEach(w => { if (!skip.has(w)) n.set(w, (n.get(w) || 0) + 1); }));
+  return [...n].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, 12);
+})();
+
+const libHTML = side =>
+  `<div class="bar"><div class="sbox"><span class="mag">&#8981;</span><input placeholder="Search titles, sites and dates" spellcheck="false"><span class="clr">&#10005;</span></div>` +
+  `<div class="chips"></div>` +
+  `<div class="sug"><div class="sh">RECENT SEARCHES</div><div class="swrap">` +
+  ["piano cover", "november", "18+"].map(q => `<span class="word" data-q="${q}">&#8634; ${q}</span>`).join("") +
+  `</div><div class="sh">COMMON IN YOUR TITLES (click to add)</div><div class="swrap">` +
+  common.map(([w, n]) => `<span class="word" data-word="${w}">${w} <small>${n}</small></span>`).join("") +
+  `</div></div></div>` +
+  `<div class="body"><div class="nav"></div><div class="col"><div class="crumb"></div><div class="list"></div>` +
+  (side ? `</div><div class="detail"></div></div>` : `</div></div><div class="detail under"></div>`);
+
+const makePane = (id, opts) => {
+  const root = document.getElementById(id + "pane");
+  root.innerHTML = libHTML(opts.side);
+  const el = { nav: root.querySelector(".nav"), crumb: root.querySelector(".crumb"), list: root.querySelector(".list"),
+               detail: root.querySelector(".detail"), input: root.querySelector("input"), clr: root.querySelector(".clr"),
+               bar: root.querySelector(".bar"), chips: root.querySelector(".chips") };
+  if (opts.tight) el.detail.classList.add("tight");
+  const p = { mode: "date", f: "all", q: "", sort: 0, sel: takes[0], openM: new Set(), openY: new Set([today.slice(0, 4)]), playing: null,
+              video: false, len: "", tags: new Set(), bpm: "", key: "", compat: false, pop: "" };
+
+  const chipOK = t => {
+    const a = analysis.get(t), g = tagsOf.get(t) || none;
+    return (!p.video || !!t[4]) && (!p.len || band(t[3]) === p.len) && [...p.tags].every(i => g.has(i))
+      && (p.bpm === "" || (!!a && a[0] >= RANGES[+p.bpm][1] && a[0] < RANGES[+p.bpm][2]))
+      && (!p.key || (!!a && (a[1] === p.key || (p.compat && mixes(p.key, a[1])))));
+  };
+  const anyChip = () => p.video || p.len || p.tags.size || p.bpm !== "" || p.key;
+  const clearChips = () => { p.video = false; p.len = ""; p.bpm = ""; p.key = ""; p.compat = false; p.tags.clear(); p.pop = ""; };
+  // What the left panel or the search box is showing, before the chips narrow it.
+  const scope = () => { const toks = words(p.q); return toks.length ? takes.filter(t => toks.every(k => haystack(t).includes(k))) : takes.filter(t => pass(t, p.f)); };
+
+  const drawChips = () => {
+    const sc = scope(), un = sc.filter(t => !analysis.has(t)).length;
+    const chip = (menu, text, on) => `<span class="chip${on ? " on" : ""}" data-opt="menu:${menu}">${text} &#9662;</span>`;
+    const opt = (key, text, n, on, dot = "") => `<div class="po${on ? " on" : ""}" data-opt="${key}">${dot}<span class="pt">${text}</span><span class="pn">${n}</span><span class="pk">${on ? "&#10003;" : ""}</span></div>`;
+    const foot = un ? `<div class="pfoot">${un} of these ${un === 1 ? "is" : "are"} not analysed yet.<br><span class="lnk" data-opt="analyse">Find their tempo and key</span></div>` : "";
+    let h = chip("tags", p.tags.size ? [...p.tags].map(i => TAGS[i][0]).join(" + ") : "Tags", p.tags.size) +
+      `<span class="chip${p.video ? " on" : ""}" data-opt="video">Video</span><span class="csep"></span>` +
+      chip("len", p.len ? LENS.find(x => x[0] === p.len)[1] : "Length", p.len) +
+      chip("bpm", p.bpm !== "" ? RANGES[+p.bpm][0] + " bpm" : "Tempo", p.bpm !== "") +
+      chip("key", p.key ? "Key " + p.key + (p.compat ? " and near" : "") : "Key", p.key);
+    if (p.pop === "tags") h += `<div class="pop" style="width:210px">` + TAGS.map((g, i) =>
+      opt("tag:" + i, g[0], sc.filter(t => (tagsOf.get(t) || none).has(i)).length, p.tags.has(i), `<span class="dotc" style="background:${g[1]}"></span>`)).join("") + `</div>`;
+    if (p.pop === "len") h += `<div class="pop" style="width:200px">` + LENS.map(x =>
+      opt("len:" + x[0], x[1], sc.filter(t => band(t[3]) === x[0]).length, p.len === x[0])).join("") + `</div>`;
+    if (p.pop === "bpm") h += `<div class="pop" style="width:230px">` + RANGES.map((r, i) =>
+      opt("bpm:" + i, r[0] + " bpm", sc.filter(t => analysis.has(t) && analysis.get(t)[0] >= r[1] && analysis.get(t)[0] < r[2]).length, p.bpm === String(i))).join("") + foot + `</div>`;
+    if (p.pop === "key") h += `<div class="pop" style="width:264px"><div class="kgrid">` + KEYS.map(k => {
+        const n = sc.filter(t => analysis.has(t) && analysis.get(t)[1] === k).length;
+        const near = p.key && p.compat && p.key !== k && mixes(p.key, k);
+        return `<div class="kc${n ? " has" : ""}${p.key === k ? " on" : ""}${near ? " near" : ""}" data-opt="key:${k}">${k}${n ? `<i>${n}</i>` : ""}</div>`;
+      }).join("") + `</div>` + opt("compat", "Include keys that mix with it", "", p.compat) + foot + `</div>`;
+    el.chips.innerHTML = h;
+  };
+
+  const choose = o => {
+    const [k, v] = o.split(":");
+    if (k === "menu") { p.pop = p.pop === v ? "" : v; drawChips(); return; }
+    if (k === "tag") p.tags.has(+v) ? p.tags.delete(+v) : p.tags.add(+v);
+    else if (k === "len") { p.len = p.len === v ? "" : v; p.pop = ""; }
+    else if (k === "bpm") { p.bpm = p.bpm === v ? "" : v; p.pop = ""; }
+    else if (k === "key") p.key = p.key === v ? "" : v;
+    else if (k === "compat") p.compat = !p.compat;
+    else if (k === "video") p.video = !p.video;
+    else if (k === "analyse") scope().forEach(analyse);
+    else if (k === "analyse1") analyse(p.sel);
+    el.list.scrollTop = 0; draw();
+  };
+  const cnt = f => takes.filter(t => pass(t, f) && chipOK(t)).length;
+
+  const visible = () => {
+    const toks = words(p.q);
+    let list = toks.length ? takes.filter(t => toks.every(k => haystack(t).includes(k))) : takes.filter(t => pass(t, p.f));
+    list = list.filter(chipOK);
+    if (p.sort === 1) list.reverse();
+    if (p.sort === 2) list.sort((a, b) => b[3] - a[3]);
+    if (p.sort === 3) list.sort((a, b) => sortKey(a[1]).localeCompare(sortKey(b[1])));
+    if (p.sort === 4) list.sort((a, b) => (analysis.get(a) || [1e9])[0] - (analysis.get(b) || [1e9])[0]);
+    if (p.sort === 5) list.sort((a, b) => keyRank(a) - keyRank(b));
+    return list;
+  };
+
+  const ni = (key, text, cls = "", chev = "") =>
+    `<div class="ni ${cls}${!p.q && p.f === key ? " sel" : ""}" data-f="${key}">${chev}<span class="nt">${text}</span><span class="nc">${cnt(key)}</span></div>`;
+
+  const drawNav = () => {
+    const keep = el.nav.scrollTop;
+    let h = `<div class="tabs">` + [["date", "DATE"], ["name", "NAME"], ["source", "FROM"], ["tags", "TAGS"]]
+      .map(([m, text]) => `<span class="tab${p.mode === m ? " on" : ""}" data-m="${m}">${text}</span>`).join("") + `</div><div style="height:4px"></div>`;
+    if (p.mode === "date") {
+      h += ni("all", "All takes") + ni("today", "Today") + ni("yesterday", "Yesterday") + ni("week", "Last 7 days");
+      h += `<div style="height:6px"></div>`;
+      allYears.forEach(y => {
+        const yOpen = p.openY.has(y);
+        h += ni("y:" + y, y, "yr", `<span class="chev" data-fold="y:${y}" title="Fold or open the year">${yOpen ? "&#9662;" : "&#9656;"}</span>`);
+        if (yOpen) allMonths.filter(m => m.startsWith(y)).forEach(m => {
+          const isOpen = p.openM.has(m);
+          h += ni("m:" + m, months[+m.slice(5) - 1], "mon", `<span class="chev" data-fold="m:${m}" title="Fold or open the month">${isOpen ? "&#9662;" : "&#9656;"}</span>`);
+          if (isOpen) allDays.filter(d => d.startsWith(m)).forEach(d => h += ni("d:" + d, dayShort(d), "day"));
+        });
+      });
+    } else if (p.mode === "name") {
+      const seen = new Set();
+      const firsts = takes.filter(t => !seen.has(t[1]) && seen.add(t[1]));
+      firsts.sort((a, b) => sortKey(a[1]).localeCompare(sortKey(b[1])));
+      h += ni("all", "All takes") + `<div class="nh">A TO Z</div>`;
+      firsts.forEach(t => h += ni("t:" + takes.indexOf(t), esc(t[1])));
+    } else if (p.mode === "tags") {
+      h += ni("all", "All takes") + `<div class="nh">YOUR TAGS</div>`;
+      TAGS.forEach((g, i) => h += ni("g:" + i, `<span class="dotc" style="background:${g[1]}"></span>${g[0]}`));
+    } else {
+      h += ni("all", "All takes") + `<div class="nh">SITES</div>`;
+      [...new Set(takes.map(t => t[2]))].forEach(site => h += ni("s:" + site, site));
+      h += `<div class="nh">KIND</div>` + ni("video", "With video") + ni("sound", "Sound only");
+    }
+    el.nav.innerHTML = h;
+    el.nav.scrollTop = keep;
+  };
+
+  // The arrows step through days when a day is showing, and months when a month is.
+  const steps = () => {
+    const d = dayKey(p.f);
+    if (d) return { seq: allDays, at: allDays.indexOf(d), key: x => "d:" + x, unit: "day" };
+    if (p.f.startsWith("m:")) return { seq: allMonths, at: allMonths.indexOf(p.f.slice(2)), key: x => "m:" + x, unit: "month" };
+    return null;
+  };
+
+  const drawCrumb = list => {
+    const n = list.length, takesText = n + (n === 1 ? " take" : " takes");
+    let h = "";
+    if (p.q) h = `<span class="where">Search: "${esc(p.q)}"</span><span class="howmany">&middot; ${takesText}</span><span class="back" data-clear="1">&#10005; clear</span>`;
+    else {
+      const s = steps();
+      if (s) h += `<span class="step${s.at < s.seq.length - 1 ? "" : " off"}" data-step="1" title="Older ${s.unit}">&#8249;</span>` +
+                  `<span class="step${s.at > 0 ? "" : " off"}" data-step="-1" title="Newer ${s.unit}">&#8250;</span>`;
+      h += `<span class="where">${esc(nameOf(p.f))}</span><span class="howmany">&middot; ${takesText}</span>`;
+      if (p.f !== "all") h += `<span class="back" data-f="all">show all</span>`;
+    }
+    if (anyChip()) h += `<span class="back" data-clearchips="1">clear filters</span>`;
+    el.crumb.innerHTML = h + `<span class="sortb" title="Change the order">Sort <b>${SORTS[p.sort]}</b> &#9662;</span><div class="menu">` +
+      SORTS.map((name, i) => `<div class="mi${i === p.sort ? " on" : ""}" data-sort="${i}">${name}</div>`).join("") + `</div>`;
+  };
+
+  const tagDots = t => { const g = tagsOf.get(t) || none, k = takes.indexOf(t); return `<span class="tg">` + TAGS.map((x, i) =>
+    `<span class="d${g.has(i) ? " on" : ""}" data-tg="${k}:${i}" title="${x[0]}" style="--c:${x[1]}"></span>`).join("") + `</span>`; };
+  const tempoKey = t => { const a = analysis.get(t); return a ? `<span class="rbpm" title="Tempo, beats per minute">${a[0]}</span><span class="rkey" title="Key">${a[1]}</span>`
+    : `<span class="rbpm"></span><span class="rkey none" title="Not analysed">&middot;</span>`; };
+
+  const drawList = list => {
+    const toks = words(p.q), byDay = p.sort < 2;
+    let h = "", last = "";
+    list.forEach(t => {
+      const d = t[0].slice(0, 10);
+      if (byDay && d !== last) { h += `<div class="dayh" data-f="d:${d}" title="Show only this day">${dayHead(d)}</div>`; last = d; }
+      h += `<div class="row${p.sel === t ? " sel" : ""}" data-k="${takes.indexOf(t)}"><span class="tplay${p.playing === t ? " on" : ""}" title="Play or pause">${thumb(t, 50, 28)}</span>` +
+           `<div class="rtext"><div class="rtitle">${fresh.has(t) ? `<span class="new">NEW</span>` : ""}${mark(t[1], toks)}</div><div class="rmeta">${byDay ? time(t[0]) : when(t[0])} &middot; ${mark(t[2], toks)}${t[4] ? " &middot; video" : ""}</div></div>` +
+           tagDots(t) + tempoKey(t) + `<span class="rlen">${len(t[3])}</span></div>`;
+    });
+    el.list.innerHTML = h || `<div class="none">No takes match. Turn off a chip, or clear the search.</div>`;
+  };
+
+  const drawDetail = () => {
+    const t = p.sel, same = takes.filter(x => x[1] === t[1]), d = t[0].slice(0, 10);
+    const dayLink = `<span class="lnk" data-f="d:${d}" title="Show this day">${when(t[0])}</span>`;
+    const siteLink = `<span class="lnk" data-f="s:${t[2]}" title="Show this site">${t[2]}</span><span class="lnk" title="Open the page this came from"> &#8599;</span>`;
+    const sameLink = same.length > 1 ? `Take ${same.length - same.indexOf(t)} of <span class="lnk" data-f="t:${takes.indexOf(same[0])}" title="Show them all">${same.length} of this video</span>` : "";
+    const acts = `<div class="acts"><span class="btn primary" data-play="1" style="cursor:pointer">${p.playing === t ? "&#10073;&#10073; PAUSE" : "&#9654; PLAY"}</span><span class="btn">TRANSCRIBE</span><span class="btn quiet">FOLDER</span><span class="btn quiet">DELETE</span></div>`;
+    if (!opts.side) {
+      el.detail.innerHTML = thumb(t, 112, 62) + `<div class="dcol"><div class="dtitle">${esc(t[1])}</div>` +
+        `<div class="dmeta"><b>${len(t[3])}</b> &middot; ${dayLink} &middot; ${siteLink}${sameLink ? " &middot; " + sameLink : ""}</div></div>` +
+        `<div class="dwave">${wave(t, 210, 44)}</div>` + acts;
+      return;
+    }
+    const a = analysis.get(t), k = takes.indexOf(t), g = tagsOf.get(t) || none;
+    el.detail.innerHTML = thumb(t, 240, 52) + `<div class="dtitle">${esc(t[1])}</div>` +
+      `<div class="dmeta"><b>${len(t[3])}</b> &middot; ${dayLink} &middot; ${siteLink}<br>` +
+      (a ? `<b>${a[0]} bpm</b> &middot; <b>${a[1]}</b>` : `Not analysed, <span class="lnk" data-opt="analyse1">find tempo and key</span>`) +
+      ` &middot; ${t[4] ? "video" : "sound"}` + (sameLink ? `<br>${sameLink}` : "") + `</div>` +
+      `<div class="dtags">` + TAGS.map((x, i) => `<span class="tp${g.has(i) ? " on" : ""}" data-tg="${k}:${i}" style="--c:${x[1]}">${x[0]}</span>`).join("") + `</div>` +
+      `<div class="dwave">${wave(t, 228, 24)}</div>` + acts;
+  };
+
+  const draw = () => {
+    const list = visible();
+    if (list.length && !list.includes(p.sel)) p.sel = list[0];
+    el.clr.classList.toggle("show", !!p.q);
+    drawChips();
+    drawNav(); drawCrumb(list); drawList(list); drawDetail();
+  };
+
+  const go = f => {
+    p.f = f; p.q = ""; el.input.value = "";
+    const d = dayKey(f), m = f.startsWith("m:") ? f.slice(2) : d.slice(0, 7);
+    if (m) { p.openM.add(m); p.openY.add(m.slice(0, 4)); p.mode = "date"; }
+    if (f.startsWith("y:")) { p.openY.add(f.slice(2)); p.mode = "date"; }
+    if (f.startsWith("t:")) p.mode = "name";
+    if (f.startsWith("s:")) p.mode = "source";
+    if (f.startsWith("g:")) p.mode = "tags";
+    el.list.scrollTop = 0; draw();
+  };
+  const search = q => { p.q = q; el.input.value = q; el.list.scrollTop = 0; draw(); };
+
+  root.addEventListener("click", ev => {
+    const hit = sel => ev.target.closest(sel);
+    const tab = hit(".tab"), step = hit(".step"), nav = hit("[data-f]"), row = hit(".row"), chip = hit(".chip"),
+          star = hit(".star"), word = hit(".word");
+    const fold = hit("[data-fold]"), mi = hit(".mi"), tplay = hit(".tplay");
+    const opt = hit("[data-opt]"), tg = hit("[data-tg]");
+    if (opt) choose(opt.dataset.opt);
+    else if (tg) { const [k, i] = tg.dataset.tg.split(":").map(Number); toggleTag(takes[k], i); draw(); }
+    else if (fold) { const k = fold.dataset.fold.slice(2), set = fold.dataset.fold[0] === "y" ? p.openY : p.openM; set.has(k) ? set.delete(k) : set.add(k); draw(); }
+    else if (mi) { p.sort = +mi.dataset.sort; el.crumb.classList.remove("menuopen"); el.list.scrollTop = 0; draw(); }
+    else if (tplay || hit("[data-play]")) { const t = tplay ? takes[+tplay.closest(".row").dataset.k] : p.sel; p.playing = p.playing === t ? null : t; p.sel = t; draw(); }
+    else if (hit("[data-clearchips]")) { clearChips(); draw(); }
+    else if (tab) { p.mode = tab.dataset.m; draw(); }
+    else if (word) {
+      if (word.dataset.q) search(word.dataset.q);
+      else if (!words(p.q).includes(word.dataset.word)) search((p.q.trim() + " " + word.dataset.word).trim());
+    }
+    else if (hit(".clr") || hit("[data-clear]")) search("");
+    else if (hit(".sortb")) el.crumb.classList.toggle("menuopen");
+    else if (step) { const s = steps(), to = s.at + +step.dataset.step; if (to >= 0 && to < s.seq.length) go(s.key(s.seq[to])); }
+    else if (nav) {
+      const f = nav.dataset.f;
+      if (nav.classList.contains("mon") && p.f === f && !p.q) { p.openM.has(f.slice(2)) ? p.openM.delete(f.slice(2)) : p.openM.add(f.slice(2)); draw(); }
+      else go(f);
+    }
+    else if (row) { p.sel = takes[+row.dataset.k]; draw(); }
+  });
+  el.input.addEventListener("input", () => { p.q = el.input.value; el.list.scrollTop = 0; draw(); });
+  // The click-to-search panel opens with the box and closes on a click anywhere else.
+  el.input.addEventListener("focus", () => el.bar.classList.add("sugopen"));
+  root.querySelector(".sug").addEventListener("mousedown", ev => ev.preventDefault());
+  document.addEventListener("mousedown", ev => { if (!ev.target.closest(".sbox, .sug") || !el.bar.contains(ev.target)) el.bar.classList.remove("sugopen"); });
+  draw();
+  document.addEventListener("mousedown", ev => { if (!ev.target.closest(".sortb, .menu")) el.crumb.classList.remove("menuopen"); });
+  document.addEventListener("mousedown", ev => { if (p.pop && !ev.target.closest(".chips")) { p.pop = ""; drawChips(); } });
+  return { open: () => el.bar.classList.add("sugopen"), menu: () => el.crumb.classList.add("menuopen"),
+           // A new take clears whatever could hide it, then shows today with it picked.
+           arrive: t => { clearChips(); p.sort = 0; p.sel = t; go("today"); },
+           pop: v => { p.pop = v; drawChips(); } };
+};
+
+// The recorder strip. Live, so the recording state and the new take's arrival can be tried.
+const sources = [["CHROME", "Bluebird", "YouTube", "silent for now, records when it plays"],
+                 ["CHROME", "Inbox - Gmail", "Chrome", "silent for now, records when it plays"],
+                 ["SPOTIFY", "Daily Mix 2", "Spotify", "playing now"]];
+const rec = { pick: 0, live: false, secs: 0, picture: true, open: false, made: 0 };
+const strip = document.getElementById("mstrip");
+const drawStrip = () => {
+  const s = sources[rec.pick];
+  strip.className = "strip" + (rec.live ? " live" : "") + (rec.open ? " dropopen" : "");
+  strip.innerHTML =
+    `<div class="drop" title="${rec.live ? "Recording this window" : "Pick the window to record"}"><div class="dot"></div><i>${s[0]}</i>` +
+    `<div class="dtxt"><b>${s[1]}</b><small>${rec.live ? "recording" + (rec.picture ? ", with the picture" : ", sound only") : s[3]}</small></div>` +
+    (rec.live ? "" : `<span>&#9662;</span>`) + `<div class="dmenu">` +
+    sources.map((x, i) => `<div class="dm${i === rec.pick ? " on" : ""}" data-src="${i}"><i>${x[0]}</i>${x[1]}<em>${x[3] === "playing now" ? "playing" : "silent"}</em></div>`).join("") +
+    `</div></div><div class="sw"><span class="pill${rec.picture ? "" : " off"}"></span>Record the picture</div>` +
+    `<div class="meter"></div><div class="clock">${len(rec.secs)}</div><div class="rec">${rec.live ? "&#9632;&nbsp; STOP" : "RECORD"}</div>`;
+};
+const land = () => {
+  const s = sources[rec.pick];
+  const t = ["2026-12-21T21:" + String(40 + rec.made++).padStart(2, "0"), s[1], s[2], Math.max(1, rec.secs), rec.picture ? 1 : 0];
+  takes.unshift(t); fresh.add(t); panes.m.arrive(t);
+};
+strip.addEventListener("click", ev => {
+  const hit = sel => ev.target.closest(sel), dm = hit(".dm");
+  if (dm) { rec.pick = +dm.dataset.src; rec.open = false; }
+  else if (hit(".drop")) { if (!rec.live) rec.open = !rec.open; }
+  else if (hit(".sw")) { if (!rec.live) rec.picture = !rec.picture; }
+  else if (hit(".rec")) {
+    rec.open = false;
+    if (rec.live) { rec.live = false; land(); } else { rec.live = true; rec.secs = 0; }
+  }
+  drawStrip();
+});
+document.addEventListener("mousedown", ev => { if (rec.open && !ev.target.closest("#mstrip .drop")) { rec.open = false; drawStrip(); } });
+setInterval(() => {
+  if (!rec.live) return;
+  rec.secs++;
+  const clock = strip.querySelector(".clock");
+  if (clock) clock.textContent = len(rec.secs);
+}, 1000);
+
+const panes = { m: makePane("m", { side: true, tight: true }) };
+if (location.hash === "#rec") { rec.live = true; rec.secs = 7; }
+if (location.hash === "#drop") rec.open = true;
+if (location.hash === "#menu") panes.m.menu();
+if (location.hash.startsWith("#pop:")) panes.m.pop(location.hash.slice(5));
+drawStrip();
+</script>
+</body>
+</html>

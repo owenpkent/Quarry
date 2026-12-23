@@ -254,7 +254,9 @@ matter most.
 
 ## Layout
 
-The shipped window is 1000x755 and resizable.
+The shipped window is 1000x755 and resizable. The Sample page sets its own width: about 1300
+with its captures showing where the display has room (`sampleContentWidth` in
+`QuarryMainView.cpp`), and a small capture tool's width with them hidden.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
