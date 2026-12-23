@@ -198,8 +198,8 @@ private:
     String mPictureStoppedNote;
 
     /** Holds on to the window that was picked, for a take that is to be divided. Made when the row
-        is picked, or when the switch goes on over a row that is, and never remade by itself: later,
-        its handle may be another window's. Null when there is none, or it could not be tagged. */
+        is picked, whether the switch is on or not, and never later: by then its handle may be another
+        window's. Null when there is none, or it could not be tagged. */
     std::shared_ptr<const quarry::sampler::WindowTag> mPickedWindow;
 
     /** Makes mPickedWindow for the row that is selected now, or lets go of it. */

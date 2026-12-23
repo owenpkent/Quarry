@@ -692,9 +692,7 @@ PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(co
     reading.image = pictureOf(window);
 
     // The tag last. It answers for everything read above, the titles too.
-    reading.title = titleOf(window);
-
-    if (! stillShowing(reading.title) || ! isStillOpen(pinned))
+    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
         return {};
 
     return reading;

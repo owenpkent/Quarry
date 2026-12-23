@@ -367,22 +367,23 @@ int splitItself(const juce::File& root)
                    && pieces[0].metadata.source.windowTitle.contains("First Song")
                    && pieces[1].metadata.source.windowTitle == "Second Song"
                    && pieces[0].metadata.source.screenshotFile.isNotEmpty()
-                   && pieces[1].metadata.source.screenshotFile.isNotEmpty()
+                   && pieces[1].metadata.source.screenshotFile.isEmpty() && pieces[1].metadata.source.url.isEmpty()
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 
-    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, each with its picture");
+    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, and a picture of the first only");
     return good ? 0 : 1;
 }
 
 /**
  * A browser, as far as the recorder can tell: it plays one song and then another, while the tab in
  * front, and so the window's title, is of something else. Only the songs may divide the take, and
- * nothing of the other tab may be written down.
+ * nothing of any tab may be written down: not of one whose title has the song's in it, and not what
+ * was read of the window before the first song was heard of.
  */
 int playSongs(const juce::File& root)
 {
-    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song - Player", WS_POPUP,
+    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Private page", WS_POPUP,
                                    -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
     const auto song = quietSong();
@@ -393,7 +394,6 @@ int playSongs(const juce::File& root)
     self.processName = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName();
 
     SmokePlayer player(window);
-    player.play(L"Some Band", L"First Song");
 
     SampleRecorder recorder;
     recorder.setSplitWindow(std::make_shared<WindowTag>(handle));
@@ -406,12 +406,14 @@ int playSongs(const juce::File& root)
 
     PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 
-    // Another tab for three seconds, which is long enough to count, and then for good. The second
-    // song starts behind it. At the end the player is paused.
+    // The recorder has had time to read the window when it hears of the first song. Then another tab
+    // for long enough to count, and more, one of them with the song's title in its own. The second
+    // song starts behind them. At the end the player is paused.
     const std::vector<std::pair<double, std::function<void()>>> script {
-        { 2.5, [&] { SetWindowTextW(window, L"Private page"); } },
-        { 5.5, [&] { SetWindowTextW(window, L"(4) First Song - Player"); } },
-        { 6.5, [&] { SetWindowTextW(window, L"Private page"); } },
+        { 0.8, [&] { player.play(L"Some Band", L"First Song"); } },
+        { 2.5, [&] { SetWindowTextW(window, L"First Song and other private things"); } },
+        { 5.5, [&] { SetWindowTextW(window, L"Private page"); } },
+        { 6.5, [&] { SetWindowTextW(window, L"Second Song and other private things"); } },
         { 7.6, [&] { player.play(L"Some Band", L"Second Song"); } },
         { 14.2, [&] { player.pause(); } },
         { 14.4, [&] { SetWindowTextW(window, L"Another private page"); } }
@@ -442,7 +444,9 @@ int playSongs(const juce::File& root)
     for (const auto& piece : pieces)
     {
         const auto& about = piece.metadata;
-        secret = secret && ! about.toJson().containsIgnoreCase("private");
+        secret = secret && ! about.toJson().containsIgnoreCase("private") && about.source.windowTitle.isEmpty()
+              && about.source.url.isEmpty() && about.source.screenshotFile.isEmpty()
+              && ! piece.audioFile.withFileExtension("png").existsAsFile();
         std::printf("  %s  %-44s %.2f s, window title \"%s\", picture %s\n", piece.ok ? "ok" : "FAILED",
                     piece.audioFile.getFileName().toRawUTF8(), about.audio.durationSec, about.source.windowTitle.toRawUTF8(),
                     about.source.screenshotFile.isEmpty() ? "no" : "yes");
@@ -452,8 +456,6 @@ int playSongs(const juce::File& root)
                    && pieces[0].metadata.media.title == "First Song" && pieces[0].metadata.media.artist == "Some Band"
                    && pieces[1].metadata.media.title == "Second Song"
                    && pieces[1].audioFile.getFileName().startsWith("Some Band - Second Song")
-                   && pieces[0].metadata.source.windowTitle.contains("First Song") && pieces[0].metadata.source.screenshotFile.isNotEmpty()
-                   && pieces[1].metadata.source.windowTitle.isEmpty() && pieces[1].metadata.source.screenshotFile.isEmpty()
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 

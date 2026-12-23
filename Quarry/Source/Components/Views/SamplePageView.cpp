@@ -217,7 +217,6 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mSplitButton->setToggleState(TakeNaming::sampleSplitTitle(mProcessor.getValueTree()), dontSendNotification);
     mSplitButton->onClick = [this]() {
         mProcessor.getValueTree().setProperty(NnId::SampleSplitTitleId, mSplitButton->getToggleState(), nullptr);
-        _tagPickedWindow();
     };
     addAndMakeVisible(*mSplitButton);
 
@@ -497,7 +496,7 @@ void SamplePageView::_tagPickedWindow()
     // The old tag goes first. A take that is running holds its own.
     mPickedWindow.reset();
 
-    if (mSelectedWindow == 0 || ! mSplitButton->getToggleState())
+    if (mSelectedWindow == 0)
         return;
 
     for (const auto& source : mSources)

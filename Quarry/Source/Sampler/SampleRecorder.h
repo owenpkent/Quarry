@@ -240,21 +240,21 @@ private:
     bool following = false;
     std::map<juce::String, PlayingTrack> tracks;  // by the title they were watched under
 
-    /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
-        that fill it in, so one that answers after its take is over writes to that take's and not to
-        the next one's. */
-    struct Readings
+    /** The address and picture of the window as the take began, which is all that is ever read of it
+        apart from its title. They belong to the first piece, and only if that goes by the window's
+        title: which page a song is playing in, nobody can say.
+
+        Shared with the job that fills it in, so one that answers after its take is over writes to
+        that take's and not to the next one's. */
+    struct OpeningPage
     {
         juce::CriticalSection lock;
-        std::map<int, PinnedReading> found;
+        PinnedReading reading;
     };
-    std::shared_ptr<Readings> readings;
+    std::shared_ptr<OpeningPage> openingPage;
 
-    /** Asks for the address and picture of what the window shows now, under `title`. */
-    void _readWindow(int index, const juce::String& title);
-
-    /** Puts what was read for piece `index` into `about` and `picture`. */
-    void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
+    void _readOpeningPage(const juce::String& title);
+    void _addOpeningPage(SampleMetadata& about, juce::Image& picture) const;
 
     /** One for each take that is watched. A window that never answers then costs its own take the
         address and picture, and not every take after it. */

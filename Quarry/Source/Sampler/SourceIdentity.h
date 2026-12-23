@@ -184,16 +184,15 @@ bool isStillOpen(const PinnedWindow& window);
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
 juce::String titleOfPinned(const PinnedWindow& window);
 
-/** What a window is showing, for one piece of a recording. */
+/** What a window is showing, apart from its title. */
 struct PinnedReading
 {
-    juce::String title;
     juce::String url;
     juce::Image image;
 };
 
 /**
- * The title, address and picture of a window, if `stillShowing(title)` agrees both before and after
+ * The address and picture of a window, if `stillShowing(title)` agrees both before and after
  * they were read, and nothing otherwise: a title that moved on in between means there is no
  * telling which of the two the reading is of.
  *

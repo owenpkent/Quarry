@@ -54,19 +54,6 @@ inline bool isPlayerOf(const juce::String& sessionApp, const juce::String& proce
     return words.contains(stem);
 }
 
-/**
- * Whether a window is showing the page or player that a track is playing in.
- *
- * What says so is its title having the track's in it. A short one could be in anything, so that has
- * to be all of it.
- */
-inline bool showsTrack(const juce::String& windowTitle, const juce::String& trackTitle, const juce::String& processName)
-{
-    const auto track = trackTitle.trim();
-    const auto shown = tidyWindowTitle(windowTitle, processName);
-    return track.length() < 4 ? track.isNotEmpty() && shown.equalsIgnoreCase(track) : shown.containsIgnoreCase(track);
-}
-
 #if JUCE_WINDOWS
 
 /**

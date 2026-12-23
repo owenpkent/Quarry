@@ -441,12 +441,6 @@ inline bool title_split_test()
         check(! isPlayerOf("Some.Thing_1!App", "app.exe") && ! isPlayerOf("Chrome", "") && ! isPlayerOf("", "chrome.exe"),
               "nor is a word that many have, or none");
 
-        check(showsTrack("(3) First Song - YouTube - Google Chrome", "First Song", "chrome.exe"), "the tab that is playing is known by its title");
-        check(! showsTrack("Inbox - Google Chrome", "First Song", "chrome.exe"), "another tab is not it");
-        check(! showsTrack("Go shopping - Google Chrome", "Go", "chrome.exe") && showsTrack("Go - Google Chrome", "Go", "chrome.exe"),
-              "a short title has to be all of it");
-        check(! showsTrack("Inbox", "", "chrome.exe") && ! showsTrack("", "First Song", "chrome.exe"), "and no title is no answer");
-
         check(mediaName("Some Band", "First Song") == "Some Band - First Song", "a song is called by artist and title");
         check(mediaName("SomeBandVEVO", "Some Band - First Song") == "Some Band - First Song", "once, when the title has both");
         check(mediaName("", "First Song") == "First Song" && mediaName("Some Band", "") == "", "or by what there is");

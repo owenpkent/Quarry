@@ -556,15 +556,20 @@ it can the take goes by what the application tells Windows it is playing (`Sampl
   the song alone, and never falls back, so changing tabs does nothing. Paused, or between two songs,
   is not a change.
 - What is heard in the first two seconds is what the take started with, not a change.
-- A take is named by artist and song. It has the window's title, address and screenshot only if the
-  window was showing that song when it began. Otherwise they are of some other page and are left out.
+- A take that goes by the song is named by artist and song, and has nothing of the window: no title,
+  no address, no screenshot. Windows says which application plays it, and nobody says which of its
+  pages does. A page whose title has the song's in it can still be another page.
+- A take that goes by the window's title is named by it. The first also has the address and the
+  screenshot, read once as the recording starts, as for any take. After that nothing but the title is
+  read, so what the window turns to later is never looked at or photographed.
 - The status line says which it goes by: "(now playing)" or "(window title)".
 - The record is the application's, not the window's. With two tabs playing at once it can be either,
   and both are in the sound. A long advertisement can be a take of its own.
 
-The page tags the window when its row is clicked, or when the switch goes on over a row already
-picked, and lets the tag go when another is. It compares the title with the row's right after, and
-never makes the tag again by itself.
+The page tags the window when its row is clicked, whether the switch is on or not, and lets the tag go
+when another is. It compares the title with the row's right after, and never makes the tag later. The
+row can be a quarter of a second old, so what is tagged is the window that has that handle and shows
+that title at the click.
 
 With `SampleRecorder::setSplitWindow()` given the picked window's `WindowTag`, the page's timer
 calls `watchTitle()` while that window is recorded, and `stopPieces()` files one take for each thing it showed.
@@ -577,15 +582,14 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
   one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
   The cost is that faint noise at the edge of a piece stays in it.
-- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its title, address and screenshot.
-  It never falls back to another window, unlike `identifySource`, and that goes for the first piece
-  too.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how the title is watched and the first piece gets its
+  address and screenshot. It never falls back to another window, unlike `identifySource`.
 - Windows gives a closed window's handle to another, even of the same process with the same title.
   So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
   and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
   there. The tag is put on once, when the window is picked, and never again. A window that refuses
   it, as one running as administrator does, is recorded without being divided.
-- `NewestJob` asks for them on a thread nobody waits for. An application can answer that it is
+- `NewestJob` asks for the address and screenshot on a thread nobody waits for. An application can answer that it is
   there and then hang, so a job still running when its take ends is left behind to end by itself,
   after a second's grace when the recorder closes. Each take has its own, so one that hangs costs
   no other take its address or screenshot.
