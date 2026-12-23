@@ -13,6 +13,7 @@
 #include "notes_test.h"
 #include "key_estimate_test.h"
 #include "sampler_test.h"
+#include "library_browse_test.h"
 #include "screen_test.h"
 #include "take_drag_test.h"
 #include "sidecar_integration_test.h"
@@ -79,6 +80,9 @@ int main()
 
     std::cout << std::endl << "SAMPLER TEST" << std::endl;
     result |= !sampler_test();
+
+    std::cout << std::endl << "LIBRARY BROWSE TEST" << std::endl;
+    result |= !library_browse_test();
 
     std::cout << std::endl << "SCREEN TEST" << std::endl;
     result |= !screen_test();

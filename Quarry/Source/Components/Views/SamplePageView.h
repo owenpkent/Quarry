@@ -10,6 +10,7 @@
 #include "PluginProcessor.h"
 #include "TranscriptionManager.h"
 #include "Sampler/SampleLibrary.h"
+#include "SampleLibraryView.h"
 #include "UIDefines.h"
 #include "QuarryLookAndFeel.h"
 #include "SourceOrder.h"
@@ -211,23 +212,6 @@ public:
     bool isCapturing() const;
 
 private:
-    /** The library list is a second ListBox on the same page, and ListBoxModel cannot be
-        implemented twice by one class. This is the second one. */
-    struct LibraryModel : public ListBoxModel
-    {
-        explicit LibraryModel(SamplePageView& inOwner) : owner(inOwner) {}
-
-        int getNumRows() override;
-        void paintListBoxItem(int row, Graphics& g, int width, int height, bool isSelected) override;
-        void listBoxItemClicked(int row, const MouseEvent& event) override;
-        var getDragSourceDescription(const SparseSet<int>& rowsToDescribe) override;
-        String getTooltipForRow(int row) override;
-
-        SamplePageView& owner;
-    };
-
-    friend struct LibraryModel;
-
     /** One thing you can record: an application, or one window of an application showing
         several. Two browser windows are two rows and one process. What a row is, and what keeps
         it in place from one refresh to the next, is described in SourceOrder.h. */
@@ -266,6 +250,10 @@ private:
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
 
+        /** True when another row records a different process into this same window, so the
+            title is not enough and the process has to be named too (SourceOrder::sharesWindow). */
+        bool sharesWindow = false;
+
         /** The process that owns the window, and its name; for a session with no window, the
             session's own. Rows are grouped, ranked and banded by this. Together with the window and
             `processId` it is the row's identity (SourceOrder::Key). */
@@ -300,6 +288,11 @@ private:
     const SourceRow* _selectedSource() const;
 
     static SourceOrder::Key _keyOf(const SourceRow& inRow);
+
+    /** What a row is called wherever it is named on its own: the row, the status line, the
+        panel. The window title for one of several windows; the process before it as well when
+        another process records into the same window; otherwise the application. */
+    static String _titleOf(const SourceRow& inRow);
 
     /** This row is the chosen one: the same key, which is the same window under the same owner
         recorded from the same process. */
@@ -342,9 +335,6 @@ private:
     /** The block under the source list: what is about to be recorded, or the clock while it
         is being recorded. The rail used to hold six hundred pixels of nothing here. */
     void _paintSelection(Graphics& g);
-
-    /** The column headings over the library, so its numbers say what they are. */
-    void _paintLibraryColumns(Graphics& g);
 
     File _libraryRoot() const;
 
@@ -411,9 +401,9 @@ private:
     std::unique_ptr<TextButton> mPictureButton;
     std::unique_ptr<TextButton> mFolderButton;
 
-    std::unique_ptr<LibraryModel> mLibraryModel;
-    std::unique_ptr<ListBox> mLibraryList;
-    std::unique_ptr<TextEditor> mSearchBox;
+    /** The whole of the browser: navigation, search, the list and the picked take. It is given the
+        scan and says what was asked for; see SampleLibraryView.h. */
+    std::unique_ptr<SampleLibraryView> mLibraryView;
 
     /** "paste a link to download". Also the download's status line, because the activity
         drawer cannot open on this page: busy it is read-only and shows the stage, failed it
@@ -446,8 +436,22 @@ private:
         clicked or a row is picked. */
     quarry::DownloadNote mDownloadNote;
 
-    /** A file to select once the next library scan has found it. */
+    /** A file to select once the next library scan has found it, whether it is tagged NEW, and
+        whether selecting it should also say its title on the status line. A take that was just
+        recorded keeps the line that says where it was saved. */
     File mPendingSelect;
+    bool mPendingIsNew = false;
+    bool mPendingSayTitle = true;
+
+    /** The audio file the last finished take was written to. Set by _finishTake. */
+    File mLastWrittenFile;
+
+    /** True while the page itself is changing the view's entries or selection, so the view's
+        selection callback does not write over a status line the page has just set. */
+    bool mQuietSelection = false;
+
+    /** How many takes the last scan found, for the header. */
+    int mCapturedCount = 0;
     std::atomic<bool> mRescanAgain { false };
 
     void _chooseDownloadFolder();
@@ -455,8 +459,8 @@ private:
     void _setMedia(const String& inMedia);
     void _finishLink(const TranscriptionManager::DownloadResult& inResult);
 
-    /** Browses to a capture and selects it. False if the library does not hold it (yet). */
-    bool _selectFile(const File& inAudio);
+    /** Selects a capture in the library. False if it does not hold it (yet). */
+    bool _selectFile(const File& inAudio, bool inIsNew, bool inSayTitle);
 
     LinkState mLinkState = LinkState::idle;
 
@@ -464,46 +468,20 @@ private:
     void _setLinkState(LinkState inState, const String& inText);
     void _pollLink();
     void _rescanForOtherDownloads();
-    std::unique_ptr<TextButton> mTranscribeButton;
-    std::unique_ptr<TextButton> mRevealButton;
-    std::unique_ptr<TextButton> mDeleteButton;
 
     std::unique_ptr<FileChooser> mFileChooser;
 
     void _rescanLibrary();
 
-    /** Rebuilds what the captures panel is showing: the folders and takes inside the folder
-        being browsed, or, when there is something in the search box, matches from everywhere. */
-    void _rebuildBrowse();
-
-    /** Descends into `folder`, or back up to its parent. Refuses anything outside the capture
-        folder: what is out there is not this application's business. */
-    void _enterFolder(const File& folder);
-
     /** Shows or hides the captures half of the page, and remembers which. */
     void _setCapturesVisible(bool shouldShow);
 
-    /** 1 when there is a folder to go back up to, 0 otherwise. The row it accounts for is the
-        ".." at the top of the list. */
-    int _upRowCount() const;
     void _openSelectedInTranscribe();
     void _revealSelected();
     void _deleteSelected();
     const quarry::sampler::LibraryEntry* _selectedEntry() const;
 
     std::unique_ptr<TextButton> mCapturesButton;
-
-    std::vector<quarry::sampler::LibraryEntry> mAllEntries;
-
-    /** The takes on screen: those inside mBrowseFolder, or the search results. */
-    std::vector<quarry::sampler::LibraryEntry> mShownEntries;
-    int mSelectedEntryRow = -1;
-
-    /** Which folder is being looked at, and the folders inside it that hold captures, with how
-        many each holds. Derived from the scan rather than from another walk of the disk. */
-    File mBrowseFolder;
-    std::vector<File> mBrowseFolders;
-    std::vector<int> mBrowseCounts;
 
     bool mShowCaptures = true;
 
@@ -547,7 +525,6 @@ private:
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     Rectangle<int> mHeaderBounds;
     Rectangle<int> mLibraryHeaderBounds;
-    Rectangle<int> mLibraryColumnsBounds;
     Rectangle<int> mSelectionBounds;
     Rectangle<int> mStatusBounds;
     Rectangle<int> mMeterBounds;

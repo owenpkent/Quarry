@@ -737,6 +737,20 @@ inline bool source_order_test()
               "two windowless sessions of one pid merge");
     }
 
+    // A launcher (100) and its game (150) both report window A of owner 100: the title alone
+    // cannot tell the two rows apart, so both must name their process. A second window of the
+    // same owner, and a windowless session, need not.
+    {
+        const std::vector<Key> rows {SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xA, 150),
+                                     SourceOrder::key(100, 0xB, 100), SourceOrder::windowlessKey(150)};
+
+        check(SourceOrder::sharesWindow(rows, 0) && SourceOrder::sharesWindow(rows, 1),
+              "two processes in one window both name their process");
+        check(! SourceOrder::sharesWindow(rows, 2), "another window of the same owner does not");
+        check(! SourceOrder::sharesWindow(rows, 3), "a windowless session does not");
+        check(! SourceOrder::sharesWindow({SourceOrder::key(100, 0xA, 100)}, 0), "a window on its own does not");
+    }
+
     if (failures == 0)
     {
         std::cout << "  PASSED" << std::endl;

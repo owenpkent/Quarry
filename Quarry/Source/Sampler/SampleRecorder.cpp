@@ -490,7 +490,8 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
                                 ? pending.media.title
                                 : pending.source.windowTitle;
 
-    const auto stem = uniqueStem(sampleStem(pending.capturedAt, pending.source.processName, titleForName),
+    const auto stem = uniqueStem(sampleStem(pending.capturedAt, pending.source.processName, titleForName,
+                                              pending.source.url),
                                  [&folder](const juce::String& candidate)
                                  {
                                      return folder.getChildFile(candidate + ".wav").existsAsFile();

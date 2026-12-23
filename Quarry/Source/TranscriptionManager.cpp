@@ -818,7 +818,7 @@ void TranscriptionManager::_writeDownloadSidecar(const juce::File& inAudio,
 
     quarry::sampler::SampleMetadata meta;
     meta.capturedAt = juce::Time::getCurrentTime();
-    meta.source.processName = "download";
+    meta.source.processName = quarry::sampler::downloadSourceName;
     meta.source.windowTitle = inTitle;
     meta.source.url = inUrl;
     meta.tags.add("downloaded");
