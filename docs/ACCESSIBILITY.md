@@ -202,6 +202,14 @@ geometry and no question about colour can answer it.
 If a ring must sit outside a control, the control's own paint rect has to be inset to make
 room for it. Do not rely on a parent leaving space.
 
+**A control filled with the accent cannot carry the ring inside it.** The on/off switch's on
+track is the accent, so a ring drawn on it was accent on accent: under 1.2:1 between focused
+and unfocused in every accent, there in a contrast table and invisible on the screen. Its ring
+sits outside the track instead, on the panel, with a 3px dark gap, and the track is inset in
+the switch's row to leave room for it (`switchFocusBounds` in `QuarryLookAndFeel.h`).
+`Tests/switch_focus_test.h` draws the real switch, focused and not, on and off, in all eight
+accents, and measures the change along the ring's straight edges: 3.5:1 at the weakest.
+
 Focus must not be obscured by a popup, tooltip, or panel that opens over it (SC 2.4.11).
 
 `Obsidian.h` sets `TextEditor::focusedOutlineColourId` already; the rest of the controls

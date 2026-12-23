@@ -49,7 +49,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Sample page's picture option is an on/off switch, "Record the picture". It was a
   WITH PICTURE button that lit up when on, like any other button, and did not read as a
   setting that was on. The switch shows its state by the knob's side and a check mark in the
-  knob, not only by colour, and the whole row is the hit target.
+  knob, not only by colour, and the whole row is the hit target. Its keyboard focus ring sits
+  around the track, clear of it, so it can be seen when the switch is on.
 - build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
   comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
   opened by right-click may be the only path to what it holds, while a right-click that acts

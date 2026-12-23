@@ -261,12 +261,107 @@ inline bool isSwitch(const juce::Component& c)
     return static_cast<bool>(c.getProperties().getWithDefault(switchPropertyId(), false));
 }
 
-/** The switch's track: a 40 x 22 pill at the left edge of the button, centred on the row. The
-    label runs to its right, so the whole row is the hit target. */
+/** How far the switch's focus ring sits outside its track: a 2 px ring with a 3 px gap inside
+    it, so the row needs 22 + 2 x 5 = 32 px of height. */
+constexpr float switchFocusClearance = 5.0f;
+
+/** The switch's track: a 40 x 22 pill near the left edge of the button, centred on the row,
+    with room on the left for the focus ring. The label runs to its right, so the whole row is
+    the hit target. */
 inline juce::Rectangle<float> switchTrack(juce::Rectangle<float> inBounds)
 {
     constexpr float width = 40.0f, height = 22.0f;
-    return { inBounds.getX() + 1.0f, inBounds.getCentreY() - height * 0.5f, width, height };
+    return { inBounds.getX() + switchFocusClearance + 1.0f, inBounds.getCentreY() - height * 0.5f, width, height };
+}
+
+/** The switch's focus ring: around the track, clear of it. The on track is filled with the
+    accent, so a ring drawn on it, as every other control's is, was accent on accent and could
+    not be seen (1.2:1 at best). It sits on the panel instead, with a dark gap between it and
+    the track, which leaves the knob and the track exactly where they are. */
+inline juce::Rectangle<float> switchFocusBounds(juce::Rectangle<float> inTrack)
+{
+    return inTrack.expanded(switchFocusClearance);
+}
+
+/** What the switch shows, separate from the button so it can be drawn and measured without
+    a window (a component only has keyboard focus while it is on the screen). */
+struct SwitchLook
+{
+    bool enabled = true, on = false, highlighted = false, focused = false;
+};
+
+// An on/off switch (see setSwitch). Off: a dark well with a dim knob on the left. On: the
+// accent track with a dark knob on the right carrying a check, the same dark-on-accent pair
+// as a primary button (9.15:1). The label does not move or change with the state.
+inline void drawSwitchFace(juce::Graphics& g, juce::Rectangle<int> inBounds, const juce::String& inText,
+                           SwitchLook inLook, const okstudio::obsidian::Accent& accent)
+{
+    using namespace juce;
+    namespace ob = okstudio::obsidian;
+
+    const bool enabled = inLook.enabled;
+    const bool on = inLook.on;
+    const bool highlighted = inLook.highlighted;
+    const auto track = switchTrack(inBounds.toFloat());
+    const float radius = track.getHeight() * 0.5f;
+
+    Colour fill, border, knobColour, checkColour;
+    if (! enabled)
+    {
+        fill = CONTROL_BG;
+        border = DISABLED_BORDER;
+        knobColour = DISABLED_TEXT;
+        checkColour = CONTROL_BG;
+    }
+    else if (on)
+    {
+        fill = accent.base;
+        border = highlighted ? accent.hot : accent.base;
+        knobColour = VOID_BG;
+        checkColour = accent.hot;
+    }
+    else
+    {
+        fill = WELL_BG;
+        border = highlighted ? TEXT_MAIN : CONTROL_BORDER;
+        knobColour = highlighted ? TEXT_MAIN : TEXT_DIM;
+    }
+
+    g.setColour(fill);
+    g.fillRoundedRectangle(track, radius);
+
+    if (enabled && on)
+        ob::glowRect(g, track, radius, accent.base, 0.9f);
+
+    g.setColour(border);
+    g.drawRoundedRectangle(track.reduced(0.5f), radius - 0.5f, 1.0f);
+
+    const float inset = 3.0f;
+    const float side = track.getHeight() - inset * 2.0f;
+    const float centreX = on ? track.getRight() - inset - side * 0.5f
+                             : track.getX() + inset + side * 0.5f;
+    const auto knob = Rectangle<float>(side, side).withCentre({ centreX, track.getCentreY() });
+
+    g.setColour(knobColour);
+    g.fillEllipse(knob);
+
+    if (on)
+    {
+        Path check;
+        check.startNewSubPath(knob.getX() + side * 0.28f, knob.getY() + side * 0.52f);
+        check.lineTo(knob.getX() + side * 0.44f, knob.getY() + side * 0.68f);
+        check.lineTo(knob.getX() + side * 0.74f, knob.getY() + side * 0.34f);
+        g.setColour(checkColour);
+        g.strokePath(check, { 2.0f, PathStrokeType::curved, PathStrokeType::rounded });
+    }
+
+    if (enabled && inLook.focused)
+        focusRing(g, switchFocusBounds(track), radius + switchFocusClearance, accent.base);
+
+    g.setColour(enabled ? TEXT_MAIN : DISABLED_TEXT);
+    g.setFont(ob::uiSemi(14.0f));
+    g.drawText(inText, inBounds.withTrimmedLeft(static_cast<int>(track.getRight()) + 10),
+               Justification::centredLeft, true);
 }
 
 class LookAndFeel : public okstudio::obsidian::LookAndFeel
@@ -433,78 +528,11 @@ public:
         }
     }
 
-    // An on/off switch (see setSwitch). Off: a dark well with a dim knob on the left. On: the
-    // accent track with a dark knob on the right carrying a check, the same dark-on-accent pair
-    // as a primary button (9.15:1). The label does not move or change with the state.
     void drawSwitch(juce::Graphics& g, juce::ToggleButton& button, bool highlighted)
     {
-        using namespace juce;
-        namespace ob = okstudio::obsidian;
-
-        const bool enabled = button.isEnabled();
-        const bool on = button.getToggleState();
-        const auto accent = ob::accentOf(button);
-        const auto track = switchTrack(button.getLocalBounds().toFloat());
-        const float radius = track.getHeight() * 0.5f;
-
-        Colour fill, border, knobColour, checkColour;
-        if (! enabled)
-        {
-            fill = CONTROL_BG;
-            border = DISABLED_BORDER;
-            knobColour = DISABLED_TEXT;
-            checkColour = CONTROL_BG;
-        }
-        else if (on)
-        {
-            fill = accent.base;
-            border = highlighted ? accent.hot : accent.base;
-            knobColour = VOID_BG;
-            checkColour = accent.hot;
-        }
-        else
-        {
-            fill = WELL_BG;
-            border = highlighted ? TEXT_MAIN : CONTROL_BORDER;
-            knobColour = highlighted ? TEXT_MAIN : TEXT_DIM;
-        }
-
-        g.setColour(fill);
-        g.fillRoundedRectangle(track, radius);
-
-        if (enabled && on)
-            ob::glowRect(g, track, radius, accent.base, 0.9f);
-
-        g.setColour(border);
-        g.drawRoundedRectangle(track.reduced(0.5f), radius - 0.5f, 1.0f);
-
-        const float inset = 3.0f;
-        const float side = track.getHeight() - inset * 2.0f;
-        const float centreX = on ? track.getRight() - inset - side * 0.5f
-                                 : track.getX() + inset + side * 0.5f;
-        const auto knob = Rectangle<float>(side, side).withCentre({ centreX, track.getCentreY() });
-
-        g.setColour(knobColour);
-        g.fillEllipse(knob);
-
-        if (on)
-        {
-            Path check;
-            check.startNewSubPath(knob.getX() + side * 0.28f, knob.getY() + side * 0.52f);
-            check.lineTo(knob.getX() + side * 0.44f, knob.getY() + side * 0.68f);
-            check.lineTo(knob.getX() + side * 0.74f, knob.getY() + side * 0.34f);
-            g.setColour(checkColour);
-            g.strokePath(check, { 2.0f, PathStrokeType::curved, PathStrokeType::rounded });
-        }
-
-        if (shouldShowFocus(button))
-            focusRing(g, track, radius, accent.base);
-
-        g.setColour(enabled ? TEXT_MAIN : DISABLED_TEXT);
-        g.setFont(ob::uiSemi(14.0f));
-        g.drawText(button.getButtonText(),
-                   button.getLocalBounds().withTrimmedLeft(static_cast<int>(track.getRight()) + 10),
-                   Justification::centredLeft, true);
+        drawSwitchFace(g, button.getLocalBounds(), button.getButtonText(),
+                       { button.isEnabled(), button.getToggleState(), highlighted, shouldShowFocus(button) },
+                       okstudio::obsidian::accentOf(button));
     }
 
     // The one number this class copies from Obsidian, whose popup menu draws every row's text
