@@ -37,6 +37,64 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
     return written;
 }
 
+/** How many frames a reader finds in it. */
+static std::int64_t readableFrames(const juce::File& file)
+{
+    auto stream = file.createInputStream();
+
+    if (stream == nullptr)
+        return 0;
+
+    const std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(stream.release(), true));
+    return reader != nullptr ? (std::int64_t) reader->lengthInSamples : 0;
+}
+
+std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::int64_t wanted, int channels)
+{
+    const auto frameBytes = (std::int64_t) channels * (std::int64_t) sizeof(float);
+    const auto frames = juce::jmin(wanted, ((std::int64_t) file.getSize() - headerBytes) / frameBytes);
+
+    if (headerBytes < 48 || frames <= 0)
+        return 0;
+
+    if (readableFrames(file) == frames)
+        return frames;
+
+    if (juce::FileOutputStream out(file); out.openedOk())
+    {
+        const auto soundBytes = frames * frameBytes;
+        const auto riffBytes = headerBytes - 8 + soundBytes;
+
+        // Nothing past the last whole frame. It also gives a full disk a little back.
+        out.setPosition(headerBytes + soundBytes);
+        out.truncate();
+
+        // The writer leaves a chunk of padding after "WAVE" that is as big as the one a wav over
+        // 4 GB needs, so either kind of header fits where the old one is.
+        const auto large = riffBytes >= 0xffffffffLL;
+
+        out.setPosition(0);
+        out.write(large ? "RF64" : "RIFF", 4);
+        out.writeInt(large ? -1 : (int) (juce::uint32) riffBytes);
+
+        if (large)
+        {
+            out.setPosition(12);
+            out.write("ds64", 4);
+            out.setPosition(20);
+            out.writeInt64(riffBytes);
+            out.writeInt64(soundBytes);
+            out.writeInt64(frames);
+        }
+
+        out.setPosition(headerBytes - 4);
+        out.writeInt(large ? -1 : (int) (juce::uint32) soundBytes);
+        out.flush();
+    }
+
+    return readableFrames(file);
+}
+
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
                    const CompanionVideo* video)
@@ -112,14 +170,20 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     const auto wav = writeWav(std::move(stream), audio, first, last, sampleRate, tags);
 
     // The last of it goes out of the stream's buffer as it closes, where a failure has nobody
-    // to tell. The size on disk does say, so it has the last word.
-    const auto frameBytes = (std::int64_t) audio.channels() * (std::int64_t) sizeof(float);
-    const auto onDisk = juce::jmax((std::int64_t) 0, (std::int64_t) audioFile.getSize() - wav.headerBytes) / frameBytes;
-    const auto written = juce::jmin(wav.frames, onDisk);
+    // to tell. What can be read back has the last word.
+    const auto written = repairWav(audioFile, wav.headerBytes, wav.frames, audio.channels());
     const auto complete = written >= last - first;
 
     if (written <= 0)
     {
+        // Sound that is there but cannot be opened is still sound. Only an empty file goes.
+        if (wav.headerBytes > 0 && audioFile.getSize() > wav.headerBytes)
+        {
+            result.audioFile = audioFile;
+            result.message = audioFile.getFileName() + " could not be finished, and will not open as it is. The disk may be full.";
+            return result;
+        }
+
         audioFile.deleteFile();
         result.message = "Could not write " + audioFile.getFullPathName();
         return result;

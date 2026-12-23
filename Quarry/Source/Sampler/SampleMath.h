@@ -20,14 +20,15 @@
 namespace quarry::sampler
 {
 
-/** Where the sound actually is, in samples, within a captured buffer. */
+/** Where the sound actually is, in samples, within a captured buffer. In 64 bits, because two
+    hours at 384 kHz is more samples than an int can count. */
 struct TrimBounds
 {
-    int startSample = 0;
-    int endSample   = 0;   // one past the last sample to keep
+    std::int64_t startSample = 0;
+    std::int64_t endSample   = 0;   // one past the last sample to keep
     bool foundSound = false;
 
-    int length() const noexcept { return juce::jmax(0, endSample - startSample); }
+    std::int64_t length() const noexcept { return juce::jmax((std::int64_t) 0, endSample - startSample); }
 };
 
 /** Peak, an estimate of inter-sample peak, and integrated loudness. All in dB, except that
@@ -154,12 +155,12 @@ public:
     TrimBounds finish(int paddingSamples) const noexcept
     {
         TrimBounds bounds;
-        bounds.endSample = juce::jmax(0, seen);
+        bounds.endSample = seen;
 
         if (first < 0)
             return bounds;
 
-        bounds.startSample = juce::jmax(0, first - paddingSamples);
+        bounds.startSample = juce::jmax((std::int64_t) 0, first - paddingSamples);
         bounds.endSample   = juce::jmin(seen, last + 1 + paddingSamples);
         bounds.foundSound  = true;
         return bounds;
@@ -168,7 +169,7 @@ public:
 private:
     bool silent;
     float threshold;
-    int seen = 0, first = -1, last = -1;
+    std::int64_t seen = 0, first = -1, last = -1;
 };
 
 /**

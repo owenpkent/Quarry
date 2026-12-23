@@ -194,6 +194,7 @@ inline std::int64_t quietestNear(const TakeAudio& audio, std::int64_t mark, std:
  *  - A piece with no sound is dropped: some players retitle their window when paused.
  *  - The same title either side of a dropped piece is one piece, with the pause left in it.
  *  - A piece too short to be worth a file joins its neighbour, and the longer one names it.
+ *  - If one piece is all there is, it is the whole recording.
  *  - If nothing had sound the whole recording is one piece, as it is without splitting.
  */
 inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vector<TitleMark>& marks,
@@ -235,12 +236,10 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
     pieces.push_back({ from, total, (int) marks.size() });
 
     //==========================================================================
-    // What had sound, against the loudest thing in the recording by the same 60 dB the edges are
-    // trimmed by.
-    const auto loudest = audio.peak(0, total);
-
-    if (loudest <= 0.0f)
-        return { everything };
+    // What had sound. Not judged against the loudest thing in the recording, as the edges of a
+    // piece are when it is trimmed: next to a loud track, a quiet one is not nothing. What is
+    // ruled out here is not filed at all, so only what 16 bits could not hold counts as silence.
+    constexpr auto nothing = 1.0f / 65536.0f;
 
     const auto sameTitle = [&](const SplitPiece& a, const SplitPiece& b)
     {
@@ -251,7 +250,7 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
 
     for (const auto& piece : pieces)
     {
-        if (piece.to <= piece.from || audio.peak(piece.from, piece.to) < loudest * 0.001f)
+        if (piece.to <= piece.from || audio.peak(piece.from, piece.to) < nothing)
             continue;
 
         if (! heard.empty() && sameTitle(heard.back(), piece))
@@ -282,7 +281,15 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
             kept.push_back(piece);
     }
 
-    return kept.empty() ? std::vector<SplitPiece> { everything } : kept;
+    if (kept.empty())
+        return { everything };
+
+    // One piece is an undivided take, and has nowhere to say it began part way in. So it does
+    // not: any silence either side is trimmed off it like any other take's, and written down.
+    if (kept.size() == 1)
+        return { { 0, total, kept.front().titleIndex } };
+
+    return kept;
 }
 
 } // namespace quarry::sampler

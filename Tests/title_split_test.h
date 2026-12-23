@@ -95,7 +95,8 @@ static void checkPlan(const std::string& got, const std::string& wanted, const s
 class SmallDisk : public juce::OutputStream
 {
 public:
-    SmallDisk(juce::MemoryBlock& into, size_t room) : block(into), limit(room) { block.reset(); }
+    /** `forGood` is how a file behaves: once a write has failed, no other succeeds. */
+    SmallDisk(juce::MemoryBlock& into, size_t room, bool forGood = false) : block(into), limit(room), lasting(forGood) { block.reset(); }
 
     void flush() override {}
     juce::int64 getPosition() override { return position; }
@@ -103,8 +104,11 @@ public:
 
     bool write(const void* data, size_t count) override
     {
-        if ((size_t) position + count > limit)
+        if (failed || (size_t) position + count > limit)
+        {
+            failed = lasting;
             return false;
+        }
 
         block.ensureSize((size_t) position + count, true);
         block.copyFrom(data, (int) position, count);
@@ -115,6 +119,7 @@ public:
 private:
     juce::MemoryBlock& block;
     size_t limit;
+    bool lasting, failed = false;
     juce::int64 position = 0;
 };
 
@@ -323,7 +328,12 @@ inline bool title_split_test()
               "pausing and going on is one piece");
     checkPlan(planned(makeTake({ { 10, 0.5f }, { 6, 0.0f }, { 14, 0.5f } }), { { 10, "Paused" }, { 16, "b" } }, "a"), "a 0-10 b 16-30",
               "a silent piece between two others is not filed");
-    checkPlan(planned(makeTake({ { 10, 0.5f }, { 10, 0.0f } }), { { 10, "Paused" } }, "a"), "a 0-10", "nor is one at the end");
+    checkPlan(planned(makeTake({ { 10, 0.5f }, { 10, 0.0f } }), { { 10, "Paused" } }, "a"), "a 0-20", "nor is one at the end");
+    checkPlan(planned(makeTake({ { 10, 0.0f }, { 20, 0.5f } }), { { 10, "b" } }, "a"), "b 0-30", "or at the start: the one take left is all of the recording");
+
+    // Far below the loudest, but there, and it would be kept if it had been recorded alone.
+    checkPlan(planned(makeTake({ { 10, 1.0f }, { 10, 0.0005f }, { 10, 0.5f } }), { { 10, "b" }, { 20, "c" } }, "a"),
+              "a 0-10 b 10-20 c 20-30", "a loud track does not cost its quiet neighbour its file");
 
     // The title comes back ten seconds after the music does. What is under it has sound, and
     // nothing says it is not a track of its own, so it is filed as one and none of it is lost.
@@ -439,6 +449,49 @@ inline bool title_split_test()
         const std::unique_ptr<juce::AudioFormatReader> reader(
             juce::WavAudioFormat().createReaderFor(new juce::MemoryInputStream(some, false), true));
         check(reader != nullptr && reader->lengthInSamples == part.frames, "and what did fit is still a wav");
+
+        // As a real file does it: the header cannot be put right afterwards either.
+        juce::MemoryBlock stuck;
+        const auto cutOff = writeWav(std::make_unique<SmallDisk>(stuck, 1000000, true), audio, 0, audio.frames(), rate, {});
+        const auto file = root.getChildFile("cut-off.wav");
+        const auto framesIn = [&file]() -> std::int64_t
+        {
+            const std::unique_ptr<juce::AudioFormatReader> r(juce::WavAudioFormat().createReaderFor(file.createInputStream().release(), true));
+            return r != nullptr ? (std::int64_t) r->lengthInSamples : -1;
+        };
+        stuck.append("odd", 3); // part of a frame that did not make it
+        file.replaceWithData(stuck.getData(), stuck.getSize());
+        check(cutOff.frames > 0 && framesIn() == 0, "a wav cut off for good says it is empty");
+        check(repairWav(file, cutOff.headerBytes, cutOff.frames, 2) == cutOff.frames && framesIn() == cutOff.frames, "and is made to say what it holds");
+        check((std::int64_t) file.getSize() == cutOff.headerBytes + cutOff.frames * 8, "to the last whole frame");
+
+        const std::unique_ptr<juce::AudioFormatReader> repaired(juce::WavAudioFormat().createReaderFor(file.createInputStream().release(), true));
+        juce::AudioBuffer<float> was(2, 1000), is(2, 1000);
+        const auto at = cutOff.frames - 1000;
+        repaired->read(&is, 0, 1000, at, true, true);
+        audio.forEachRun(at, at + 1000, [&, done = 0](const float* const* run, int count) mutable
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                was.copyFrom(ch, done, run[ch], count);
+            done += count;
+            return true;
+        });
+        auto same = true;
+        for (int i = 0; i < 1000; ++i)
+            same = same && was.getSample(0, i) == is.getSample(0, i) && was.getSample(1, i) == is.getSample(1, i);
+        check(same, "with the sound as it was");
+
+        file.replaceWithData(all.getData(), all.getSize());
+        check(repairWav(file, full.headerBytes, full.frames, 2) == full.frames, "a wav that is whole stays as it is");
+        check(file.getSize() == (juce::int64) all.getSize(), "to the byte");
+    }
+    {
+        // What was silent before the only take is in its trim, or its picture could not be lined up.
+        const auto audio = makeTake({ { 10, 0.0f }, { 3, 0.5f } });
+        const auto pieces = planPieces(audio, { { 10.0, "b" } }, { "a", "b" }, rate);
+        const auto filed = fileTake(audio, pieces[0].from, pieces[0].to, rate, describe("b"), {}, root);
+        check(filed.ok && std::abs(filed.metadata.trim.startSec - 10.0) < 0.01 && std::abs(filed.metadata.audio.durationSec - 3.0) < 0.01,
+              "a silent start is trimmed off and written down");
     }
     {
         // The library folder's name is taken by a file, so nothing can be made inside it.

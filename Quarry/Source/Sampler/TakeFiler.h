@@ -56,6 +56,16 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
                     std::int64_t to, double sampleRate, const juce::StringPairArray& tags);
 
 /**
+ * Makes a wav that writeWav() could not finish readable, and returns how many frames of it can be
+ * read back, which is the only count worth telling anybody.
+ *
+ * A stream that has failed once takes nothing more, not even the header that says how long the wav
+ * is, so the file is opened afresh and told here. `wanted` is how many frames went out. Harmless on
+ * a wav that is already right.
+ */
+std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::int64_t wanted, int channels);
+
+/**
  * Files [from, to) of a take under `libraryRoot`: trimmed, measured, named, then the wav, the
  * screenshot, the video and the sidecar, in that order, so the sidecar only ever names files
  * that are there.
