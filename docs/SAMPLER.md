@@ -42,12 +42,12 @@ source is the metadata, and transcription is something you may never run.
 | Format | 32-bit float WAV, bit-exact, no conversion at any point |
 | Metadata | BWF + RIFF INFO chunks in the WAV, full record in a `.json` sidecar. No database |
 | Source ID | Process + window title, browser tab URL, media session (track/artist), window screenshot |
-| Layout | Date first: `Samples/2026-08/2026-08-16/` |
-| Naming | `143052-chrome-never-gonna-give-you-up.flac` |
+| Layout | One folder per month: `Samples/2026-08/` |
+| Naming | `Never Gonna Give You Up 2026-08-16 143052.wav` |
 | Post-capture | Trim edge silence, measure loudness. No fades, no loop detection |
 | Quarry analysis | Nothing automatic. Key, tempo and MIDI are one click, never a default |
 | Semantic tagging | Deferred, with a schema slot reserved. See *Open: classification* |
-| Library | Folder browser over the sidecars, with search, no index file. Can be turned off. A take drags out of the list onto a DAW track |
+| Library | One list of every take, read from the sidecars, with a navigation panel (date, name, source), search and filters, no index file. Can be turned off. A take drags out of the list onto a DAW track |
 | Picture | Optional "Record the picture" switch: the take also films its window (or the main screen) to an mp4 with the same sound. Computer sound only, no microphone |
 
 ---
@@ -202,14 +202,40 @@ hosts, DWM-cloaked suspended UWP shells, and Quarry itself.
 Three files per sample, sharing one stem, and a fourth when the take was filmed:
 
 ```
-Samples/2026-08/2026-08-16/143052-chrome-never-gonna-give-you-up.wav
-                          /143052-chrome-never-gonna-give-you-up.json
-                          /143052-chrome-never-gonna-give-you-up.png
-                          /143052-chrome-never-gonna-give-you-up.mp4   (only with picture)
+Samples/2026-08/Never Gonna Give You Up 2026-08-16 143052.wav
+               /Never Gonna Give You Up 2026-08-16 143052.json
+               /Never Gonna Give You Up 2026-08-16 143052.png
+               /Never Gonna Give You Up 2026-08-16 143052.mp4   (only with picture)
 ```
 
-Stem is `HHMMSS-<source-slug>-<title-slug>`, slugified to `[a-z0-9-]`, title capped at 48
-characters, collisions resolved with `-02`. Time first so the folder sorts chronologically.
+Stem is `<Title> <YYYY-MM-DD> <HHMMSS>`. The time is to the second so that a name is used once: to
+the minute, a take deleted and recorded again inside that minute took the first one's name, and
+anything that remembered the file by its path would then point at other audio. The one hole left
+is the hour that repeats when the clocks go back: two takes of one title exactly an hour apart in
+that hour, the first deleted before the second is made, share a name.
+
+The title is the media title if the page reported one, else the window title, with the leading
+notification count taken off, then the last segment if it names the application, then one
+segment if it is the site (when the URL is known), so
+`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. A segment goes only when the
+whole of it, as written, is a name and nothing else, compared character for character in any
+script: `Band - YouTube Star - YouTube - Google Chrome` keeps `Band - YouTube Star`, and a last
+segment of the site's name followed by a word in Japanese is kept whole. The application's name
+is its process name (`Spotify`) or, for Chrome, Firefox and Edge, what that browser signs with
+(`Google Chrome`); another browser's name stays in the title. A download's title is the item's
+own and is not tidied at all. One case cannot be told apart: a title that itself begins with a
+number in brackets reads as a notification count and loses it. It keeps its case,
+spaces and Unicode letters; only characters a file name cannot hold (`<>:"/\|?*` and control
+characters) become spaces, a run of dots becomes one dot (`Wait... What` is `Wait. What`, because
+the library refuses a companion file with `..` in its name), and it is capped at 60 characters on
+a word boundary. A name Windows reserves for a device gets an underscore in front
+(`_NUL.demo 2026-11-21 130038`). With no title the stem starts with the capitalised application
+name (`Chrome 2026-12-20 201105`), and with nothing known at all, `Take`.
+Collisions are resolved with ` (2)`, ` (3)`. Existing files are never renamed, and the library
+library reads every sidecar under the captures folder, so older captures in `Samples/2026-08/2026-08-16/` with the
+`143052-chrome-...` style names still list. The library row and the status line show the tidied
+window title; with none, the application's name (`Chrome`, also for an older `201123-chrome`),
+and the file name only when neither is known.
 
 ### Why float WAV and not FLAC
 
@@ -300,7 +326,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
     "windowTitle": "Rick Astley - Never Gonna Give You Up - YouTube",
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "sessionVolume": 1.0,            // warn on capture if < 1.0
-    "screenshot": "143052-chrome-never-gonna-give-you-up.png"
+    "screenshot": "Never Gonna Give You Up 2026-08-16 143052.png"
   },
   "media": {                          // null when no SMTC session matched
     "title": "Never Gonna Give You Up",
@@ -319,7 +345,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "trim": { "startSec": 0.31, "endSec": 12.75, "originalDurationSec": 13.02 },
   "video": {                          // only when the take was filmed, see "The picture"
-    "file": "143052-chrome-never-gonna-give-you-up.mp4",
+    "file": "Never Gonna Give You Up 2026-08-16 143052.mp4",
     "width": 1920, "height": 1080, "fps": 60, "durationSec": 13.05
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request
@@ -374,30 +400,47 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   The rule is `SourceOrder::followSound`, tested in `Tests/source_order_test.h`.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.
-  Shown, it is a browser over every sidecar under the captures root, read on a background thread
-  and published back to the message thread. One search box rather than a row of filters,
-  matched against name, application, window title, URL and tags at once, because the
-  alternative is asking someone to know which field their memory of a sample lives in.
-  Multiple words narrow. Reveal, delete to the recycle bin, and TRANSCRIBE, which hands the
-  file to the other page and is the entire reason for living inside Quarry.
+  Shown, the window is wider than Transcribe's (about 1300, or the old width on a display
+  too small for that) and goes back when you leave the page. It is one list of every take,
+  read from the sidecars under the captures root on a
+  background thread and published back to the message thread. The design and the reasons are
+  in [design/library-browser.md](design/library-browser.md); in short:
+
+  - **A navigation panel** on the left with three tabs. DATE lists All takes, Today,
+    Yesterday and Last 7 days, then a tree of year, month and day that folds (only places that
+    hold takes are listed). NAME lists every distinct title, A to Z. FROM lists every site or
+    application, busiest first, then With video and Sound only. Each row has its count.
+  - **Search** is one box over titles, sites, URLs, tags and dates ("december", "fri", "21",
+    "yesterday"), across every take whatever the panel shows. Multiple words narrow. WORDS
+    opens a menu of recent searches and of words common to several titles, so a search can be
+    made without typing. VIDEO (only takes with a picture) and LENGTH (under 30 s, 30 s to 5
+    min, over 5 min) are filters that combine with the panel and the search; SORT is newest,
+    oldest, longest or name.
+  - **The list**: a picture (the take's screenshot, or a small waveform tile), the title, a
+    second line with the time, the site and whether there is video, and the length. Sorted by
+    date, a day is a band with its name in a gutter, and the name follows the scroll; clicking
+    it shows that day. Arrows above the list step to the older or newer day or month.
+  - **The picked take** on the right: a larger picture, the full title, when and where, a
+    waveform of the whole take (peaks read off the message thread), ALL N TAKES OF THIS when
+    several share a title, and TRANSCRIBE, SHOW IN FOLDER and DELETE (to the recycle bin).
+    TRANSCRIBE hands the file to the other page and is the entire reason for living inside
+    Quarry. Below 700 px the pane goes and the three buttons sit under the list.
+  - **A new take** lands selected and tagged NEW, with the search, filters and sort reset and
+    the list showing Today, so it cannot arrive hidden.
 
   **A take drags out of the list.** Press a take row and drag it past the edge of the window,
   and it becomes a file drag of the take's audio, to drop on a track in Ableton or into any
   app that takes a file. It is offered as a copy, never a move, so the take and its sidecar
-  stay where they are. The way back up and the folder rows do not drag. The list starts an
+  stay where they are. The list starts an
   ordinary JUCE drag carrying the path and the page, a `DragAndDropContainer`, turns it into a
   file drag once the pointer is outside every Quarry window; the decisions are in
   `Sampler/TakeDrag.h`. Not tried in Ableton by hand yet, from the standalone or the VST3.
 
-  **It browses the folders rather than flattening them.** Captures are written into dated
-  folders, so the browser walks them: a month, then a day, then the takes, with a `..` row
-  back up. The folders are derived from the scan rather than from a second walk of the disk,
-  so one appears exactly when there is a capture inside it. Searching flattens the tree,
-  because not knowing which folder a thing is in is the whole reason anyone types in that box.
-
-  Rows carry what identifies a capture and nothing else: when it was taken, what the window
-  said, and how long it runs. The application was on every row saying the same thing, and
-  loudness belongs to using a sample rather than finding one; both are still in the sidecar.
+  **One list with a panel, rather than a folder browser.** The first version walked the dated
+  folders (a month, then a day, then the takes) and a search flattened them. With a few months
+  of takes that made it hard to find anything without typing, so the folders are no longer the
+  interface: a take is found by date, by name or by where it came from, by pointing. The
+  folders on disk are unchanged and still hold the files.
 
   **There is no database, and that is a decision.** The sidecars are the record; the index
   is built from them and can be thrown away and rebuilt. Delete a capture in Explorer and it
@@ -409,16 +452,16 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   second device open in a standalone that already has one.
 
 Mouse-only, to the line's standard. Text search is there but never the only route to
-anything: app, date and tag filters are all click targets, so a full session can happen
-without the keyboard.
+anything: the date, name and source panel, the WORDS menu, the filters and the sort are all
+click targets, so a full session can happen without the keyboard.
 
 **The reverse is not true, and an audit on 2026-08-16 said so.** A full session cannot yet
 happen without the mouse, and the page is largely closed to a screen reader:
 
-- Neither list implements `ListBoxModel::getNameForRow`, so every row announces as "Row 1",
-  "Row 2". JUCE's default is exactly that string. All of the content above, including the
-  window titles that are the entire point of the per-window rows, is invisible to assistive
-  technology.
+- The source list does not implement `ListBoxModel::getNameForRow`, so its rows announce as
+  "Row 1", "Row 2", which is JUCE's default; the window titles that are the entire point of the
+  per-window rows are invisible to assistive technology. The library's two lists do have names
+  (a take's title, when and length; a navigation row's label and count).
 - ~~`< SAMPLES` is `setWantsKeyboardFocus(false)` and has no shortcut, while the TRANSCRIBE
   button that sends you there is focusable. That is a one-way door for a keyboard user.~~
   Fixed since: `Esc` on Transcribe goes back while the button is showing.
@@ -430,7 +473,10 @@ happen without the mouse, and the page is largely closed to a screen reader:
   calls rather than components, so none of the state they carry reaches a screen reader.
 
 The dropdown in the narrow window is the exception and is the most accessible control on the
-page, because JUCE's `ComboBox` carries its own name, value and expanded state.
+page, because JUCE's `ComboBox` carries its own name, value and expanded state. Its arrow keys
+open the menu rather than stepping the shown item, so the keyboard chooses through the same
+checked menu as the mouse (`PickChooser.h`): a box that named one source while Record took
+another was the alternative.
 
 ---
 
@@ -589,8 +635,8 @@ them into RAM at startup, which is how search works without ever adding a databa
    guess as a fact.
 6. ~~Library browser: load, filter, reveal, delete.~~ **Done**, in `Sampler/SampleLibrary`
    and the right-hand half of the Sample page. Scanned off the message thread, filtered on one
-   box against every field at once, and deletes go to the recycle bin. It browses the dated
-   folders rather than flattening them, and can be turned off, which shrinks the window to the
+   box against every field at once, and deletes go to the recycle bin. It was a folder browser and
+   is now one list with a navigation panel (see *The page*), and can be turned off, which shrinks the window to the
    source picker. A take drags out of the list as a file, onto a DAW track
    (`Sampler/TakeDrag.h`). Tagging and renaming are the parts not built.
 7. ~~Hand-off to the Transcribe page.~~ **Done**, through `SourceAudioManager::onFileDrop`,
@@ -598,7 +644,7 @@ them into RAM at startup, which is how search works without ever adding a databa
    so the browser never needed an audio device of its own.
 8. Classification, decided as above.
 9. **Accessibility**, listed under *The page*. The way back from Transcribe is done (`Esc`).
-   The row names are small and worth doing first; making painted state reachable is a design
+   The source list's row names are small and worth doing first; making painted state reachable is a design
    question.
 10. ~~Decide whether this page belongs in the plugin.~~ **Decided: it stays**, with the fixes
     listed in the note at the top. What is left is trying it in a host.
