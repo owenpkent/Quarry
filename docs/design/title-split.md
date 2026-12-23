@@ -9,7 +9,7 @@ can, a take with the picture on stays whole, and the status line says so.
 
 Leave one recording running while several things play. When the picked window's title changes,
 the take is divided there. After Stop, each piece is an ordinary take: its own wav, sidecar,
-screenshot, title and URL, and its own mp4 if the picture was on.
+name, and its own mp4 if the picture was on.
 
 The control is a switch, "Split when title changes", on the recorder strip beside the picture
 switch. It is off by default, because of the limits below.
@@ -29,10 +29,8 @@ media keys show), where there is one:
 - What is heard within two seconds of starting is what the take started with, not a change.
 - A session names its application and not a process or a window. The executable's name has to be a
   whole word of that name, and a near miss is no match.
-- A take is named by artist and song. The window's title, address and screenshot are kept only if
-  the window was showing that song, by its title. Otherwise they are of some other page.
-- The song is the application's, as the sound is. That is the one thing written down that need not
-  come from the picked window.
+- A take that goes by the song is named by artist and song, which are the application's, as the sound
+  is. Nothing of the window is written down; see "Never describe a page nobody picked".
 
 "A title" below means either one. Deciding where to split knows nothing of Windows, so on Linux the
 same thing could be read from MPRIS.
@@ -43,10 +41,8 @@ same thing could be read from MPRIS.
    empty title is not a change.
 3. A new title counts once it has held for about two seconds. The mark goes where it first
    appeared, not where it was confirmed. A change not yet confirmed at Stop is dropped.
-4. When a change is accepted, read the URL and take the screenshot, once, on a worker thread,
-   by the rules in the next section. Reading the URL searches the window's UI Automation tree,
-   which grows after the first read because Chrome switches on renderer accessibility. It is
-   still never polled.
+4. Nothing else is read when a change is accepted. The address and the screenshot are read once, as the
+   recording starts, by the rules in the next section.
 5. After Stop, move each mark to the quietest moment within a few seconds of it, because a
    title can change a little before or after the sound does.
 
@@ -69,38 +65,48 @@ Then the pieces are tidied, in this order:
 
 The times are starting points, to be tuned on real recordings.
 
-### Never describe the wrong window
+### Never describe a page nobody picked
 
-`identifySource` and `captureWindowImage` go through `windowFor`, which guesses another of the
-application's windows when the chosen one has closed. Run late, on a worker, that could put a
-picture or address of an unrelated window into the recording. So a split uses its own strict
-path:
+What was picked is one window, and the page it showed then. A recording may only write down the name of
+the song, the title of that window, and the address and picture of that page.
 
-- It is given the picked window and the process that owned it when recording began. If the
-  window is gone, or the handle now belongs to another process, it returns nothing. It never
-  guesses.
-- The title is checked just before and just after the read. If it is not the title that was
-  accepted, the URL and the screenshot are thrown away.
-- One job runs at a time, and at most one waits, the newest. A window that is not responding is
-  skipped, so a stalled read cannot pile up work.
-- No read is made on the message thread, and Stop does not wait for one. A read that hangs is left
-  behind when the page closes. A piece can be filed without a URL or a screenshot. Its title
-  is already known, so its name does not depend on this.
-- Once the picked window has closed, no more splits are made. Windows can give the closed
-  window's handle to a new window of the same process, which owner and title cannot tell apart. So
-  the window is tagged when it is picked: a property with a name of its own is put on it
-  (`SetPropW`). Windows removes a window's properties with the window, and a new one starts with
-  none.
-- Every reading, of a title, an address or a screenshot, is followed by a look for the tag, and
-  counts only if it is there. Then the handle meant the same window from start to finish, on
-  whichever thread and however long it took. This needs no waiting and no message to arrive.
+Three reviews each found a way past this, always the same one: a title that matched was taken as proof
+of which page or window it was. Titles are not proof. Another tab can have the song's name in its title,
+or be titled exactly like it. So nothing is matched any more, and nearly nothing is read:
+
+- **The address and the screenshot are read once, as the recording starts.** They belong to the first
+  piece, and only if that goes by the window's title. No page the window turns to later is ever read.
+- **A piece that goes by a song has nothing of the window**, the first one included. Windows says which
+  application plays the song, and nobody says which of its pages does.
+- **In an application that does not say what it plays**, later pieces have the window's title, because
+  that is what divided them and what they are called. They have no address and no screenshot.
+
+The cost is the link and the picture of most pieces. The song's own cover, which some applications give
+Windows with its name, could take the picture's place later.
+
+What is read of the window, the title included, is held to these:
+
+- `identifySource` and `captureWindowImage` go through `windowFor`, which guesses another of the
+  application's windows when the chosen one has closed. A take that is divided never uses it. If the
+  window is gone, the answer is nothing.
+- The first reading is made off the message thread and Stop does not wait for it. The title is checked
+  just before and just after, and if it changed the reading is thrown away. A window that is not
+  responding is skipped, and a read that hangs is left behind.
+- Windows can give a closed window's handle to a new window of the same process, which owner and title
+  cannot tell apart. So the window is tagged when its row is clicked, whether the switch is on or not: a
+  property with a name of its own is put on it (`SetPropW`). Windows removes a window's properties with
+  the window, and a new one starts with none.
+- Every reading is followed by a look for the tag, and counts only if it is there. Then the handle
+  meant the same window from start to finish, on whichever thread and however long it took.
 - The tag is put on once and never again, since later the handle might be another window's. Right
   after tagging, the title is compared with the row that was clicked. Once the tag is found gone, the
   take is not split any further.
+- What is left is the moment between the row being drawn and the click, a quarter of a second at most.
+  If the window closes in it, and another of the same process has its handle and its title, that one is
+  tagged. Nothing can tell the two apart. It is showing the title that was clicked.
 - A window that will not take a tag is recorded without being split, and the switch says so. That is
   what Windows does for an application running as administrator. If Quarry crashes, the tag stays
   as a number nobody reads until that window closes.
-- The first piece follows the same rules. Only a take that is not being split may guess.
 
 ## The sound
 
