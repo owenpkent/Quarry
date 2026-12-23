@@ -85,7 +85,10 @@ InstanceClaim::Outcome InstanceClaim::take(int timeoutMs)
         }
     }
 
-    const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax(0, timeoutMs);
+    // Elapsed time, not a deadline: the counter is 32 bits and wraps, and an unsigned difference
+    // stays right across the wrap where comparing against a deadline does not.
+    const auto started = juce::Time::getMillisecondCounter();
+    const auto timeout = (juce::uint32) juce::jmax(0, timeoutMs);
 
     for (;;)
     {
@@ -103,7 +106,7 @@ InstanceClaim::Outcome InstanceClaim::take(int timeoutMs)
             return Outcome::failed;
         }
 
-        if (juce::Time::getMillisecondCounter() >= deadline)
+        if (juce::Time::getMillisecondCounter() - started >= timeout)
             return Outcome::held;
 
         juce::Thread::sleep(20);

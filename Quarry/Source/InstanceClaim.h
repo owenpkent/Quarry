@@ -49,3 +49,19 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE(InstanceClaim)
 };
+
+/**
+ * Ends the settings' life, then gives up the claim: the next copy must not read the settings while
+ * this one can still write them. Saving is not enough on its own. A save that fails leaves the file
+ * dirty, and JUCE's PropertiesFile tries again in its destructor, which would otherwise run after
+ * the claim had gone, over the settings the next copy had read and changed by then. closeFiles()
+ * runs that last attempt here, before the release. A template so this header needs no
+ * juce_data_structures; `Settings` is a juce::ApplicationProperties.
+ */
+template <typename Settings>
+void closeSettingsThenRelease(Settings& settings, InstanceClaim& claim)
+{
+    settings.saveIfNeeded();
+    settings.closeFiles();
+    claim.release();
+}

@@ -176,10 +176,9 @@ public:
 
         pluginHolder = nullptr;
         mainWindow = nullptr;
-        appProperties.saveIfNeeded();
 
-        // Last, so the next Quarry does not start reading the settings this one is still saving.
-        claim.release();
+        // Last, so the next Quarry does not start reading the settings this one can still write.
+        closeSettingsThenRelease(appProperties, claim);
     }
 
     //==============================================================================

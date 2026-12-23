@@ -186,6 +186,60 @@ inline bool instance_claim_test()
     }
 #endif
 
+    // Closing with a settings save that failed: the next copy reads the settings, changes them and
+    // saves, and nothing from the copy that closed may land on top afterwards. JUCE retries a
+    // failed save when the settings are destroyed, which is after the claim has gone unless the
+    // files are closed first.
+    {
+        const auto folder = juce::File::createTempFile("quarry-settings");
+        folder.createDirectory();
+
+        juce::PropertiesFile::Options options;
+        options.applicationName = "Quarry";
+        options.filenameSuffix = ".settings";
+        options.folderName = folder.getFullPathName();
+        options.millisecondsBeforeSaving = -1;
+
+        const auto name = uniqueName("settings");
+        juce::File file;
+
+        {
+            InstanceClaim closing(name);
+            expect(closing.take(0) == Outcome::ours, "the closing copy holds the claim");
+
+            auto before = std::make_unique<juce::ApplicationProperties>();
+            before->setStorageParameters(options);
+            before->getUserSettings()->setValue("windowX", 1);
+            expect(before->saveIfNeeded(), "the first settings save");
+            file = before->getUserSettings()->getFile();
+
+            // The last change of the session, which cannot be written: the file is read-only.
+            before->getUserSettings()->setValue("windowX", 2);
+            file.setReadOnly(true);
+            closeSettingsThenRelease(*before, closing);
+            file.setReadOnly(false);
+
+            // The next copy starts the moment the claim is free.
+            InstanceClaim next(name);
+            expect(next.take(0) == Outcome::ours, "the next copy takes the claim once it is released");
+
+            juce::ApplicationProperties after;
+            after.setStorageParameters(options);
+            expect(after.getUserSettings()->getIntValue("windowX") == 1, "the next copy reads what was on disk");
+            after.getUserSettings()->setValue("volume", 7);
+            expect(after.saveIfNeeded(), "the next copy saves its change");
+
+            // The closing copy's settings go now, as an app's members do after shutdown().
+            before.reset();
+        }
+
+        const auto onDisk = juce::PropertiesFile(file, options);
+        expect(onDisk.getIntValue("volume") == 7 && onDisk.getIntValue("windowX") == 1,
+               "nothing from the closed copy is written over the next copy's settings");
+
+        folder.deleteRecursively();
+    }
+
     if (failures == 0)
         std::cout << "  all instance claim checks passed" << std::endl;
 
