@@ -34,7 +34,8 @@ The recording itself is never interrupted. Splits are marks on it, applied after
 Then the pieces are tidied, in this order:
 
 - **A piece with no sound is not filed.** Some players change their title when paused, so a
-  pause would otherwise leave a silent file behind.
+  pause would otherwise leave a silent file behind. No sound means below what 16 bits can hold,
+  and not merely quiet next to the rest of the recording: a quiet track beside a loud one is kept.
 - **The same title on both sides of a silent piece is one piece.** Pausing and resuming a song
   gives one file with the pause in it, as today. This only holds when the whole stretch is
   silent. A player that brings the title back some seconds after the sound leaves music under the
@@ -43,7 +44,8 @@ Then the pieces are tidied, in this order:
   lost either way.
 - **A piece under about five seconds joins the one before it**, or the one after if it is
   first. A title that flickers cannot fill the library.
-- **If nothing had sound**, the whole take is filed as one, as today.
+- **If only one piece is left, or nothing had sound**, the whole recording is filed as one take, as
+  today. Its trim then holds any silence before the sound, which is what lines up its picture.
 
 The times are starting points, to be tuned on real recordings.
 
@@ -61,13 +63,19 @@ path:
   accepted, the URL and the screenshot are thrown away.
 - One job runs at a time, and at most one waits, the newest. A window that is not responding is
   skipped, so a stalled read cannot pile up work.
-- Stop does not wait long for it. A piece can be filed without a URL or a screenshot. Its title
+- No read is made on the message thread, and Stop does not wait for one. A read that hangs is left
+  behind when the page closes. A piece can be filed without a URL or a screenshot. Its title
   is already known, so its name does not depend on this.
 - Once the picked window has closed, no more splits are made. Windows can give the closed
   window's handle to a new window of the same process, which owner and title cannot tell apart, so
   the window's end is listened for (`EVENT_OBJECT_DESTROY`), with the picture on or off. After it,
   nothing more is read through that handle. If Windows will not let us listen, the take is not
   split.
+- That news waits its turn on the message thread, so a read on the worker can come first and be of
+  the wrong window. No check made during the read can rule that out. So a reading only counts after
+  two later looks have found the window still open, with the message loop in between. If one finds
+  it gone, every reading still waiting is dropped. The cost is a piece without a URL or screenshot
+  when it ends within about half a second of being read.
 - The first piece follows the same rules. Only a take that is not being split may guess.
 
 ## The sound
@@ -153,6 +161,23 @@ first piece if it comes before all of them, so that piece's mp4 is longer than i
 left running for an hour is then an hour of mp4; losing it without a word would be worse.
 
 ### After Stop
+
+**Not settled: do not build from this section as it stands.** Two reviews each found another way to
+lose the finished mp4, because several steps decide for themselves whether it is still needed. The
+sound is finished first, and this is designed again before the picture goes further. What the new
+design has to guarantee is that the finished recording stays recoverable from the moment the encoder
+is done until every intended range has a checked replacement or was deleted by the user. The
+direction is:
+
+- give the mp4 a safe, permanent name before trying anything else, in the capture root if the
+  month's folder cannot be made, and tell the user where it is;
+- keep every sidecar's reference to it for good, and never replace a sidecar before the new one has
+  been written and checked;
+- let one step alone delete it, after reading everything again from disk;
+- do the work somewhere that outlives the page.
+
+What follows is the design as reviewed.
+
 
 While it is being cut, the whole mp4 belongs to the recording and not to any one take. Deleting
 a take recycles the video its sidecar names, so if the first piece owned the whole mp4,
@@ -255,4 +280,5 @@ other than NVIDIA's, a long recording, and a real captured window.
 3. The picture: keyframe spacing, the start offset and the cut, with progress shown.
 4. The switch on the recorder strip.
 
-Steps 2 to 4 are released together.
+The sound (step 2) is finished and reviewed first. The picture waits for the redesign under "After
+Stop".
