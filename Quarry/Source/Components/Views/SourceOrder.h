@@ -449,6 +449,114 @@ inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowEx
     return ! windowExists || currentOwner != pick.key.ownerPid;
 }
 
+/** A row as followSound sees it. */
+struct SoundRow
+{
+    Key key;
+
+    /** The application's, held as for the order: heard within the last few seconds. */
+    bool audible = false;
+
+    bool hasAudioSession = false;
+
+    /** The row's level this refresh. */
+    float peak = 0.0f;
+
+    /** Its window's place on the desktop, front to back: 0 is the frontmost window. Larger for a
+        row with no window. */
+    int stacking = 0;
+
+    bool gone = false;
+};
+
+/**
+ * The pick after one more refresh, while Quarry is choosing for the person.
+ *
+ * Quarry chooses while nothing is picked, and keeps choosing for as long as what it chose is
+ * its own choice (`automatic`). A pick made by hand, a row or "everything", is never changed
+ * here. The caller does not ask during a take: the source of a take does not change.
+ *
+ * The choice is the application that is playing: of the applications heard within the hold, the
+ * loudest this refresh, the earlier row on a tie. Its row is the one with an audio session whose
+ * window is frontmost, because an application playing in one of several windows (a browser) does
+ * not say which, and the window last used is the likeliest. A row with no window is taken only
+ * when the application shows none.
+ *
+ * An automatic pick stays while its application is still heard, so a gap in the music, or a
+ * second application making a sound for a moment, does not move it. Once it has been quiet for
+ * the hold it moves to whatever is playing then, and when nothing is playing it stays where it
+ * is, so pausing a video and playing it again records the same window.
+ */
+inline SourcePick followSound(const SourcePick& current, bool automatic, const std::vector<SoundRow>& rows)
+{
+    if (current.kind != SourcePick::Kind::nothing && ! automatic)
+        return current;
+
+    if (current.isRow())
+        for (const auto& row : rows)
+            if (! row.gone && row.key == current.key)
+            {
+                if (row.audible)
+                    return current;
+
+                break;
+            }
+
+    // The application that is playing, by its loudest row.
+    std::map<juce::uint32, float> loudness;
+    std::vector<juce::uint32> heardInOrder;
+
+    for (const auto& row : rows)
+    {
+        if (row.gone || ! row.audible || ! row.hasAudioSession)
+            continue;
+
+        const auto owner = row.key.ownerPid;
+
+        if (loudness.count(owner) == 0)
+        {
+            loudness[owner] = row.peak;
+            heardInOrder.push_back(owner);
+        }
+        else
+        {
+            loudness[owner] = juce::jmax(loudness[owner], row.peak);
+        }
+    }
+
+    if (heardInOrder.empty())
+        return current;
+
+    auto chosenOwner = heardInOrder.front();
+
+    for (const auto owner : heardInOrder)
+        if (loudness[owner] > loudness[chosenOwner])
+            chosenOwner = owner;
+
+    // Its row: a window before a windowless session, then the frontmost window.
+    const SoundRow* chosen = nullptr;
+
+    for (const auto& row : rows)
+    {
+        if (row.gone || ! row.hasAudioSession || row.key.ownerPid != chosenOwner)
+            continue;
+
+        if (chosen == nullptr)
+        {
+            chosen = &row;
+            continue;
+        }
+
+        const auto hasWindow = row.key.windowHandle != 0;
+        const auto chosenHasWindow = chosen->key.windowHandle != 0;
+
+        if (hasWindow != chosenHasWindow ? hasWindow : row.stacking < chosen->stacking)
+            chosen = &row;
+    }
+
+    return chosen == nullptr ? current : SourcePick::onRow(chosen->key);
+}
+
 /**
  * What a dropdown item stands for. The dropdown's items are a copy of the list at the moment its
  * menu was built, and the id it hands back refers to that copy: `items` is that copy, id N at

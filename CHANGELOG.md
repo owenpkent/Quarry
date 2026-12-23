@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The Sample page picks what is playing. Open it while a video plays in Chrome and Chrome's
+  window is already picked (the one in front, if Chrome has several), and the status line says
+  why. The pick follows the sound: it moves to another application once its own has been quiet
+  for three seconds, stays put when nothing plays, and never changes during a take. Picking a
+  window or "everything" yourself turns it off until that pick's window closes.
+
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,

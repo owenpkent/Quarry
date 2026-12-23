@@ -262,6 +262,10 @@ private:
         uint64 windowHandle = 0;
         String windowTitle;
 
+        /** The window's place on the desktop, front to back (0 is the frontmost). Larger for a
+            row with no window. Only for following the sound; the list's order is its own. */
+        int stacking = std::numeric_limits<int>::max();
+
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
@@ -540,6 +544,10 @@ private:
         window that was picked. See SourceOrder::SourcePick. */
     SourceOrder::SourcePick mPick;
 
+    /** The pick is Quarry's, made because that application was playing, and moves with the sound
+        until the person picks something themselves. See SourceOrder::followSound. */
+    bool mPickIsAutomatic = false;
+
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
         disappears for a refresh does not make its application silent. */
@@ -579,6 +587,9 @@ private:
     // enough that the gaps in music do not move its rows; short enough that something that has
     // stopped gives up the top of the list soon after.
     static constexpr uint32 audibleHoldMs = 3000;
+
+    /** One refresh of following the sound: picks what is playing while the pick is Quarry's. */
+    void _followSound(uint32 inNowMs);
 
     // Meter ballistics, as time constants rather than per-tick factors, so a late frame moves
     // the bar exactly as far as the two early frames it replaced. Rise almost at once, because

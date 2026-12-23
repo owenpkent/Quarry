@@ -1180,9 +1180,13 @@ void SamplePageView::_refreshSources()
     const auto desktop = quarry::sampler::desktopWindows();
 
     std::map<uint64, std::pair<uint32, String>> ownerOf;
+    std::map<uint64, int> stackingOf;
 
     for (const auto& window : desktop)
+    {
         ownerOf[window.handle] = { window.processId, window.processName };
+        stackingOf.emplace(window.handle, (int) stackingOf.size());
+    }
 
     // What the merge needs besides SourceOrder::SessionReport, kept beside it.
     struct Reported
@@ -1380,9 +1384,52 @@ void SamplePageView::_refreshSources()
         ordered[i].oneOfSeveral = siblings > 1;
     }
 
+    for (auto& row : ordered)
+        if (const auto at = stackingOf.find(row.windowHandle); row.windowHandle != 0 && at != stackingOf.end())
+            row.stacking = at->second;
+
     mSources = std::move(ordered);
     _dropPickIfWindowGone();
+    _followSound(now);
     _applySourceFilter(hold);
+}
+
+void SamplePageView::_followSound(uint32 inNowMs)
+{
+    // The source of a take never changes while it is being recorded.
+    if (mRecorder != nullptr && mRecorder->isRecording())
+        return;
+
+    std::vector<SourceOrder::SoundRow> rows;
+    rows.reserve(mSources.size());
+
+    for (const auto& source : mSources)
+    {
+        SourceOrder::SoundRow row;
+        row.key = _keyOf(source);
+        row.audible = SourceOrder::audible(mApplicationHearing[source.ownerPid], inNowMs, audibleHoldMs);
+        row.hasAudioSession = source.hasAudioSession;
+        row.peak = source.peak;
+        row.stacking = source.stacking;
+        row.gone = source.gone;
+        rows.push_back(row);
+    }
+
+    const auto next = SourceOrder::followSound(mPick, mPickIsAutomatic, rows);
+
+    if (next == mPick)
+        return;
+
+    mPick = next;
+    mPickIsAutomatic = true;
+
+    // Said, so a pick nobody made is not a surprise when Record is pressed.
+    if (const auto* source = _selectedSource())
+    {
+        const auto what = source->oneOfSeveral && source->windowTitle.isNotEmpty() ? source->windowTitle
+                                                                                  : appLabel(source->name);
+        mStatusText = "Ready to record " + what + ", because it is playing. Pick another to change it.";
+    }
 }
 
 void SamplePageView::_applySourceFilter(bool hold)
@@ -1667,6 +1714,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
     if (row == 0)
     {
         mPick = SourceOrder::SourcePick::everythingPick();
+        mPickIsAutomatic = false;
         mStatusText = _inHost() ? "Ready to record everything except " + mHostName + ". The source will be a guess."
                                 : String("Ready to record everything. The source will be a guess.");
     }
@@ -1745,6 +1793,7 @@ bool SamplePageView::_isSelected(const SourceRow& inRow) const
 void SamplePageView::_pick(const SourceRow& inRow)
 {
     mPick = SourceOrder::SourcePick::onRow(_keyOf(inRow));
+    mPickIsAutomatic = false;
     _clearClosedNotice();
 }
 
@@ -1782,11 +1831,14 @@ void SamplePageView::_dropPickIfWindowGone()
 
     // Cleared, not kept: the handle is free for Windows to give to another window, and a pick that
     // outlived its window could come back as that one.
+    const auto wasAutomatic = mPickIsAutomatic;
     mPick = {};
+    mPickIsAutomatic = false;
 
     // Said once (the pick is gone, so it cannot be said again), and never over a take's own
-    // status: a running take is not affected and its message is the one that matters.
-    if (! (mRecorder != nullptr && mRecorder->isRecording()))
+    // status: a running take is not affected and its message is the one that matters. Not said
+    // for a pick Quarry made itself, which the next refresh makes again from what is playing.
+    if (! wasAutomatic && ! (mRecorder != nullptr && mRecorder->isRecording()))
         mStatusText = closedNotice;
 }
 
@@ -1901,6 +1953,7 @@ void SamplePageView::_toggleRecording()
 
             case quarry::sampler::PickedWindow::gone:
                 mPick = {};
+                mPickIsAutomatic = false;
                 mStatusText = closedNotice;
                 _syncChooserSelection();
                 _updateEnablements();
@@ -2385,6 +2438,7 @@ void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
     {
         // The pick is what the item meant when the menu was built, checked live by the chooser.
         mPick = inChoice.pick;
+        mPickIsAutomatic = false;
         _clearClosedNotice();
     }
 

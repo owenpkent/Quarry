@@ -737,6 +737,80 @@ inline bool source_order_test()
               "two windowless sessions of one pid merge");
     }
 
+    // Following the sound: what Quarry picks while the person has not.
+    {
+        using SourceOrder::SourcePick;
+        using SourceOrder::SoundRow;
+
+        const auto sound = [](Key k, bool audible, float peak, int stacking, bool session = true) {
+            SoundRow r;
+            r.key = k;
+            r.audible = audible;
+            r.hasAudioSession = session;
+            r.peak = peak;
+            r.stacking = stacking;
+            return r;
+        };
+
+        // Chrome (owner 100) plays in one of three windows; a notepad window (200) is open.
+        const auto chromeA = SourceOrder::key(100, 0xA, 101);
+        const auto chromeB = SourceOrder::key(100, 0xB, 101);
+        const auto chromeC = SourceOrder::key(100, 0xC, 101);
+        const auto notepad = SourceOrder::key(200, 0xD, 200);
+        const auto spotify = SourceOrder::key(300, 0xE, 300);
+
+        const std::vector<SoundRow> chromePlaying { sound(notepad, false, 0.0f, 0, false),
+                                                    sound(chromeA, true, 0.4f, 5), sound(chromeB, true, 0.4f, 2),
+                                                    sound(chromeC, true, 0.4f, 9) };
+
+        const auto first = SourceOrder::followSound({}, false, chromePlaying);
+        check(first == SourcePick::onRow(chromeB), "nothing picked: the playing application, its frontmost window");
+
+        const std::vector<SoundRow> silence { sound(notepad, false, 0.0f, 0, false), sound(chromeA, false, 0.0f, 5),
+                                              sound(chromeB, false, 0.0f, 2) };
+        check(SourceOrder::followSound({}, false, silence) == SourcePick {}, "nothing playing: nothing is picked");
+        check(SourceOrder::followSound(first, true, silence) == first,
+              "and an automatic pick stays when its application goes quiet");
+
+        // Spotify starts while Chrome is still heard: the pick stays on Chrome.
+        auto both = chromePlaying;
+        both.push_back(sound(spotify, true, 0.9f, 1));
+        check(SourceOrder::followSound(first, true, both) == first, "an automatic pick stays while it is heard");
+        check(SourceOrder::followSound({}, false, both) == SourcePick::onRow(spotify),
+              "with nothing picked the loudest application is chosen");
+
+        // Chrome has been quiet for the hold and Spotify plays.
+        const std::vector<SoundRow> moved { sound(chromeA, false, 0.0f, 5), sound(chromeB, false, 0.0f, 2),
+                                            sound(spotify, true, 0.5f, 1) };
+        check(SourceOrder::followSound(first, true, moved) == SourcePick::onRow(spotify),
+              "an automatic pick moves to what plays once its own has been quiet for the hold");
+
+        // A pick made by hand is never moved.
+        const auto byHand = SourcePick::onRow(notepad);
+        check(SourceOrder::followSound(byHand, false, moved) == byHand, "a row picked by hand is kept");
+        check(SourceOrder::followSound(SourcePick::everythingPick(), false, moved) == SourcePick::everythingPick(),
+              "and so is everything");
+
+        // A row that closed is not chosen; a window comes before a windowless session.
+        auto closing = chromePlaying;
+        closing[2].gone = true;
+        check(SourceOrder::followSound({}, false, closing) == SourcePick::onRow(chromeA),
+              "a closed window is not chosen, the next frontmost is");
+
+        const std::vector<SoundRow> windowless { sound(SourceOrder::windowlessKey(400), true, 0.3f, std::numeric_limits<int>::max()),
+                                                 sound(SourceOrder::key(400, 0xF, 400), true, 0.3f, 7) };
+        check(SourceOrder::followSound({}, false, windowless) == SourcePick::onRow(SourceOrder::key(400, 0xF, 400)),
+              "an application's window is chosen before its windowless session");
+
+        // An open window with no audio session is never chosen, however it is ranked.
+        const std::vector<SoundRow> openOnly { sound(notepad, true, 0.0f, 0, false) };
+        check(SourceOrder::followSound({}, false, openOnly) == SourcePick {}, "a window with no sound is not chosen");
+
+        // The automatic pick's window closed (the view clears the pick): the next refresh picks again.
+        check(SourceOrder::followSound({}, false, moved) == SourcePick::onRow(spotify),
+              "after an automatic pick is cleared, the next refresh picks what is playing");
+    }
+
     if (failures == 0)
     {
         std::cout << "  PASSED" << std::endl;
