@@ -42,8 +42,8 @@ source is the metadata, and transcription is something you may never run.
 | Format | 32-bit float WAV, bit-exact, no conversion at any point |
 | Metadata | BWF + RIFF INFO chunks in the WAV, full record in a `.json` sidecar. No database |
 | Source ID | Process + window title, browser tab URL, media session (track/artist), window screenshot |
-| Layout | Date first: `Samples/2026-08/2026-08-16/` |
-| Naming | `143052-chrome-never-gonna-give-you-up.flac` |
+| Layout | One folder per month: `Samples/2026-08/` |
+| Naming | `Never Gonna Give You Up 2026-08-16 143052.wav` |
 | Post-capture | Trim edge silence, measure loudness. No fades, no loop detection |
 | Quarry analysis | Nothing automatic. Key, tempo and MIDI are one click, never a default |
 | Semantic tagging | Deferred, with a schema slot reserved. See *Open: classification* |
@@ -202,14 +202,40 @@ hosts, DWM-cloaked suspended UWP shells, and Quarry itself.
 Three files per sample, sharing one stem, and a fourth when the take was filmed:
 
 ```
-Samples/2026-08/2026-08-16/143052-chrome-never-gonna-give-you-up.wav
-                          /143052-chrome-never-gonna-give-you-up.json
-                          /143052-chrome-never-gonna-give-you-up.png
-                          /143052-chrome-never-gonna-give-you-up.mp4   (only with picture)
+Samples/2026-08/Never Gonna Give You Up 2026-08-16 143052.wav
+               /Never Gonna Give You Up 2026-08-16 143052.json
+               /Never Gonna Give You Up 2026-08-16 143052.png
+               /Never Gonna Give You Up 2026-08-16 143052.mp4   (only with picture)
 ```
 
-Stem is `HHMMSS-<source-slug>-<title-slug>`, slugified to `[a-z0-9-]`, title capped at 48
-characters, collisions resolved with `-02`. Time first so the folder sorts chronologically.
+Stem is `<Title> <YYYY-MM-DD> <HHMMSS>`. The time is to the second so that a name is used once: to
+the minute, a take deleted and recorded again inside that minute took the first one's name, and
+anything that remembered the file by its path would then point at other audio. The one hole left
+is the hour that repeats when the clocks go back: two takes of one title exactly an hour apart in
+that hour, the first deleted before the second is made, share a name.
+
+The title is the media title if the page reported one, else the window title, with the leading
+notification count taken off, then the last segment if it names the application, then one
+segment if it is the site (when the URL is known), so
+`(273) 18+ / Demo - YouTube - Google Chrome` becomes `18+ Demo`. A segment goes only when the
+whole of it, as written, is a name and nothing else, compared character for character in any
+script: `Band - YouTube Star - YouTube - Google Chrome` keeps `Band - YouTube Star`, and a last
+segment of the site's name followed by a word in Japanese is kept whole. The application's name
+is its process name (`Spotify`) or, for Chrome, Firefox and Edge, what that browser signs with
+(`Google Chrome`); another browser's name stays in the title. A download's title is the item's
+own and is not tidied at all. One case cannot be told apart: a title that itself begins with a
+number in brackets reads as a notification count and loses it. It keeps its case,
+spaces and Unicode letters; only characters a file name cannot hold (`<>:"/\|?*` and control
+characters) become spaces, a run of dots becomes one dot (`Wait... What` is `Wait. What`, because
+the library refuses a companion file with `..` in its name), and it is capped at 60 characters on
+a word boundary. A name Windows reserves for a device gets an underscore in front
+(`_NUL.demo 2026-11-21 130038`). With no title the stem starts with the capitalised application
+name (`Chrome 2026-12-20 201105`), and with nothing known at all, `Take`.
+Collisions are resolved with ` (2)`, ` (3)`. Existing files are never renamed, and the library
+browser walks folders, so older captures in `Samples/2026-08/2026-08-16/` with the
+`143052-chrome-...` style names still list. The library row and the status line show the tidied
+window title; with none, the application's name (`Chrome`, also for an older `201123-chrome`),
+and the file name only when neither is known.
 
 ### Why float WAV and not FLAC
 
@@ -300,7 +326,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
     "windowTitle": "Rick Astley - Never Gonna Give You Up - YouTube",
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "sessionVolume": 1.0,            // warn on capture if < 1.0
-    "screenshot": "143052-chrome-never-gonna-give-you-up.png"
+    "screenshot": "Never Gonna Give You Up 2026-08-16 143052.png"
   },
   "media": {                          // null when no SMTC session matched
     "title": "Never Gonna Give You Up",
@@ -319,7 +345,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "trim": { "startSec": 0.31, "endSec": 12.75, "originalDurationSec": 13.02 },
   "video": {                          // only when the take was filmed, see "The picture"
-    "file": "143052-chrome-never-gonna-give-you-up.mp4",
+    "file": "Never Gonna Give You Up 2026-08-16 143052.mp4",
     "width": 1920, "height": 1080, "fps": 60, "durationSec": 13.05
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request

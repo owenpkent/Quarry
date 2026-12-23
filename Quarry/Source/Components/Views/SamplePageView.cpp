@@ -23,6 +23,7 @@
 // Colours::transparentBlack: windows.h declares a Rectangle() that makes the unqualified
 // name ambiguous, and wingdi.h defines TRANSPARENT as the integer 1, which turns
 // UIDefines' colour of that name into a number halfway through an argument list.
+#include "Sampler/SampleMath.h"
 #include "Sampler/SampleRecorder.h"
 #include "Sampler/ScreenRecorder.h"
 #include "Sampler/TakeDrag.h"
@@ -33,6 +34,24 @@ using okstudio::capture::WasapiProcessLoopback;
 namespace
 {
 constexpr int rowHeight = 34; // The line's minimum hit target. Nothing here is smaller.
+
+/** What a take is called on its library row and on the status line. The window title, tidied
+    the same way the file name is (no notification count, no browser or site name), because
+    that is what the capture is of. With no title, the application ("Chrome"), as a new take
+    with no title is named: the WHEN column already has the time, which is all an older name
+    such as "201123-chrome" adds. The file name only when neither is known. */
+String takeName(const quarry::sampler::LibraryEntry& inEntry)
+{
+    auto name = quarry::sampler::tidyWindowTitle(inEntry.windowTitle, inEntry.appName, inEntry.url);
+
+    if (name.isEmpty())
+        name = quarry::sampler::appDisplayName(inEntry.appName);
+
+    if (name.isEmpty())
+        name = inEntry.displayName();
+
+    return name;
+}
 constexpr int buttonHeight = 36;
 
 /** The "with picture" switch, in the rail above the meter and in the narrow window under the
@@ -948,8 +967,7 @@ bool SamplePageView::_selectFile(const File& inAudio)
             {
                 mSelectedEntryRow = (int) i;
                 mLibraryList->scrollToEnsureRowIsOnscreen(_upRowCount() + (int) mBrowseFolders.size() + (int) i);
-                mStatusText = mShownEntries[i].windowTitle.isNotEmpty() ? mShownEntries[i].windowTitle
-                                                                       : mShownEntries[i].displayName();
+                mStatusText = takeName(mShownEntries[i]);
                 mDownloadNote.anchor(mStatusText);
                 _updateEnablements();
                 mLibraryList->repaint();
@@ -1928,13 +1946,9 @@ void SamplePageView::LibraryModel::paintListBoxItem(int row, Graphics& g, int wi
                Justification::centredLeft, false);
     text.removeFromLeft(10);
 
-    // What the window said, which is what the capture is of. The file name is a slug built
-    // from it and reads like one; it stays the name on disk and in search, not on the row.
-    const auto name = entry.windowTitle.isNotEmpty() ? entry.windowTitle : entry.displayName();
-
     g.setColour(TEXT_MAIN);
     g.setFont(UIDefines::ROW_TITLE_FONT());
-    g.drawText(name, text, Justification::centredLeft, true);
+    g.drawText(takeName(entry), text, Justification::centredLeft, true);
 }
 
 void SamplePageView::LibraryModel::listBoxItemClicked(int row, const MouseEvent&)
@@ -1962,7 +1976,7 @@ void SamplePageView::LibraryModel::listBoxItemClicked(int row, const MouseEvent&
 
     const auto& entry = owner.mShownEntries[(size_t) entryRow];
     owner.mDownloadNote.clear();
-    owner.mStatusText = entry.windowTitle.isNotEmpty() ? entry.windowTitle : entry.displayName();
+    owner.mStatusText = takeName(entry);
 
     owner._updateEnablements();
     owner.mLibraryList->repaint();
