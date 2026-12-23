@@ -55,6 +55,12 @@ inline bool samplePicture(const ValueTree& inState)
     return (bool) inState.getProperty(NnId::SamplePictureId, false);
 }
 
+/** Whether a take of one window is divided where its title changes. Off unless stored as on. */
+inline bool sampleSplitTitle(const ValueTree& inState)
+{
+    return (bool) inState.getProperty(NnId::SampleSplitTitleId, false);
+}
+
 /** Where a link download is saved: the folder chosen for downloads, or the capture folder until
     one is chosen, so a download lands where the Sample page can list it. */
 inline File downloadFolder(const ValueTree& inState)

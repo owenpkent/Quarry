@@ -24,6 +24,7 @@ namespace quarry::sampler
 {
 class SampleRecorder;
 class ScreenRecorder;
+class WindowTag;
 }
 
 /**
@@ -196,6 +197,23 @@ private:
     /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
     String mPictureStoppedNote;
 
+    /** Holds on to the window that was picked, for a take that is to be divided. Made when the row
+        is picked, or when the switch goes on over a row that is, and never remade by itself: later,
+        its handle may be another window's. Null when there is none, or it could not be tagged. */
+    std::shared_ptr<const quarry::sampler::WindowTag> mPickedWindow;
+
+    /** Makes mPickedWindow for the row that is selected now, or lets go of it. */
+    void _tagPickedWindow();
+
+    /** True while the current take is divided at each change of title. */
+    bool mSplitting = false;
+
+    /** Why the current take is not divided although the switch is on. Shown all through it. */
+    String mOneTakeNote;
+
+    /** _finishTake() for a take that is divided: files every piece. */
+    String _finishPieces(bool& outWritten);
+
     /** Ends a take's picture without keeping it. Safe when there is none. */
     void _discardPicture();
 
@@ -222,6 +240,9 @@ private:
 
     /** "With picture": also film the window to an mp4 beside the wav. Persisted. */
     std::unique_ptr<TextButton> mPictureButton;
+
+    /** Whether a take of one window is divided where that window's title changes. Persisted. */
+    std::unique_ptr<TextButton> mSplitButton;
     std::unique_ptr<TextButton> mFolderButton;
 
     /** The whole of the browser: navigation, search, the list and the picked take. It is given the

@@ -429,6 +429,29 @@ inline bool title_split_test()
     }
 
     //==========================================================================
+    // When a take is not divided although it was asked for.
+    {
+        const SplitChances good { false, true, false, true, true };
+        check(whyOneTake(good).isEmpty(), "a tagged window that is open is divided");
+
+        auto without = good;
+        without.everything = true;
+        check(whyOneTake(without).contains("everything"), "everything is not");
+        without = good;
+        without.hasWindow = without.tagged = without.stillOpen = false;
+        check(whyOneTake(without).contains("no window"), "nor is a source with no window");
+        without = good;
+        without.withPicture = true;
+        check(whyOneTake(without).contains("picture"), "nor one with a picture");
+        without = good;
+        without.tagged = without.stillOpen = false;
+        check(whyOneTake(without).contains("followed"), "nor a window that took no tag");
+        without = good;
+        without.stillOpen = false;
+        check(whyOneTake(without).contains("closed"), "nor one that has closed since");
+    }
+
+    //==========================================================================
     // Filing.
     const auto root = juce::File::createTempFile("quarry-title-split");
     root.deleteFile();

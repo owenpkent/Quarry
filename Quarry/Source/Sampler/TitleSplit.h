@@ -289,4 +289,35 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
     return kept;
 }
 
+/** What is known about a take that is about to start, for whyOneTake(). */
+struct SplitChances
+{
+    bool everything = false;   // the whole machine, whose titles are never read
+    bool hasWindow = false;
+    bool withPicture = false;
+    bool tagged = false;       // the window took a tag when it was picked
+    bool stillOpen = false;    // and has it now
+};
+
+/** Why a take that was asked to be divided cannot be, for the status line, or empty if it can. */
+inline juce::String whyOneTake(const SplitChances& chances)
+{
+    if (chances.everything)
+        return "everything is always one take";
+
+    if (! chances.hasWindow)
+        return "this source has no window";
+
+    if (chances.withPicture)
+        return "the picture cannot be split yet";
+
+    if (! chances.tagged)
+        return "this window cannot be followed";
+
+    if (! chances.stillOpen)
+        return "the window you picked has closed";
+
+    return {};
+}
+
 } // namespace quarry::sampler

@@ -541,7 +541,16 @@ Known limits:
 
 ## Dividing a recording by window title
 
-**Engine only: nothing in the app turns it on yet.** The design is `docs/design/title-split.md`.
+The page has a **SPLIT WHEN TITLE CHANGES** switch under WITH PICTURE (remembered, changeable
+between takes only, off by default). With it on, a take of one picked window becomes one take for
+each thing the window's title showed. Everything, a source with no window, a window that will not
+take a tag and a take with the picture on all stay one take, and the status line says why while it
+records. A browser's title is the tab in front, so changing tabs splits in the wrong place. The
+design is `docs/design/title-split.md`.
+
+The page tags the window when its row is clicked, or when the switch goes on over a row already
+picked, and lets the tag go when another is. It compares the title with the row's right after, and
+never makes the tag again by itself.
 
 With `SampleRecorder::setSplitWindow()` given the picked window's `WindowTag`, the page's timer
 calls `watchTitle()` while that window is recorded, and `stopPieces()` files one take for each thing it showed.

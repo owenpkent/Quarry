@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- One recording can become a take for each thing that played. With the new SPLIT WHEN TITLE
+  CHANGES switch on the Sample page, a recording of one window is divided after Stop wherever the
+  window's title changed, and each take gets its own sound, name and screenshot. Off by default,
+  because a browser's title is the tab in front and not the tab playing. A recording with the
+  picture on stays one take for now, and the status line says so.
+
 ### Changed
 
 - Saving a long capture needs far less memory. It used to take about five times the size of the
