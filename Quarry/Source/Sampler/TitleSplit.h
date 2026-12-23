@@ -236,11 +236,8 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
     pieces.push_back({ from, total, (int) marks.size() });
 
     //==========================================================================
-    // What had sound. Not judged against the loudest thing in the recording, as the edges of a
-    // piece are when it is trimmed: next to a loud track, a quiet one is not nothing. What is
-    // ruled out here is not filed at all, so only what 16 bits could not hold counts as silence.
-    constexpr auto nothing = 1.0f / 65536.0f;
-
+    // What had sound. Not judged against the loudest thing in the recording: next to a loud track,
+    // a quiet one is not nothing. The pieces are trimmed by the same measure.
     const auto sameTitle = [&](const SplitPiece& a, const SplitPiece& b)
     {
         return titles[a.titleIndex] == titles[b.titleIndex];
@@ -250,7 +247,7 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
 
     for (const auto& piece : pieces)
     {
-        if (piece.to <= piece.from || audio.peak(piece.from, piece.to) < nothing)
+        if (piece.to <= piece.from || audio.peak(piece.from, piece.to) < silenceFloor)
             continue;
 
         if (! heard.empty() && sameTitle(heard.back(), piece))

@@ -114,13 +114,13 @@ public:
     /** findTrimBounds() over [from, to), counted from `from`. */
     TrimBounds trimBounds(std::int64_t from, std::int64_t to, float thresholdDb, int paddingFrames) const
     {
-        TrimFinder finder(peak(from, to), thresholdDb);
-        forEachRun(from, to, [&](const float* const* run, int count)
-        {
-            finder.add(run, channelCount, count);
-            return true;
-        });
-        return finder.finish(paddingFrames);
+        return bounds(TrimFinder(peak(from, to), thresholdDb), from, to, paddingFrames);
+    }
+
+    /** The same, but leaving off nothing except silence. */
+    TrimBounds soundBounds(std::int64_t from, std::int64_t to, int paddingFrames) const
+    {
+        return bounds(TrimFinder::forAnySound(), from, to, paddingFrames);
     }
 
     /** measureLoudness() over [from, to). */
@@ -136,6 +136,16 @@ public:
     }
 
 private:
+    TrimBounds bounds(TrimFinder finder, std::int64_t from, std::int64_t to, int paddingFrames) const
+    {
+        forEachRun(from, to, [&](const float* const* run, int count)
+        {
+            finder.add(run, channelCount, count);
+            return true;
+        });
+        return finder.finish(paddingFrames);
+    }
+
     std::vector<std::unique_ptr<std::vector<float>>> blocks; // each channels * blockFrames, planar
     int framesInLast = 0;
     int channelCount = 0;

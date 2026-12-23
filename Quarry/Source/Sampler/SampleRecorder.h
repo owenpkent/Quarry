@@ -1,6 +1,5 @@
 #pragma once
 
-#include "HeldReadings.h"
 #include "NewestJob.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
@@ -98,10 +97,10 @@ public:
         that hands one over never has to clean up after a failure. */
     Written stop(const CompanionVideo* video = nullptr);
 
-    /** Whether the next start() watches the window's title, so that stopPieces() can divide the
-        take where it changed. Only a take of one chosen window can be watched: recording
-        everything reads no titles, on purpose, and nor does a take with no window. */
-    void setSplitOnTitle(bool shouldSplit) noexcept { splitOnTitle = shouldSplit; }
+    /** The window whose title the next start() watches, so that stopPieces() can divide the take
+        where it changed, or null for a take that is not divided. It has to be the one start() is
+        given, tagged when it was picked. Recording everything reads no titles, on purpose. */
+    void setSplitWindow(std::shared_ptr<const WindowTag> picked) noexcept { splitWindow = std::move(picked); }
 
     /** Looks at the title. Call it on the message thread, from a timer, while recording; it
         decides for itself how often to really look. */
@@ -112,7 +111,7 @@ public:
 
     /**
      * stop(), but one take for each thing the window showed, in order. With no title changes,
-     * or with setSplitOnTitle() off, that is the same one take stop() would have written.
+     * or with no setSplitWindow(), that is the same one take stop() would have written.
      *
      * Every piece is filed on its own: one that cannot be written says so in its own result and
      * does not stop the others. Never empty. The picture is not divided yet, so there is no
@@ -222,8 +221,8 @@ private:
 
     //==========================================================================
     // Splitting on the title. Message thread only, except where it says otherwise.
-    bool splitOnTitle = false;
-    std::unique_ptr<WindowLifetime> watched;    // set only while a take is being watched
+    std::shared_ptr<const WindowTag> splitWindow; // for the next take
+    std::shared_ptr<const WindowTag> watched;     // set only while a take is being watched
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
@@ -231,12 +230,17 @@ private:
     /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
         that fill it in, so one that answers after its take is over writes to that take's and not to
         the next one's. */
-    std::shared_ptr<HeldReadings<PinnedReading>> readings;
+    struct Readings
+    {
+        juce::CriticalSection lock;
+        std::map<int, PinnedReading> found;
+    };
+    std::shared_ptr<Readings> readings;
 
     /** Asks for the address and picture of what the window shows now, under `title`. */
     void _readWindow(int index, const juce::String& title);
 
-    /** Puts what is certain about piece `index` into `about` and `picture`. */
+    /** Puts what was read for piece `index` into `about` and `picture`. */
     void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
 
     /** One for each take that is watched. A window that never answers then costs its own take the

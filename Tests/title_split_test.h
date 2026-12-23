@@ -9,9 +9,9 @@
 #include <cmath>
 #include <iostream>
 #include <random>
+#include <tuple>
 #include <vector>
 
-#include "Sampler/HeldReadings.h"
 #include "Sampler/NewestJob.h"
 #include "Sampler/TakeAudio.h"
 #include "Sampler/TakeFiler.h"
@@ -371,6 +371,64 @@ inline bool title_split_test()
     }
 
     //==========================================================================
+    // No sound is lost. Whatever was recorded, everything outside the stretches that are filed is
+    // silence, and no stretch is filed twice.
+    {
+        std::mt19937 random(11);
+        const auto pick = [&](int count) { return (int) (random() % (unsigned) count); };
+        const float levels[] = { 0.0f, silenceFloor * 0.99f, silenceFloor * 1.5f, 0.0005f, 1.0f };
+        const char* names[] = { "a", "b", "c", "Paused" };
+        auto divided = 0, sound = 0, lost = 0, twice = 0;
+
+        for (int round = 0; round < 300; ++round)
+        {
+            std::vector<std::pair<double, float>> stretches;
+            std::vector<TitleMark> marks;
+            juce::StringArray titles { "a" };
+            double at = 0.0;
+
+            for (int i = 0, count = 2 + pick(5); i < count; ++i)
+            {
+                stretches.push_back({ 0.5 + pick(24) * 0.5, levels[pick(5)] });
+                at += stretches.back().first;
+
+                // Near the change in the sound, on either side of it, as real titles are.
+                if (i + 1 < count && pick(4) != 0)
+                {
+                    const auto when = juce::jmax(marks.empty() ? 0.0 : marks.back().atSeconds, at + (pick(5) - 2) * 0.6);
+                    marks.push_back({ when, names[pick(4)] });
+                    titles.add(marks.back().title);
+                }
+            }
+
+            if (marks.empty())
+                continue;
+
+            const auto audio = makeTake(stretches);
+            const auto heard = [&](std::int64_t from, std::int64_t to) { return from < to && audio.peak(from, to) >= silenceFloor; };
+            const auto pieces = planPieces(audio, marks, titles, rate);
+            std::int64_t done = 0;
+
+            for (const auto& piece : pieces)
+            {
+                const auto kept = trimmed(audio, piece.from, piece.to, rate, Trim::silenceOnly);
+                twice += piece.from + kept.startSample < done;
+                lost += heard(done, piece.from + kept.startSample);
+                done = piece.from + kept.endSample;
+            }
+
+            lost += heard(done, audio.frames());
+            divided += pieces.size() > 1;
+            sound += heard(0, audio.frames());
+        }
+
+        check(divided > 100 && sound > 200, "enough of the recordings made up had sound and were divided, "
+                                                + std::to_string(divided) + " of " + std::to_string(sound));
+        check(lost == 0, "no sound is left out of the files, " + std::to_string(lost) + " times");
+        check(twice == 0, "and none is in two of them");
+    }
+
+    //==========================================================================
     // Filing.
     const auto root = juce::File::createTempFile("quarry-title-split");
     root.deleteFile();
@@ -433,6 +491,58 @@ inline bool title_split_test()
 
         const auto again = fileTake(audio, from, audio.frames(), rate, about, {}, root);
         check(again.ok && again.audioFile != filed.audioFile, "the same name twice does not overwrite");
+    }
+
+    // A quiet track between loud ones, one long enough for a file of its own and one that is not, and
+    // one at the end, which leaves a single piece. Put back together from the files, frame by frame.
+    for (const auto& [quiet, after, wanted] : std::vector<std::tuple<double, double, size_t>> { { 10, 12, 3 }, { 4, 12, 2 }, { 4, 0, 1 } })
+    {
+        const auto what = " (" + std::to_string((int) quiet) + " s, then " + std::to_string((int) after) + " s)";
+        std::vector<std::pair<double, float>> stretches { { 12, 1.0f }, { quiet, 0.0005f } };
+        std::vector<TitleMark> marks { { 12, "b" } };
+        juce::StringArray titles { "a", "b" };
+
+        if (after > 0.0)
+        {
+            stretches.push_back({ after, 0.5f });
+            marks.push_back({ 12 + quiet, "c" });
+            titles.add("c");
+        }
+
+        const auto audio = makeTake(stretches);
+        const auto pieces = planPieces(audio, marks, titles, rate);
+        check(pieces.size() == wanted, "a quiet track makes the files it should" + what);
+
+        std::vector<float> was, is;
+        audio.forEachRun(0, audio.frames(), [&](const float* const* run, int count)
+        {
+            was.insert(was.end(), run[0], run[0] + count);
+            return true;
+        });
+
+        for (const auto& piece : pieces)
+        {
+            const auto filed = fileTake(audio, piece.from, piece.to, rate, describe("quiet"), {}, root, nullptr, Trim::silenceOnly);
+            const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(filed.audioFile));
+            check(filed.ok && reader != nullptr, "and they are filed" + what);
+
+            if (reader == nullptr)
+                continue;
+
+            juce::AudioBuffer<float> back(2, (int) reader->lengthInSamples);
+            reader->read(&back, 0, back.getNumSamples(), 0, true, true);
+            is.insert(is.end(), back.getReadPointer(0), back.getReadPointer(0) + back.getNumSamples());
+        }
+
+        check(was == is, "with every frame of the recording, once" + what);
+    }
+    {
+        // Without a title change, what is far below the loudest is still left off the end.
+        const auto audio = makeTake({ { 12, 1.0f }, { 4, 0.0005f } });
+        const auto kept = trimmed(audio, 0, audio.frames(), rate, Trim::farBelowPeak);
+        const auto was = audio.trimBounds(0, audio.frames(), -60.0f, (int) (rate * 0.002));
+        check(kept.endSample == was.endSample && kept.startSample == was.startSample && kept.endSample < (std::int64_t) (12.1 * rate),
+              "a take that was not divided is trimmed as it always was");
     }
 
     //==========================================================================
@@ -575,44 +685,6 @@ inline bool title_split_test()
             quick.post([] {});
         }
         check(abandoned == 0, "one that answers, or was never asked, is not left behind");
-    }
-
-    //==========================================================================
-    // Only the window that was picked. A reading is made on one thread, and that the window has
-    // closed is heard on another, later.
-    {
-        HeldReadings<juce::String> held;
-        held.look(true);
-        held.keep(0, "first");
-        check(! held.find(0), "a reading does not count when it comes in");
-        held.look(true);
-        check(! held.find(0), "nor after one look, which may have been on its way already");
-        held.look(true);
-        check(held.find(0) == juce::String("first"), "but after two that found the window open");
-
-        // The window closes, its handle goes to another with the same title, and the job reads that.
-        held.keep(1, "somebody else's");
-        held.look(true);
-        held.look(false);
-        check(! held.find(1), "one read just before the closing was heard of is dropped");
-        held.look(true);
-        held.look(true);
-        held.keep(2, "later still");
-        held.look(true);
-        held.look(true);
-        check(! held.find(1) && ! held.find(2), "and nothing is taken in after it, however open that handle looks");
-        check(held.find(0) == juce::String("first"), "what was certain before stays");
-    }
-    {
-        HeldReadings<juce::String> held;
-        held.keep(1, "a");
-        held.look(true);
-        check(! held.find(1), "a take that ends too soon goes without");
-        held.keep(1, "b");
-        held.look(true);
-        check(! held.find(1), "a new reading waits its own two looks");
-        held.look(true);
-        check(held.find(1) == juce::String("b"), "and then counts");
     }
 
     if (failures == 0)

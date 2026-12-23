@@ -126,6 +126,16 @@ struct PeakFinder
     }
 };
 
+/**
+ * Below this a sample is silence: half the smallest step 16 bits can hold.
+ *
+ * The one definition for a recording that is divided. What is not filed at all and what is trimmed
+ * off a piece are both judged by it, so any sample that reaches it is in one of the files. Two
+ * definitions could not promise that: whatever fell between them would be kept by the first and
+ * thrown away by the second.
+ */
+constexpr float silenceFloor = 1.0f / 65536.0f;
+
 /** The second half of findTrimBounds(): shown the same samples again, in order, once the loudest
     of them is known. In runs, so that a long take can be read where it lies. */
 class TrimFinder
@@ -134,6 +144,14 @@ public:
     TrimFinder(float loudestSample, float thresholdDb) noexcept
         : silent(loudestSample <= 0.0f), threshold(loudestSample * std::pow(10.0f, thresholdDb / 20.0f))
     {
+    }
+
+    /** Finds everything that is not silence, however loud the rest of it is. */
+    static TrimFinder forAnySound() noexcept
+    {
+        TrimFinder finder(1.0f, 0.0f);
+        finder.threshold = silenceFloor;
+        return finder;
     }
 
     void add(const float* const* channels, int numChannels, int numSamples) noexcept

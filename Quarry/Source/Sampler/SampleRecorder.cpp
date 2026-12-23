@@ -73,16 +73,16 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
     // changed its mind would divide the take by something nobody was recording. A take that is to
     // be divided never guesses, not for its first piece either.
-    if (splitOnTitle && windowHandle != 0)
+    if (splitWindow != nullptr && splitWindow->window().isSet())
     {
-        auto life = std::make_unique<WindowLifetime>(windowHandle);
+        jassert(splitWindow->window().handle == windowHandle);
 
-        if (const auto title = titleOfPinned(life->window()); title.isNotEmpty())
+        if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
         {
             pending.source.windowTitle = title;
-            watched = std::move(life);
+            watched = splitWindow;
             titleWatch.emplace(source.processName, title);
-            readings = std::make_shared<HeldReadings<PinnedReading>>();
+            readings = std::make_shared<Readings>();
             reader = std::make_unique<NewestJob>(keepThisModuleLoaded, 0);
             _readWindow(0, title);
         }
@@ -362,17 +362,16 @@ void SampleRecorder::watchTitle()
 
     lastLookMs = now;
 
-    const auto open = isStillOpen(watched->window());
-    readings->look(open);
+    const auto title = titleOfPinned(watched->window());
 
     // For good. Whatever has its handle next is nobody's choice.
-    if (! open)
+    if (! isStillOpen(watched->window()))
     {
         titleWatch.reset();
         return;
     }
 
-    const auto mark = titleWatch->see(titleOfPinned(watched->window()), recordedSeconds());
+    const auto mark = titleWatch->see(title, recordedSeconds());
 
     if (! mark)
         return;
@@ -399,7 +398,8 @@ void SampleRecorder::_readWindow(int index, const juce::String& title)
         if (SUCCEEDED(com))
             CoUninitialize();
 
-        into->keep(index, std::move(reading));
+        const juce::ScopedLock lock(into->lock);
+        into->found[index] = std::move(reading);
     });
 }
 
@@ -409,9 +409,11 @@ void SampleRecorder::_describe(int index, SampleMetadata& about, juce::Image& pi
     if (readings == nullptr)
         return;
 
-    const auto found = readings->find(index);
-    about.source.url = found ? found->url : juce::String();
-    picture = found ? found->image : juce::Image();
+    const juce::ScopedLock lock(readings->lock);
+    const auto found = readings->found.find(index);
+    const auto reading = found != readings->found.end() ? found->second : PinnedReading();
+    about.source.url = reading.url;
+    picture = reading.image;
 }
 
 //==============================================================================
@@ -499,6 +501,10 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
 
     const auto pieces = planPieces(audio, marks, titles, rate);
 
+    // By whether the title changed, and not by how many pieces came of it: a quiet track that was
+    // too short for a file is at the end of the only piece there is.
+    const auto trim = marks.empty() ? Trim::farBelowPeak : Trim::silenceOnly;
+
     const auto recordingId = juce::Uuid().toDashedString();
     std::vector<Written> filed;
 
@@ -523,7 +529,7 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
             about.split.endSec = (double) piece.to / rate;
         }
 
-        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, picture, root));
+        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, picture, root, nullptr, trim));
     }
 
     reset();

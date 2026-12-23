@@ -543,22 +543,25 @@ Known limits:
 
 **Engine only: nothing in the app turns it on yet.** The design is `docs/design/title-split.md`.
 
-With `SampleRecorder::setSplitOnTitle(true)`, the page's timer calls `watchTitle()` while a
-picked window is recorded, and `stopPieces()` files one take for each thing it showed.
+With `SampleRecorder::setSplitWindow()` given the picked window's `WindowTag`, the page's timer
+calls `watchTitle()` while that window is recorded, and `stopPieces()` files one take for each thing it showed.
 
 - `Sampler/TitleSplit.h` decides: `TitleWatch` turns titles into marks, `planPieces` turns marks
   into pieces. No clock and no Windows, tested in `Tests/title_split_test.h`.
 - `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
   `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
-- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its address and screenshot. It
-  never falls back to another window, unlike `identifySource`, and that goes for the first piece
-  too. `WindowLifetime` listens for the window closing, because Windows can give its handle to
-  another window of the same process.
-- Windows says that late, so a reading made on another thread can be of the wrong window with
-  nothing to show for it. `HeldReadings` keeps each one back until two later looks have found the
-  window still open, with the message loop in between, and drops what it holds if one finds it gone.
-  A piece that ends within about half a second of its reading goes without an address and
-  screenshot. Its title does not depend on this.
+- One definition of silence (`silenceFloor`, half a 16-bit step) decides both what is not filed and
+  what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
+  one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
+  The cost is that faint noise at the edge of a piece stays in it.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its title, address and screenshot.
+  It never falls back to another window, unlike `identifySource`, and that goes for the first piece
+  too.
+- Windows gives a closed window's handle to another, even of the same process with the same title.
+  So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
+  and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
+  there. The tag is put on once, when the window is picked, and never again. A window that refuses
+  it, as one running as administrator does, is recorded without being divided.
 - `NewestJob` asks for them on a thread nobody waits for. An application can answer that it is
   there and then hang, so a job still running when its take ends is left behind to end by itself,
   after a second's grace when the recorder closes. Each take has its own, so one that hangs costs
@@ -568,6 +571,8 @@ picked window is recorded, and `stopPieces()` files one take for each thing it s
   number stays at 1.
 
 `SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
+`SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
+another, and checks that nothing of that one is read. It takes about half a minute.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.
 
 ---

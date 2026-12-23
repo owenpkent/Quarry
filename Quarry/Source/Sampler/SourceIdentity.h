@@ -3,9 +3,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
 
-#include <atomic>
 #include <functional>
-#include <memory>
+#include <string>
 #include <vector>
 
 //
@@ -137,48 +136,50 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
  * asked about has closed. That is right when a take starts and somebody has just clicked.
  * During a recording it is not: the window may be long gone, and what the guess lands on is
  * something nobody chose, whose address and picture would end up in the recording. What takes
- * one of these never guesses. If the window has closed, or its handle now belongs to another
- * process, the answer is nothing.
+ * one of these never guesses. If the window has closed, the answer is nothing.
  *
  * Windows gives a closed window's handle out again, and it can go to another window of the same
- * process, which no look at the handle can tell apart. `ended` is what does, when the window is
- * pinned by a WindowLifetime.
+ * process, title and all. So the window carries a tag, put there by a WindowTag. Windows takes that
+ * away with the window it is on, and a new one starts with none. If the tag is there after
+ * something was read through the handle, the handle meant the same window all along.
  */
 struct PinnedWindow
 {
     juce::uint64 handle = 0;
-    juce::uint32 ownerProcessId = 0;
-    std::shared_ptr<std::atomic<bool>> ended; // true for good once it has closed
+    std::wstring tag;            // the name of a property on the window, used once
+    juce::int64 tagValue = 0;
 
     bool isSet() const noexcept { return handle != 0; }
 };
 
-/** Not set if there is no such window. */
-PinnedWindow pinWindow(juce::uint64 windowHandle);
-
 /**
- * Pins a window and listens for it closing, so that nothing is ever read through its handle
- * once that has been given to another.
+ * Puts a tag on a window, so that it can be told from any other for as long as this lives.
  *
- * Make it and destroy it on one thread that pumps messages, since that is where Windows says a
- * window has gone. window() is not set if there is no such window, or if Windows will not say.
+ * Make it when the window is picked, and keep it until another is. It is put on once and never
+ * again: made later, or made afresh, it could go on whatever window has the handle by then. Whoever
+ * makes it from a list should ask titleOfPinned() whether it is still the window the list showed.
+ *
+ * window() is not set if there is no such window, or if it will not take a tag, as with an
+ * application running as administrator. Such a window's recording cannot be divided.
+ *
+ * The tag is a number under a name no other program looks for. If this process dies it stays, and
+ * goes with the window.
  */
-class WindowLifetime
+class WindowTag
 {
 public:
-    explicit WindowLifetime(juce::uint64 windowHandle);
-    ~WindowLifetime();
+    explicit WindowTag(juce::uint64 windowHandle);
+    ~WindowTag();
 
     const PinnedWindow& window() const noexcept { return pinned; }
 
 private:
     PinnedWindow pinned;
-    void* hook = nullptr;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WindowLifetime)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WindowTag)
 };
 
-/** Whether it is still open, as far as this thread has heard. */
+/** Whether it is still open. Once it is not, it never is again. */
 bool isStillOpen(const PinnedWindow& window);
 
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
@@ -199,9 +200,6 @@ struct PinnedReading
  * May take a while, since it waits on the other application, and there is no limit to that: a
  * window can answer that it is there and then hang. Call it on a thread that has COM and that
  * nobody waits for. A window that is not responding is skipped.
- *
- * What comes back can still be of another window that was given a closed one's handle a moment
- * ago. HeldReadings is what settles that.
  */
 PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
 

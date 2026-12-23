@@ -613,94 +613,44 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
 }
 
 //==============================================================================
-/** The window itself, if it is still the one that was pinned. */
+/** The window itself, if it is still the one that was tagged. Asks Windows and not the window, so
+    one that hangs does not hold it up. */
 static HWND stillThere(const PinnedWindow& pinned)
 {
-    if (pinned.ended != nullptr && pinned.ended->load())
+    if (! pinned.isSet())
         return nullptr;
 
-    auto* window = asWindow(pinned.handle);
-
-    if (window == nullptr)
-        return nullptr;
-
-    DWORD owner = 0;
-    GetWindowThreadProcessId(window, &owner);
-    return owner == pinned.ownerProcessId ? window : nullptr;
+    auto* window = reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle);
+    return reinterpret_cast<juce::pointer_sized_int>(GetPropW(window, pinned.tag.c_str())) == (juce::pointer_sized_int) pinned.tagValue
+             ? window
+             : nullptr;
 }
 
-PinnedWindow pinWindow(juce::uint64 windowHandle)
+WindowTag::WindowTag(juce::uint64 windowHandle)
 {
     auto* window = asWindow(windowHandle);
 
     if (window == nullptr)
-        return {};
+        return;
 
-    DWORD owner = 0;
-    GetWindowThreadProcessId(window, &owner);
-    PinnedWindow pinned;
+    // A name of its own for every tag, so that no two can be taken for each other, whichever copy
+    // of Quarry they came from. Never zero, which is what a window without one answers.
+    const auto value = juce::Random::getSystemRandom().nextInt64() | 1;
+    const auto name = L"Quarry.Picked." + std::to_wstring(value);
+
+    if (SetPropW(window, name.c_str(), reinterpret_cast<HANDLE>((juce::pointer_sized_int) value)) == 0)
+        return;
+
     pinned.handle = windowHandle;
-    pinned.ownerProcessId = (juce::uint32) owner;
-    return pinned;
+    pinned.tag = name;
+    pinned.tagValue = value;
 }
 
-//==============================================================================
-namespace
+WindowTag::~WindowTag()
 {
-/** Who is listening through each hook. A hook's callback is given the hook and nothing else. It
-    comes on the thread that made the hook, so one list per thread needs no lock. */
-struct Listener { HWINEVENTHOOK hook; HWND window; std::shared_ptr<std::atomic<bool>> ended; };
-thread_local std::vector<Listener> listeners;
-
-void CALLBACK windowEnded(HWINEVENTHOOK hook, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD)
-{
-    if (object != OBJID_WINDOW || child != CHILDID_SELF)
-        return;
-
-    for (const auto& listener : listeners)
-        if (listener.hook == hook && listener.window == window)
-            listener.ended->store(true);
-}
-} // namespace
-
-WindowLifetime::WindowLifetime(juce::uint64 windowHandle)
-{
-    auto* window = asWindow(windowHandle);
-
-    if (window == nullptr)
-        return;
-
-    DWORD owner = 0;
-    const auto thread = GetWindowThreadProcessId(window, &owner);
-    auto* listening = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, nullptr, windowEnded, owner, thread,
-                                      WINEVENT_OUTOFCONTEXT);
-
-    if (listening == nullptr)
-        return;
-
-    hook = listening;
-    const auto ended = std::make_shared<std::atomic<bool>>(false);
-    listeners.push_back({ listening, window, ended });
-
-    // Pinned after listening began, so there is no moment in between for it to close unheard.
-    pinned = pinWindow(windowHandle);
-    pinned.ended = ended;
-}
-
-WindowLifetime::~WindowLifetime()
-{
-    if (hook == nullptr)
-        return;
-
-    auto* listening = static_cast<HWINEVENTHOOK>(hook);
-    UnhookWinEvent(listening);
-    listeners.erase(std::remove_if(listeners.begin(), listeners.end(),
-                                   [listening](const Listener& l) { return l.hook == listening; }),
-                    listeners.end());
-
-    // Nobody would hear of it closing from here on.
-    if (pinned.ended != nullptr)
-        pinned.ended->store(true);
+    // Another window that has the handle by now has nothing by this name, and loses nothing.
+    if (pinned.isSet())
+        RemovePropW(reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle), pinned.tag.c_str());
 }
 
 bool isStillOpen(const PinnedWindow& pinned)
@@ -717,7 +667,10 @@ void keepThisModuleLoaded()
 
 juce::String titleOfPinned(const PinnedWindow& pinned)
 {
-    return titleOf(stillThere(pinned));
+    const auto title = titleOf(stillThere(pinned));
+
+    // After reading, always: the handle can have gone to another window in between.
+    return isStillOpen(pinned) ? title : juce::String();
 }
 
 PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
@@ -738,7 +691,8 @@ PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(co
     reading.url = addressBarOf(window);
     reading.image = pictureOf(window);
 
-    if (stillThere(pinned) != window || ! stillShowing(titleOf(window)))
+    // The tag last. It answers for everything read above, the titles too.
+    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
         return {};
 
     return reading;

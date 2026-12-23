@@ -97,17 +97,22 @@ std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::in
     return juce::jmin(frames, readableFrames(file));
 }
 
+TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate, Trim trim)
+{
+    const auto padding = (int) (sampleRate * 0.002);
+    return trim == Trim::silenceOnly ? audio.soundBounds(from, to, padding) : audio.trimBounds(from, to, -60.0f, padding);
+}
+
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video)
+                   const CompanionVideo* video, Trim trim)
 {
     FiledTake result;
 
     // Trim to where the sound is. A capture with no sound keeps its whole range rather than
     // collapsing to nothing, and says so, because a zero length file downstream reads as a
     // bug rather than as an empty take.
-    const auto padding = (int) (sampleRate * 0.002);
-    const auto bounds = audio.trimBounds(from, to, -60.0f, padding);
+    const auto bounds = trimmed(audio, from, to, sampleRate, trim);
     const auto first = from + bounds.startSample;
     const auto last = from + bounds.endSample;
 

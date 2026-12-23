@@ -66,6 +66,17 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
  */
 std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::int64_t wanted, int channels);
 
+/** What is left off the ends of a take. */
+enum class Trim
+{
+    farBelowPeak, // whatever is 60 dB below the loudest of it: right for one thing, recorded alone
+    silenceOnly   // nothing that could be heard: for a recording whose title changed, where the
+                  // quiet end of a piece can be a track of its own that was too short for a file
+};
+
+/** The part of [from, to) that is filed, counted from `from`. */
+TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate, Trim trim);
+
 /**
  * Files [from, to) of a take under `libraryRoot`: trimmed, measured, named, then the wav, the
  * screenshot, the video and the sidecar, in that order, so the sidecar only ever names files
@@ -79,6 +90,6 @@ std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::in
  */
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video = nullptr);
+                   const CompanionVideo* video = nullptr, Trim trim = Trim::farBelowPeak);
 
 } // namespace quarry::sampler
