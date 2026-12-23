@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quarry library redesign, round 2</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Quarry's own colours (Lib/Components/UIDefines.h). */
+  :root {
+    --void: #0e0f12; --well: #101216; --panel: #22252b; --panel-bot: #1c1f24; --row-alt: #202328;
+    --control: #262a31; --border: #6e7381; --line: #2e333b; --main: #e9ecf0; --dim: #8a919c;
+    --accent: #35c4d7; --hot: #8fe8f2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--void); color: var(--main); font-family: Montserrat, "Segoe UI", sans-serif;
+         padding: 28px 32px 60px; }
+  h1 { font-size: 18px; font-weight: 600; margin-bottom: 4px; }
+  .intro { color: var(--dim); font-size: 13px; margin-bottom: 28px; max-width: 880px; line-height: 1.5; }
+  .option { margin-bottom: 44px; }
+  .label { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .label b { font-size: 22px; color: var(--accent); }
+  .label span { font-size: 15px; font-weight: 600; }
+  .label em { font-style: normal; color: var(--dim); font-size: 12px; }
+  .why { color: var(--dim); font-size: 12.5px; margin-top: 8px; max-width: 880px; line-height: 1.5; }
+  .why b { color: var(--main); font-weight: 600; }
+
+  /* The library pane at its size in the app. */
+  .pane { width: 875px; height: 430px; background: var(--panel); padding: 8px 10px; overflow: hidden;
+          display: flex; flex-direction: column; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex: none; }
+  .search { flex: 1; height: 28px; background: var(--panel-bot); color: var(--dim); font-size: 13px;
+            padding: 6px 9px; border: 1px solid #343941; }
+  .chip { height: 28px; padding: 0 11px; display: flex; align-items: center; font-size: 12px; font-weight: 600;
+          color: var(--dim); background: var(--control); border: 1px solid #3a4049; border-radius: 14px;
+          cursor: pointer; user-select: none; }
+  .chip:hover { color: var(--main); border-color: var(--border); }
+  .chip.on { background: var(--accent); color: var(--void); border-color: var(--accent); }
+  .sort { font-size: 12px; color: var(--dim); padding-left: 4px; white-space: nowrap; }
+  .sort b { color: var(--main); font-weight: 600; }
+  .body { flex: 1; display: flex; gap: 10px; min-height: 0; }
+  .list { flex: 1; overflow-y: auto; background: var(--panel-bot); min-width: 0; }
+  .list::-webkit-scrollbar { width: 8px; } .list::-webkit-scrollbar-thumb { background: #3a4049; }
+
+  /* Thumbnails: video takes get their picture (a placeholder here), sound-only takes a waveform tile. */
+  .thumb { flex: none; border-radius: 3px; position: relative; overflow: hidden; background: var(--well);
+           display: flex; align-items: center; justify-content: center; }
+  .thumb.vid::after { content: ""; position: absolute; inset: 0;
+                      background: linear-gradient(transparent 55%, rgba(0,0,0,.45)); }
+  .thumb .play { position: relative; z-index: 1; color: rgba(255,255,255,.85); font-size: 12px; }
+  .thumb svg { display: block; }
+
+  /* D: a header per video, thin take rows under it */
+  .grp { border-bottom: 1px solid var(--line); }
+  .ghead { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 10px; cursor: pointer; position: relative; }
+  .ghead:hover { background: #262a31; }
+  .ghead .thumb { width: 80px; height: 45px; }
+  .gtext { flex: 1; min-width: 0; }
+  .gtitle { font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical; overflow: hidden; }
+  .gmeta { font-size: 11.5px; color: var(--dim); margin-top: 3px; }
+  .gmeta .n { color: var(--accent); font-weight: 600; }
+  .gright { flex: none; display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 12px;
+            font-variant-numeric: tabular-nums; }
+  .chev { width: 14px; color: var(--dim); font-size: 11px; flex: none; text-align: center; }
+  .take { height: 28px; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 128px; font-size: 12px;
+          color: var(--dim); position: relative; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .take:hover { background: #262a31; color: var(--main); }
+  .take .w { width: 132px; flex: none; }
+  .take .wave { flex: 1; min-width: 0; }
+  .take .l { width: 48px; text-align: right; flex: none; }
+  .take .v { width: 40px; flex: none; font-size: 10px; font-weight: 600; letter-spacing: .06em; }
+  .sel { background: var(--control) !important; color: var(--main) !important; }
+  .sel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+
+  /* E: list plus detail */
+  .row { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 10px; position: relative;
+         cursor: pointer; }
+  .row:nth-child(even of .row) { background: var(--row-alt); }
+  .row:hover { background: #262a31; }
+  .row .thumb { width: 50px; height: 28px; }
+  .rtext { flex: 1; min-width: 0; }
+  .rtitle { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rmeta { font-size: 11px; color: var(--dim); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .rlen { font-size: 12px; color: var(--dim); width: 44px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  .dayh { height: 26px; display: flex; align-items: flex-end; padding: 0 10px 5px; font-size: 10.5px; font-weight: 600;
+          letter-spacing: .07em; color: var(--dim); background: var(--panel); position: sticky; top: 0; z-index: 2;
+          border-bottom: 1px solid var(--line); }
+  .detail { width: 330px; flex: none; background: var(--panel-bot); padding: 12px; display: flex; flex-direction: column;
+            gap: 9px; overflow: hidden; }
+  .detail .thumb { width: 306px; height: 120px; }
+  .detail .thumb .play { font-size: 26px; }
+  .dtitle { font-size: 14px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical; overflow: hidden; }
+  .dmeta { font-size: 12px; color: var(--dim); line-height: 1.5; font-variant-numeric: tabular-nums; }
+  .dmeta b { color: var(--main); font-weight: 600; }
+  .dwave { background: var(--well); padding: 6px; border-radius: 3px; }
+  .acts { display: flex; gap: 6px; margin-top: auto; }
+  .btn { flex: 1; height: 28px; display: flex; align-items: center; justify-content: center; font-size: 11px;
+         font-weight: 600; letter-spacing: .05em; border: 1px solid var(--border); background: var(--control);
+         color: var(--main); border-radius: 3px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--void); }
+  .btn.quiet { color: var(--dim); border-color: #3a4049; }
+  .more { font-size: 11.5px; color: var(--dim); }
+  .more span { color: var(--accent); }
+
+  /* G and H: a navigation panel on the left */
+  .nav { width: 176px; flex: none; background: var(--panel-bot); overflow-y: auto; padding: 4px 0 8px; }
+  .nav::-webkit-scrollbar { width: 6px; } .nav::-webkit-scrollbar-thumb { background: #3a4049; }
+  .nh { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; color: var(--dim); padding: 10px 12px 4px; }
+  .ni { height: 25px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; font-size: 12.5px;
+        cursor: pointer; position: relative; color: var(--main); }
+  .ni:hover { background: #262a31; }
+  .ni .nt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ni .nc { color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .ni.sel .nc { color: var(--hot); }
+  .col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .detail.narrow { width: 250px; padding: 10px; gap: 8px; }
+  .detail.narrow .dtitle { font-size: 13px; }
+  .narrow .acts { flex-wrap: wrap; }
+  .narrow .btn { flex: 1 1 45%; }
+</style>
+</head>
+<body>
+<h1>Quarry library, round 2</h1>
+<p class="intro">These follow what the research found in sample and capture browsers (Sononym, ADSR Sample Manager,
+Voice Memos, foobar2000, the Game Bar gallery). Your 30 real takes, at the library pane's size, in Quarry's colours.
+Thumbnails and waveforms are placeholders here (only 2 of your takes have video); the app would draw the real ones.
+Everything is clickable: rows select, video headers fold, chips and the navigation panel filter. G and H, at the top, add the separate navigation panel you asked for; D, E and F are the earlier round.</p>
+
+<div class="option">
+  <div class="label"><b>G</b><span>Navigation panel, list, picked take</span><em>three panels, recommended</em></div>
+  <div class="pane"><div class="body"><div class="nav" id="gnav"></div><div class="col">
+    <div class="bar"><div class="search">search captures</div><span class="sort">Sort <b>Newest</b> &#9662;</span></div>
+    <div class="body"><div class="list" id="g"></div><div class="detail narrow" id="gdetail"></div></div></div></div></div>
+  <p class="why">The left panel is only for getting around: everything, today, this week, takes with video, each month,
+  each site, and the videos you recorded most. Click one and the list shows just those, split by day. The picked take
+  fills the right. <b>Navigation, list and take each have their own place.</b> The cost: the list is the narrowest here.</p>
+</div>
+
+<div class="option">
+  <div class="label"><b>H</b><span>Navigation panel, videos grouped</span><em>two panels</em></div>
+  <div class="pane"><div class="body"><div class="nav" id="hnav"></div><div class="col">
+    <div class="bar"><div class="search">search captures</div><span class="sort">Sort <b>Newest</b> &#9662;</span></div>
+    <div class="body"><div class="list" id="h"></div></div></div></div></div>
+  <p class="why">The same left panel, with option D's grouped videos beside it. No detail pane, so the list is wide and
+  every take keeps its waveform; the actions stay in the footer as now. <b>Wider list, no big preview.</b></p>
+</div>
+
+<div class="option">
+  <div class="label"><b>D</b><span>A header per video, takes underneath</span><em>the foobar2000 pattern</em></div>
+  <div class="pane">
+    <div class="bar"><div class="search">search captures</div>
+      <span class="chip on" data-f="all">All</span><span class="chip" data-f="video">Video</span><span class="chip" data-f="today">Today</span>
+      <span class="sort">Sort <b>Newest</b> &#9662;</span></div>
+    <div class="body"><div class="list" id="d"></div></div>
+  </div>
+  <p class="why">Each video you recorded is one block: its picture, its full title on up to two lines, and how many takes.
+  The takes sit underneath as thin rows with their own waveform, so three "Minimal house" takes are told apart by shape
+  and length, not by name. A video recorded once is a single block with no extra row. <b>Most to scan, fewest repeats.</b></p>
+</div>
+
+<div class="option">
+  <div class="label"><b>E</b><span>List on the left, the picked take on the right</span><em>the Voice Memos and Sononym pattern</em></div>
+  <div class="pane">
+    <div class="bar"><div class="search">search captures</div>
+      <span class="chip on" data-f="all">All</span><span class="chip" data-f="video">Video</span><span class="chip" data-f="today">Today</span>
+      <span class="sort">Sort <b>Newest</b> &#9662;</span></div>
+    <div class="body"><div class="list" id="e"></div><div class="detail" id="edetail"></div></div>
+  </div>
+  <p class="why">The list stays small and calm: picture, title, date and length, split by day. The take you click fills
+  the right side with its picture, its whole title, a big waveform and the actions (play, transcribe, show in folder,
+  delete), so the footer buttons move next to the thing they act on. <b>Calmest list, biggest preview.</b></p>
+</div>
+
+<div class="option">
+  <div class="label"><b>F</b><span>D and E together</span><em>recommended</em></div>
+  <div class="pane">
+    <div class="bar"><div class="search">search captures</div>
+      <span class="chip on" data-f="all">All</span><span class="chip" data-f="video">Video</span><span class="chip" data-f="today">Today</span>
+      <span class="sort">Sort <b>Newest</b> &#9662;</span></div>
+    <div class="body"><div class="list" id="f"></div><div class="detail" id="fdetail"></div></div>
+  </div>
+  <p class="why">Videos grouped as in D, the picked take shown large as in E. The group rows drop their waveforms because
+  the detail pane has the big one. <b>Repeats collapse and the actions sit next to the take.</b> The cost: the list is
+  narrower, so long titles wrap sooner.</p>
+</div>
+
+<script>
+const takes = [["2026-12-21T21:15", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 12.4, 1], ["2026-12-21T21:11", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 14.8, 0], ["2026-12-21T21:08", "[Minimal house] - Marlow Quay, Studio Session | \"Slow Tide\" | (Harbour Rooms)", "YouTube", 202.4, 1], ["2026-12-21T21:05", "KTS014 - Halden | Kiln Tape Sessions", "YouTube", 8.0, 0], ["2026-12-21T20:53", "Bluebird", "YouTube", 18.2, 1], ["2026-12-20T20:11", "Chrome", "Chrome", 12.2, 0], ["2026-12-04T11:54", "Long way round", "YouTube", 2427.8, 0], ["2026-12-02T17:03", "LANTERN | Medieval Tavern Version | Folk Cover", "YouTube", 115.5, 0], ["2026-11-21T17:57", "\"Menu Theme\" - Console (Piano Cover)", "YouTube", 11.5, 0], ["2026-11-21T16:28", "Glass Harbour - Lighthouse - Piano Cover", "YouTube", 46.5, 0], ["2026-11-21T16:25", "Glass Harbour - Lighthouse | Piano cover by Mirela", "YouTube", 23.8, 0], ["2026-11-21T13:12", "18+ / Wren", "YouTube", 92.4, 0], ["2026-11-21T13:01", "18+ / Demo", "YouTube", 14.8, 0], ["2026-11-21T13:00", "18+ / Demo", "YouTube", 20.1, 0], ["2026-11-21T12:54", "Old lecture: Things are going to get stranger and STRANGER", "YouTube", 206.5, 0], ["2026-11-21T12:36", "Copperhead Live - House", "YouTube", 10.4, 0], ["2026-11-21T12:10", "18+ Dusk [Fieldnote]", "YouTube", 10.4, 0], ["2026-10-15T17:26", "Winter Harbour Song", "YouTube", 387.3, 0], ["2026-10-15T17:20", "Sable Finch - Halo (Prod.  J Marsh)", "YouTube", 142.4, 0], ["2026-08-27T21:46", "nocturne by a friend, interpreted by me.", "YouTube", 125.1, 0], ["2026-08-17T21:20", "Paper Lanterns - Moon | Piano Cover", "YouTube", 76.0, 0], ["2026-08-16T18:06", "Winter Jazz Piano for You", "YouTube", 14.7, 0], ["2026-08-16T17:59", "the end of autumn", "YouTube", 20.7, 0], ["2026-08-16T15:47", "the end of autumn", "YouTube", 61.9, 0], ["2026-08-16T14:42", "Chrome", "Chrome", 2.9, 0], ["2026-08-16T14:42", "spring rain", "YouTube", 3.0, 0], ["2026-08-16T14:28", "silence", "YouTube", 4.0, 0], ["2026-08-16T14:23", "silence", "YouTube", 4.0, 0], ["2026-08-16T14:19", "silence", "YouTube", 5.0, 0], ["2026-08-16T14:17", "silence", "YouTube", 8.0, 0]];
+
+const today = "2026-12-21", yesterday = "2026-12-20";
+const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const wdays = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const len = s => { const m = Math.floor(s / 60), r = Math.round(s - m * 60); return m + ":" + String(r).padStart(2, "0"); };
+const time = at => at.slice(11, 16);
+const when = at => {
+  const d = at.slice(0, 10);
+  if (d === today) return "Today " + time(at);
+  if (d === yesterday) return "Yesterday " + time(at);
+  const dt = new Date(d + "T12:00");
+  return dt.getDate() + " " + months[dt.getMonth()] + " " + time(at);
+};
+const dayName = d => {
+  if (d === today) return "TODAY";
+  if (d === yesterday) return "YESTERDAY";
+  const dt = new Date(d + "T12:00");
+  return (wdays[dt.getDay()] + " " + dt.getDate() + " " + months[dt.getMonth()]).toUpperCase();
+};
+
+// Placeholder pictures and waveforms, seeded from the take so they stay put.
+const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+const rng = seed => () => (seed = Math.imul(seed ^ (seed >>> 15), 2246822507) >>> 0, (seed & 0xffff) / 0xffff);
+const wave = (t, w, h, color = "#35c4d7") => {
+  const r = rng(hash(t[0] + t[1])), n = Math.floor(w / 3);
+  let bars = "", env = 0.5;
+  for (let i = 0; i < n; i++) {
+    env = Math.min(1, Math.max(0.12, env + (r() - 0.5) * 0.35));
+    const a = Math.max(1, env * (0.55 + r() * 0.45) * h);
+    bars += `<rect x="${i * 3}" y="${(h - a) / 2}" width="2" height="${a}"/>`;
+  }
+  return `<svg width="${w}" height="${h}" fill="${color}" opacity=".8">${bars}</svg>`;
+};
+const thumb = (t, w, h) => {
+  if (t[4]) {
+    const hue = hash(t[1]) % 360;
+    return `<div class="thumb vid" style="width:${w}px;height:${h}px;background:linear-gradient(135deg,hsl(${hue} 35% 30%),hsl(${(hue + 50) % 360} 30% 16%))"><span class="play">&#9654;</span></div>`;
+  }
+  return `<div class="thumb" style="width:${w}px;height:${h}px">${wave(t, w - 8, h - 12, "#5a616c")}</div>`;
+};
+
+// Filters and selection, shared by all three panes.
+const state = {}; ["d", "e", "f", "g", "h"].forEach(id => state[id] = { f: "all", sel: takes[0] });
+const open = { d: new Set([takes[0][1]]), f: new Set([takes[0][1]]), h: new Set([takes[0][1]]) };
+const pass = (t, f) => f === "all" || (f === "video" && t[4]) || (f === "today" && t[0].startsWith(today))
+  || (f === "week" && t[0] >= "2026-12-15") || (f.startsWith("m:") && t[0].startsWith(f.slice(2)))
+  || (f.startsWith("s:") && t[2] === f.slice(2)) || (f.startsWith("t:") && t[1] === takes[+f.slice(2)][1]);
+const groupsOf = list => {
+  const g = [];
+  list.forEach(t => { const x = g.find(y => y.title === t[1]); if (x) x.items.push(t); else g.push({ title: t[1], items: [t] }); });
+  return g;
+};
+
+const drawGroups = (id, withWave) => {
+  const s = state[id], list = takes.filter(t => pass(t, s.f));
+  let h = "";
+  groupsOf(list).forEach(g => {
+    const first = g.items[0], many = g.items.length > 1;
+    const pickThumb = g.items.find(t => t[4]) || first;
+    const selHere = !many && s.sel === first;
+    h += `<div class="grp"><div class="ghead${selHere ? " sel" : ""}" data-g="${takes.indexOf(first)}" data-k="${takes.indexOf(first)}">` +
+         thumb(pickThumb, withWave ? 80 : 64, withWave ? 45 : 36) +
+         `<div class="gtext"><div class="gtitle">${esc(g.title)}</div><div class="gmeta">${first[2]} &middot; ` +
+         (many ? `<span class="n">${g.items.length} takes</span> &middot; last ${when(first[0])}` : `${when(first[0])}${first[4] ? " &middot; video" : ""}`) +
+         `</div></div><div class="gright">` +
+         (many ? `<span class="chev">${open[id].has(g.title) ? "&#9662;" : "&#9656;"}</span>` : `<span>${len(first[3])}</span>`) +
+         `</div></div>`;
+    if (many && open[id].has(g.title))
+      g.items.forEach(t => {
+        h += `<div class="take${s.sel === t ? " sel" : ""}" data-k="${takes.indexOf(t)}"${withWave ? "" : ' style="padding-left:86px"'}><span class="w">${when(t[0])}</span>` +
+             (withWave ? `<span class="wave">${wave(t, 260, 16)}</span>` : `<span class="wave"></span>`) +
+             `<span class="v">${t[4] ? "VIDEO" : ""}</span><span class="l">${len(t[3])}</span></div>`;
+      });
+    h += `</div>`;
+  });
+  document.getElementById(id).innerHTML = h || `<div class="more" style="padding:14px">No takes match.</div>`;
+};
+
+const drawRows = id => {
+  const s = state[id], list = takes.filter(t => pass(t, s.f));
+  let h = "", last = "";
+  list.forEach(t => {
+    const d = t[0].slice(0, 10);
+    if (d !== last) { h += `<div class="dayh">${dayName(d)}</div>`; last = d; }
+    h += `<div class="row${s.sel === t ? " sel" : ""}" data-k="${takes.indexOf(t)}">${thumb(t, 50, 28)}` +
+         `<div class="rtext"><div class="rtitle">${esc(t[1])}</div><div class="rmeta">${time(t[0])} &middot; ${t[2]}${t[4] ? " &middot; video" : ""}</div></div>` +
+         `<span class="rlen">${len(t[3])}</span></div>`;
+  });
+  document.getElementById(id).innerHTML = h;
+};
+
+const drawDetail = id => {
+  const t = state[id].sel, same = takes.filter(x => x[1] === t[1]).length;
+  const el = document.getElementById(id + "detail"), narrow = el.classList.contains("narrow");
+  el.innerHTML =
+    thumb(t, narrow ? 230 : 306, narrow ? 96 : 120) +
+    `<div class="dtitle">${esc(t[1])}</div>` +
+    `<div class="dmeta"><b>${len(t[3])}</b> &middot; ${when(t[0])} &middot; ${t[2]}${t[4] ? " &middot; with video" : " &middot; sound only"}` +
+    (same > 1 ? `<br><span class="more">One of <span>${same} takes</span> of this video</span>` : "") + `</div>` +
+    `<div class="dwave">${wave(t, narrow ? 218 : 294, 40)}</div>` +
+    `<div class="acts"><span class="btn primary">&#9654; PLAY</span><span class="btn">TRANSCRIBE</span><span class="btn quiet">FOLDER</span><span class="btn quiet">DELETE</span></div>`;
+};
+
+const redraw = id => {
+  if (id === "d") drawGroups("d", true);
+  if (id === "e") { drawRows("e"); drawDetail("e"); }
+  if (id === "f") { drawGroups("f", false); drawDetail("f"); }
+  if (id === "g") { drawNav("g"); drawRows("g"); drawDetail("g"); }
+  if (id === "h") { drawNav("h"); drawGroups("h", true); }
+};
+
+const drawNav = id => {
+  const f = state[id].f, n = test => takes.filter(t => pass(t, test)).length;
+  const item = (key, text) => `<div class="ni${f === key ? " sel" : ""}" data-f="${key}"><span class="nt">${text}</span><span class="nc">${n(key)}</span></div>`;
+  let h = `<div class="nh">LIBRARY</div>` + item("all", "All takes") + item("today", "Today") + item("week", "This week") + item("video", "With video");
+  h += `<div class="nh">MONTHS</div>`;
+  [...new Set(takes.map(t => t[0].slice(0, 7)))].forEach(m => h += item("m:" + m, months[+m.slice(5) - 1] + " " + m.slice(0, 4)));
+  h += `<div class="nh">SITES</div>`;
+  [...new Set(takes.map(t => t[2]))].forEach(site => h += item("s:" + site, site));
+  h += `<div class="nh">RECORDED MOST</div>`;
+  groupsOf(takes).filter(g => g.items.length > 1).sort((a, b) => b.items.length - a.items.length)
+    .forEach(g => h += item("t:" + takes.indexOf(g.items[0]), esc(g.title)));
+  const nav = document.getElementById(id + "nav");
+  nav.innerHTML = h;
+  nav.querySelectorAll(".ni").forEach(x => x.onclick = () => {
+    state[id].f = x.dataset.f;
+    const first = takes.find(t => pass(t, state[id].f));
+    if (first && !pass(state[id].sel, state[id].f)) state[id].sel = first;
+    if (open[id] && first) open[id].add(first[1]);
+    document.getElementById(id).scrollTop = 0; redraw(id);
+  });
+};
+
+["d", "e", "f", "g", "h"].forEach(id => {
+  const list = document.getElementById(id);
+  list.addEventListener("click", ev => {
+    const head = ev.target.closest(".ghead"), item = ev.target.closest("[data-k]");
+    if (head && takes.filter(t => t[1] === takes[+head.dataset.g][1] && pass(t, state[id].f)).length > 1) {
+      const g = takes[+head.dataset.g][1]; open[id].has(g) ? open[id].delete(g) : open[id].add(g);
+    } else if (item) state[id].sel = takes[+item.dataset.k];
+    redraw(id);
+  });
+  list.closest(".pane").querySelectorAll(".chip").forEach(c => c.onclick = () => {
+    list.closest(".pane").querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === c));
+    state[id].f = c.dataset.f; list.scrollTop = 0; redraw(id);
+  });
+  redraw(id);
+});
+</script>
+</body>
+</html>

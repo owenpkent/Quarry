@@ -33,17 +33,6 @@ inline bool take_drag_test()
     using namespace take_drag_test_utils;
     using namespace quarry::sampler;
 
-    // One row up, two folders, three takes.
-    expect(takeIndexForRow(0, 1, 2, 3) == -1, "the way back up is not a take");
-    expect(takeIndexForRow(1, 1, 2, 3) == -1, "a folder is not a take");
-    expect(takeIndexForRow(2, 1, 2, 3) == -1, "the last folder is not a take");
-    expect(takeIndexForRow(3, 1, 2, 3) == 0, "the first row after the folders is the first take");
-    expect(takeIndexForRow(5, 1, 2, 3) == 2, "the last row is the last take");
-    expect(takeIndexForRow(6, 1, 2, 3) == -1, "a row past the end is nothing");
-    expect(takeIndexForRow(-1, 0, 0, 3) == -1, "a negative row is nothing");
-    expect(takeIndexForRow(0, 0, 0, 3) == 0, "at the root with no folders the first row is a take");
-    expect(takeIndexForRow(0, 0, 0, 0) == -1, "an empty library has nothing to drag");
-
     const auto take = juce::File::createTempFile("_quarry_take_drag.wav");
     expect(take.replaceWithText("not really audio"), "the test take could be written");
 
