@@ -6,13 +6,14 @@
  #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #endif
 
-#if JUCE_WINDOWS
 InstanceClaim::InstanceClaim(const juce::String& name) : mName(name) {}
-#else
-InstanceClaim::InstanceClaim(const juce::String& name) : mName(name), mLock(name) {}
-#endif
 
 InstanceClaim::~InstanceClaim()
 {
@@ -55,8 +56,58 @@ InstanceClaim::Outcome InstanceClaim::take(int timeoutMs)
     mLastError = GetLastError();
     return Outcome::failed;
 #else
-    mOwned = mLock.enter(timeoutMs);
-    return mOwned ? Outcome::ours : Outcome::held;
+    // Not juce::InterProcessLock. Its POSIX lock file is one fixed file in /var/tmp for every
+    // user, so a second user cannot open the first one's file, and when the open fails it still
+    // reports the lock as taken. This one is per user, in the user's own application data, and
+    // every step is checked: only a lock actually held is `ours`.
+    //
+    // flock, not fcntl: an fcntl lock belongs to the process, so a second claim in the same
+    // process would be granted it; an flock lock belongs to the open file, so each claim is its
+    // own owner, as each Quarry is. The system lets go when the process ends, however it ends.
+    if (mFd < 0)
+    {
+        const auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                .getChildFile("Quarry");
+
+        if (! folder.isDirectory() && ! folder.createDirectory())
+        {
+            mLastError = (unsigned long) EACCES;
+            return Outcome::failed;
+        }
+
+        mFd = open(folder.getChildFile(mName + ".lock").getFullPathName().toRawUTF8(), O_RDWR | O_CREAT | O_CLOEXEC,
+                   0600);
+
+        if (mFd < 0)
+        {
+            mLastError = (unsigned long) errno;
+            return Outcome::failed;
+        }
+    }
+
+    const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax(0, timeoutMs);
+
+    for (;;)
+    {
+        if (flock(mFd, LOCK_EX | LOCK_NB) == 0)
+        {
+            mOwned = true;
+            return Outcome::ours;
+        }
+
+        const auto error = errno;
+
+        if (error != EWOULDBLOCK && error != EINTR)
+        {
+            mLastError = (unsigned long) error;
+            return Outcome::failed;
+        }
+
+        if (juce::Time::getMillisecondCounter() >= deadline)
+            return Outcome::held;
+
+        juce::Thread::sleep(20);
+    }
 #endif
 }
 
@@ -71,9 +122,13 @@ void InstanceClaim::release()
 
     mHandle = nullptr;
 #else
-    // Only a lock that was entered is exited: JUCE asserts on any other.
     if (mOwned)
-        mLock.exit();
+        flock(mFd, LOCK_UN);
+
+    if (mFd >= 0)
+        close(mFd);
+
+    mFd = -1;
 #endif
 
     mOwned = false;

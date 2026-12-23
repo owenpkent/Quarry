@@ -2,9 +2,12 @@
 // One Quarry at a time: the claim a starting Quarry takes (Quarry/Source/InstanceClaim.h).
 //
 // Each case uses a name of its own, so the Quarry on this machine, if one is open, is not
-// disturbed and does not disturb the test. The other copy is played by a second thread, which on
-// Windows owns a mutex the same way a second process does; the access case builds the mutex the
-// way a copy with other permissions would leave it.
+// disturbed and does not disturb the test. The other copy is played by a second thread with a
+// claim of its own. That is a faithful stand-in for a second process on every platform: on
+// Windows the mutex belongs to the thread that took it, and elsewhere the claim is an flock on
+// its own open file, which a second open file is refused whichever process it is in. (An fcntl
+// lock would not be: it belongs to the process.) The access case builds the claim the way a copy
+// with other permissions would leave it.
 //
 // Included last in Tests.cpp, after sidecar_client_test.h, because it needs <windows.h>.
 //
@@ -162,6 +165,24 @@ inline bool instance_claim_test()
             ReleaseMutex(locked);
             CloseHandle(locked);
         }
+    }
+#else
+    // A lock file that cannot be opened (another user's, or made read-only): a failure, never ours.
+    {
+        const auto name = uniqueName("unwritable");
+        const auto file = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                              .getChildFile("Quarry")
+                              .getChildFile(name + ".lock");
+        file.getParentDirectory().createDirectory();
+        file.create();
+        file.setReadOnly(true);
+
+        InstanceClaim claim(name);
+        expect(claim.take(0) == Outcome::failed, "a lock file that cannot be opened is a failure, not ours");
+        expect(claim.take(100) == Outcome::failed, "after waiting too");
+
+        file.setReadOnly(false);
+        file.deleteFile();
     }
 #endif
 

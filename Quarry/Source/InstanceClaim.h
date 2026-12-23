@@ -8,8 +8,9 @@
  *
  * On Windows it is a mutex in the login session's own namespace ("Local\"), not
  * juce::InterProcessLock, which asks for a machine-wide one first: with that, a second person
- * logged in to the same PC could not open Quarry while the first had it open. The system gives
- * the mutex up when the process ends, however it ends, so a crash does not lock Quarry out.
+ * logged in to the same PC could not open Quarry while the first had it open. Elsewhere it is
+ * an flock on a file in the user's own application data. Either way the system gives the claim
+ * up when the process ends, however it ends, so a crash does not lock Quarry out.
  *
  * Its own file so the unit tests can drive it.
  */
@@ -43,7 +44,7 @@ private:
 #if JUCE_WINDOWS
     void* mHandle = nullptr;
 #else
-    juce::InterProcessLock mLock;
+    int mFd = -1;
 #endif
 
     JUCE_DECLARE_NON_COPYABLE(InstanceClaim)
