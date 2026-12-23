@@ -147,6 +147,10 @@ private:
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
 
+        /** True when another row records a different process into this same window, so the
+            title is not enough and the process has to be named too (SourceOrder::sharesWindow). */
+        bool sharesWindow = false;
+
         /** The process that owns the window, and its name; for a session with no window, the
             session's own. Rows are grouped, ranked and banded by this. Together with the window and
             `processId` it is the row's identity (SourceOrder::Key). */
@@ -181,6 +185,11 @@ private:
     const SourceRow* _selectedSource() const;
 
     static SourceOrder::Key _keyOf(const SourceRow& inRow);
+
+    /** What a row is called wherever it is named on its own: the row, the status line, the
+        panel. The window title for one of several windows; the process before it as well when
+        another process records into the same window; otherwise the application. */
+    static String _titleOf(const SourceRow& inRow);
 
     /** This row is the chosen one: the same key, which is the same window under the same owner
         recorded from the same process. */

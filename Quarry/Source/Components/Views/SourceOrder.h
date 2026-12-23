@@ -371,6 +371,24 @@ constexpr size_t none = std::numeric_limits<size_t>::max();
  * to nothing: a sibling of the same application is another window, not the one that was chosen.
  * `isGone` marks placeholders, which never resolve.
  */
+/**
+ * True when another row records a different process into the same window. A launcher and its
+ * game can both report one window; the title is then the same on both rows and only the process
+ * says which of them Record will capture, so the row has to name it.
+ */
+inline bool sharesWindow(const std::vector<Key>& rowKeys, size_t index)
+{
+    const auto& mine = rowKeys[index];
+
+    if (mine.windowHandle == 0)
+        return false;
+
+    return std::any_of(rowKeys.begin(), rowKeys.end(), [&mine](const Key& other) {
+        return other.ownerPid == mine.ownerPid && other.windowHandle == mine.windowHandle
+            && other.processId != mine.processId;
+    });
+}
+
 inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
 {
     for (size_t i = 0; i < rowKeys.size(); ++i)

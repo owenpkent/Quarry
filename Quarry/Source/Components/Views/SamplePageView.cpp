@@ -697,7 +697,10 @@ void SamplePageView::_paintSelection(Graphics& g)
 
     // The full window title, wrapped. The row above elides it, and with two windows of one
     // application the elided tail is exactly the part that says which of them this is.
+    // A window two processes record into leads with the process, so a long title wrapping to
+    // the panel's last line cannot push out the one part that tells the two apart.
     const auto title = everything ? _everythingLabel()
+                     : source->sharesWindow ? _titleOf(*source)
                      : source->windowTitle.isNotEmpty() ? source->windowTitle
                                                         : appLabel(source->name);
 
@@ -716,6 +719,7 @@ void SamplePageView::_paintSelection(Graphics& g)
     // Only when it adds something. On an application showing one window the title above is
     // already the process name, and saying it twice reads as a bug.
     const auto beneath = everything ? String("every application at once")
+                       : source->sharesWindow ? String()
                        : appLabel(source->name) != title ? appLabel(source->name)
                                                          : String();
 
@@ -1314,6 +1318,15 @@ void SamplePageView::_refreshSources()
         ordered[i].oneOfSeveral = siblings > 1;
     }
 
+    std::vector<SourceOrder::Key> orderedKeys;
+    orderedKeys.reserve(ordered.size());
+
+    for (const auto& row : ordered)
+        orderedKeys.push_back(_keyOf(row));
+
+    for (size_t i = 0; i < ordered.size(); ++i)
+        ordered[i].sharesWindow = SourceOrder::sharesWindow(orderedKeys, i);
+
     mSources = std::move(ordered);
     _applySourceFilter(hold);
 }
@@ -1598,7 +1611,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
 
     g.setColour(TEXT_MAIN.withMultipliedAlpha(textAlpha));
     g.setFont(UIDefines::ROW_TITLE_FONT());
-    g.drawText(source.windowTitle, text, Justification::centredLeft, true);
+    g.drawText(_titleOf(source), text, Justification::centredLeft, true);
 
     paintMeter(meter);
 }
@@ -1634,8 +1647,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
 
         // Say the window back, because on a row that is one of several it is the only part
         // that identifies what was picked.
-        const auto what = picked.oneOfSeveral && picked.windowTitle.isNotEmpty() ? picked.windowTitle
-                                                                                 : picked.name;
+        const auto what = _titleOf(picked);
 
         mStatusText = picked.hasAudioSession
                         ? "Ready to record " + what
@@ -1672,6 +1684,14 @@ const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
 
     const auto index = SourceOrder::resolve(keys, isGone, mSelectedKey);
     return index == SourceOrder::none ? nullptr : &mSources[index];
+}
+
+String SamplePageView::_titleOf(const SourceRow& inRow)
+{
+    if (inRow.sharesWindow)
+        return appLabel(inRow.name) + ": " + (inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : String("window"));
+
+    return inRow.oneOfSeveral && inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : inRow.name;
 }
 
 SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
@@ -1881,8 +1901,7 @@ void SamplePageView::_toggleRecording()
         // whichever of the application's windows a guess would have landed on.
         started = mRecorder->start(session, _libraryRoot(), source->windowHandle);
 
-        what = source->oneOfSeveral && source->windowTitle.isNotEmpty() ? source->windowTitle
-                                                                        : source->name;
+        what = _titleOf(*source);
     }
 
     if (started.failed())
@@ -1941,12 +1960,24 @@ void SamplePageView::_fixSelectedVolume()
     if (source == nullptr)
         return;
 
-    if (WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f))
-        mStatusText = "Set " + source->name + " back to full volume.";
-    else
-        mStatusText = "Could not change that application's volume.";
+    const auto name = appLabel(source->name);
+    const bool set = WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f);
 
+    // Read it back rather than trust the call. An application can hold several sessions; the
+    // warning is the lowest of them, and Windows is asked to set one, the first it lists. Saying
+    // "back to full volume" with another still at 30% sends a quiet take out the door.
     _refreshSources();
+
+    const auto* after = _selectedSource();
+
+    if (! set)
+        mStatusText = "Could not change that application's volume.";
+    else if (after != nullptr && after->hasAudioSession && after->volume < 0.999f)
+        mStatusText = name + " has another sound still at " + String(roundToInt(after->volume * 100.0f))
+                    + "%. Raise it in the Windows Volume Mixer.";
+    else
+        mStatusText = "Set " + name + " back to full volume.";
+
     repaint();
 }
 
