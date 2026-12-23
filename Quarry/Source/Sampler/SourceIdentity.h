@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
 
+#include <functional>
 #include <vector>
 
 //
@@ -125,6 +126,48 @@ SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle 
  * happened to be on screen afterwards.
  */
 juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle = 0);
+
+//==============================================================================
+/**
+ * One window, held on to by who it is as well as by its handle.
+ *
+ * Everything above falls back to guessing another of the application's windows when the one
+ * asked about has closed. That is right when a take starts and somebody has just clicked.
+ * During a recording it is not: the window may be long gone, and what the guess lands on is
+ * something nobody chose, whose address and picture would end up in the recording. What takes
+ * one of these never guesses. If the window has closed, or its handle now belongs to another
+ * process, the answer is nothing.
+ */
+struct PinnedWindow
+{
+    juce::uint64 handle = 0;
+    juce::uint32 ownerProcessId = 0;
+
+    bool isSet() const noexcept { return handle != 0; }
+};
+
+/** Not set if there is no such window. */
+PinnedWindow pinWindow(juce::uint64 windowHandle);
+
+/** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
+juce::String titleOfPinned(const PinnedWindow& window);
+
+/** What a window is showing, for one piece of a recording. */
+struct PinnedReading
+{
+    juce::String url;
+    juce::Image image;
+};
+
+/**
+ * The address and picture of a window, if `stillShowing(title)` agrees both before and after
+ * they were read, and nothing otherwise: a title that moved on in between means there is no
+ * telling which of the two the reading is of.
+ *
+ * May take a while, since it waits on the other application. Call it off the message thread, on
+ * a thread that has COM; a window that is not responding is skipped.
+ */
+PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
 
 } // namespace quarry::sampler
 

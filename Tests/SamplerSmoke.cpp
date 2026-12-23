@@ -11,6 +11,11 @@
 //   SamplerSmoke <pid> <seconds> [dir] record that application and write the files
 //   SamplerSmoke all  <seconds> [dir]  record the whole endpoint instead, the fallback path
 //   SamplerSmoke library [query] [dir] read the library back, the way the browser does
+//   SamplerSmoke split [dir]           record this tool itself while its title changes, and check
+//                                      that the take is divided. Needs a playback device and
+//                                      nothing else: its window is far off the screen and never
+//                                      takes the focus, and its tone is at -60 dBFS. 18 seconds
+//   SamplerSmoke long <minutes> [dir]  file a made-up take that long, and say what it took
 //
 // There is deliberately no add_test(): a runner with no audio would record its own silence
 // and prove nothing. Same reasoning as the kit's okstudio_audio_capture_smoke.
@@ -21,6 +26,10 @@
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/SampleRecorder.h"
 
+#include <mmsystem.h>
+#include <psapi.h>
+
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -207,6 +216,151 @@ int record(juce::uint32 processId, double seconds, const juce::File& root, bool 
 
     return roundTripped ? 0 : 1;
 }
+
+/** 7 s of tone, half a second of nothing, 6.5 s of another tone, then nothing. */
+juce::MemoryBlock quietSong()
+{
+    constexpr int rate = 48000, seconds = 20;
+    juce::MemoryOutputStream wav;
+    wav.write("RIFF", 4); wav.writeInt(36 + rate * seconds * 2); wav.write("WAVEfmt ", 8);
+    wav.writeInt(16); wav.writeShort(1); wav.writeShort(1); wav.writeInt(rate); wav.writeInt(rate * 2);
+    wav.writeShort(2); wav.writeShort(16);
+    wav.write("data", 4); wav.writeInt(rate * seconds * 2);
+
+    for (int i = 0; i < rate * seconds; ++i)
+    {
+        const auto t = (double) i / rate;
+        const auto hz = t < 7.0 ? 330.0 : t >= 7.5 && t < 14.0 ? 440.0 : 0.0;
+        wav.writeShort((short) std::lround(33.0 * std::sin(2.0 * juce::MathConstants<double>::pi * hz * t)));
+    }
+
+    return wav.getMemoryBlock();
+}
+
+int splitItself(const juce::File& root)
+{
+    // Where nobody will see it, and never active. It has to be a shown window all the same, or
+    // there is no picture of it to take. The recorder is handed its handle, as the page hands
+    // over the one picked.
+    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song", WS_POPUP,
+                                   -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    const auto song = quietSong();
+
+    okstudio::capture::AudioSession self;
+    self.processId = GetCurrentProcessId();
+    self.processName = "SamplerSmoke.exe";
+
+    SampleRecorder recorder;
+    recorder.setSplitOnTitle(true);
+
+    if (const auto started = recorder.start(self, root, (juce::uint64) (juce::pointer_sized_uint) window); started.failed())
+    {
+        std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
+        return 1;
+    }
+
+    PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+
+    // The title is a little late for the first change, and flickers, as real ones do.
+    const std::vector<std::pair<double, const wchar_t*>> script {
+        { 3.0, L"(4) First Song" }, { 5.0, L"Loading" }, { 5.8, L"(4) First Song" }, { 7.9, L"Second Song" }, { 14.2, L"Paused" }
+    };
+    size_t next = 0;
+
+    while (recorder.recordedSeconds() < 17.5 && recorder.streamFailure().isEmpty())
+    {
+        if (next < script.size() && recorder.recordedSeconds() >= script[next].first)
+            SetWindowTextW(window, script[next++].second);
+
+        // The window has to answer when it is asked what it is showing.
+        for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
+            DispatchMessageW(&message);
+
+        recorder.watchTitle();
+        juce::Thread::sleep(16);
+    }
+
+    const auto changes = recorder.titleChanges();
+    const auto before = juce::Time::getMillisecondCounterHiRes();
+    const auto pieces = recorder.stopPieces();
+    std::printf("%d changes, %d pieces, filed in %.0f ms\n", changes, (int) pieces.size(),
+                juce::Time::getMillisecondCounterHiRes() - before);
+    PlaySoundW(nullptr, nullptr, 0);
+
+    // A window that has closed is described as nothing, even with another of the same
+    // application's still open for a guess to land on, which is what the rest of the recorder
+    // would do. So is one whose title has moved on.
+    using namespace quarry::sampler;
+    const auto anything = [](const juce::String&) { return true; };
+    const auto pinned = pinWindow((juce::uint64) (juce::pointer_sized_uint) window);
+    auto* other = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Private", WS_POPUP, -30000, -30000,
+                                  320, 200, nullptr, nullptr, nullptr, nullptr);
+    ShowWindow(other, SW_SHOWNOACTIVATE);
+
+    const auto readable = readPinned(pinned, anything).image.isValid();
+    const auto movedOn = readPinned(pinned, [](const juce::String& title) { return title == "Second Song"; }).image.isValid();
+    DestroyWindow(window);
+    const auto guessed = identifySource(GetCurrentProcessId(), pinned.handle).windowTitle;
+    const auto closed = titleOfPinned(pinned).isNotEmpty() || readPinned(pinned, anything).image.isValid();
+    DestroyWindow(other);
+
+    const auto strict = readable && ! movedOn && ! closed;
+    std::printf("closed or changed windows are left alone: %s (a guess would have said \"%s\")\n",
+                strict ? "yes" : "NO", guessed.toRawUTF8());
+
+    for (const auto& piece : pieces)
+        std::printf("  %s  %-40s %.2f s, from %.2f to %.2f of the recording, picture %s\n", piece.ok ? "ok" : "FAILED",
+                    piece.audioFile.getFileName().toRawUTF8(), piece.metadata.audio.durationSec,
+                    piece.metadata.split.startSec, piece.metadata.split.endSec,
+                    piece.metadata.source.screenshotFile.isEmpty() ? "no" : "yes");
+
+    const auto good = strict && changes == 2 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok
+                   && pieces[0].metadata.source.windowTitle.contains("First Song")
+                   && pieces[1].metadata.source.windowTitle == "Second Song"
+                   && pieces[0].metadata.source.screenshotFile.isNotEmpty()
+                   && pieces[1].metadata.source.screenshotFile.isNotEmpty()
+                   && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
+                   && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
+
+    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, each with its picture");
+    return good ? 0 : 1;
+}
+
+/** Files one long take, to see that doing so needs little more memory than holding it does. */
+int fileLongTake(double minutes, const juce::File& root)
+{
+    const auto peakMb = []
+    {
+        PROCESS_MEMORY_COUNTERS counters { sizeof(counters) };
+        GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters));
+        return (double) counters.PeakPagefileUsage / 1.0e6;
+    };
+
+    quarry::sampler::TakeAudio audio;
+    audio.setChannels(2);
+    std::vector<float> second(48000);
+
+    for (size_t i = 0; i < second.size(); ++i)
+        second[i] = 0.3f * std::sin(0.03f * (float) i);
+
+    const float* both[2] = { second.data(), second.data() };
+
+    for (int i = 0; i < (int) (minutes * 60.0); ++i)
+        audio.append(both, 2, (int) second.size());
+
+    const auto held = peakMb();
+    const auto before = juce::Time::getMillisecondCounterHiRes();
+
+    quarry::sampler::SampleMetadata about;
+    about.capturedAt = juce::Time::getCurrentTime();
+    about.source.windowTitle = "Long take";
+    const auto filed = quarry::sampler::fileTake(audio, 0, audio.frames(), 48000.0, about, {}, root);
+
+    std::printf("%s. Took %.1f s. Memory: %.0f MB holding it, %.0f MB at most while filing it\n",
+                filed.message.toRawUTF8(), (juce::Time::getMillisecondCounterHiRes() - before) / 1000.0, held, peakMb());
+    return filed.ok ? 0 : 1;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -228,6 +382,12 @@ int main(int argc, char** argv)
     if (juce::String(argv[1]) == "library")
         return showLibrary(argc > 3 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[3]))) : root,
                            argc > 2 ? juce::String(juce::CharPointer_UTF8(argv[2])) : juce::String());
+
+    if (juce::String(argv[1]) == "long")
+        return fileLongTake(argc > 2 ? std::atof(argv[2]) : 10.0, root);
+
+    if (juce::String(argv[1]) == "split")
+        return splitItself(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
 
     return record(processId, seconds, root, everything);
 }

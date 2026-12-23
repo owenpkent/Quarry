@@ -539,6 +539,28 @@ Known limits:
 
 ---
 
+## Dividing a recording by window title
+
+**Engine only: nothing in the app turns it on yet.** The design is `docs/design/title-split.md`.
+
+With `SampleRecorder::setSplitOnTitle(true)`, the page's timer calls `watchTitle()` while a
+picked window is recorded, and `stopPieces()` files one take for each thing it showed.
+
+- `Sampler/TitleSplit.h` decides: `TitleWatch` turns titles into marks, `planPieces` turns marks
+  into pieces. No clock and no Windows, tested in `Tests/title_split_test.h`.
+- `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
+  `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its address and screenshot. It
+  never falls back to another window, unlike `identifySource`.
+- Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
+  `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
+  number stays at 1.
+
+`SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
+`SamplerSmoke long 10` reports the memory it takes to file ten minutes.
+
+---
+
 ## Two things a security pass changed
 
 Both were found reviewing this work before it was proposed, and both are recorded here

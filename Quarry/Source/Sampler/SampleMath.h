@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -111,6 +112,65 @@ inline Biquad kWeightingHighPass(double sampleRate) noexcept
 } // namespace detail
 
 //==============================================================================
+/** The loudest sample in whatever it is shown, a run at a time. */
+struct PeakFinder
+{
+    float loudest = 0.0f;
+
+    void add(const float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+            for (int i = 0; i < numSamples; ++i)
+                loudest = juce::jmax(loudest, std::fabs(channels[ch][i]));
+    }
+};
+
+/** The second half of findTrimBounds(): shown the same samples again, in order, once the loudest
+    of them is known. In runs, so that a long take can be read where it lies. */
+class TrimFinder
+{
+public:
+    TrimFinder(float loudestSample, float thresholdDb) noexcept
+        : silent(loudestSample <= 0.0f), threshold(loudestSample * std::pow(10.0f, thresholdDb / 20.0f))
+    {
+    }
+
+    void add(const float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        for (int i = 0; i < numSamples && ! silent; ++i)
+            for (int ch = 0; ch < numChannels; ++ch)
+                if (std::fabs(channels[ch][i]) >= threshold)
+                {
+                    if (first < 0)
+                        first = seen + i;
+
+                    last = seen + i;
+                    break;
+                }
+
+        seen += numSamples;
+    }
+
+    TrimBounds finish(int paddingSamples) const noexcept
+    {
+        TrimBounds bounds;
+        bounds.endSample = juce::jmax(0, seen);
+
+        if (first < 0)
+            return bounds;
+
+        bounds.startSample = juce::jmax(0, first - paddingSamples);
+        bounds.endSample   = juce::jmin(seen, last + 1 + paddingSamples);
+        bounds.foundSound  = true;
+        return bounds;
+    }
+
+private:
+    bool silent;
+    float threshold;
+    int seen = 0, first = -1, last = -1;
+};
+
 /**
  * Where to crop a capture so it starts on the sound.
  *
@@ -125,49 +185,19 @@ inline Biquad kWeightingHighPass(double sampleRate) noexcept
 inline TrimBounds findTrimBounds(const float* const* channels, int numChannels, int numSamples,
                                  float thresholdDb = -60.0f, int paddingSamples = 0)
 {
-    TrimBounds bounds;
-    bounds.startSample = 0;
-    bounds.endSample   = juce::jmax(0, numSamples);
-
     if (channels == nullptr || numChannels <= 0 || numSamples <= 0)
+    {
+        TrimBounds bounds;
+        bounds.endSample = juce::jmax(0, numSamples);
         return bounds;
+    }
 
-    float loudest = 0.0f;
-    for (int ch = 0; ch < numChannels; ++ch)
-        for (int i = 0; i < numSamples; ++i)
-            loudest = juce::jmax(loudest, std::fabs(channels[ch][i]));
+    PeakFinder peak;
+    peak.add(channels, numChannels, numSamples);
 
-    if (loudest <= 0.0f)
-        return bounds;
-
-    const auto threshold = loudest * std::pow(10.0f, thresholdDb / 20.0f);
-
-    int first = -1;
-    int last  = -1;
-
-    for (int i = 0; i < numSamples && first < 0; ++i)
-        for (int ch = 0; ch < numChannels; ++ch)
-            if (std::fabs(channels[ch][i]) >= threshold)
-            {
-                first = i;
-                break;
-            }
-
-    for (int i = numSamples - 1; i >= 0 && last < 0; --i)
-        for (int ch = 0; ch < numChannels; ++ch)
-            if (std::fabs(channels[ch][i]) >= threshold)
-            {
-                last = i;
-                break;
-            }
-
-    if (first < 0 || last < first)
-        return bounds;
-
-    bounds.startSample = juce::jmax(0, first - paddingSamples);
-    bounds.endSample   = juce::jmin(numSamples, last + 1 + paddingSamples);
-    bounds.foundSound  = true;
-    return bounds;
+    TrimFinder finder(peak.loudest, thresholdDb);
+    finder.add(channels, numChannels, numSamples);
+    return finder.finish(paddingSamples);
 }
 
 //==============================================================================
@@ -181,134 +211,201 @@ inline TrimBounds findTrimBounds(const float* const* channels, int numChannels, 
  *
  * `lufs` is the real thing: K-weighting computed for this sample rate, 400 ms blocks at 75%
  * overlap, absolute gate at -70 LUFS and the relative gate 10 LU below the ungated mean.
+ *
+ * Shown the sound in runs of any length, in order. It keeps less than half a second of it.
  */
-inline Loudness measureLoudness(const float* const* channels, int numChannels, int numSamples,
-                                double sampleRate)
+class LoudnessMeter
 {
-    Loudness result;
-
-    if (channels == nullptr || numChannels <= 0 || numSamples <= 0 || sampleRate <= 0.0)
-        return result;
-
-    // Sample peak, and the interpolated peak between samples.
-    double peak = 0.0;
-    double truePeak = 0.0;
-
-    for (int ch = 0; ch < numChannels; ++ch)
+public:
+    LoudnessMeter(int numChannels, double rate)
+        : sampleRate(rate), channels((size_t) juce::jmax(0, numChannels))
     {
-        const auto* data = channels[ch];
+        if (sampleRate <= 0.0)
+            return;
 
-        for (int i = 0; i < numSamples; ++i)
+        blockSamples = (int) std::llround(sampleRate * 0.4);
+        stepSamples  = juce::jmax(1, (int) std::llround(sampleRate * 0.1));
+
+        for (auto& channel : channels)
         {
-            peak = juce::jmax(peak, (double) std::fabs(data[i]));
-
-            const auto p0 = (double) data[juce::jmax(0, i - 1)];
-            const auto p1 = (double) data[i];
-            const auto p2 = (double) data[juce::jmin(numSamples - 1, i + 1)];
-            const auto p3 = (double) data[juce::jmin(numSamples - 1, i + 2)];
-
-            for (int step = 1; step < 4; ++step)
-            {
-                const auto t = (double) step * 0.25;
-                const auto interpolated = 0.5 * ((2.0 * p1)
-                                                 + (-p0 + p2) * t
-                                                 + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-                                                 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t);
-                truePeak = juce::jmax(truePeak, std::fabs(interpolated));
-            }
+            channel.shelf    = detail::kWeightingShelf(sampleRate);
+            channel.highPass = detail::kWeightingHighPass(sampleRate);
+            channel.weighted.assign((size_t) juce::jmax(0, blockSamples), 0.0);
         }
     }
 
-    result.peakDb     = detail::toDb(peak);
-    result.truePeakDb = detail::toDb(juce::jmax(peak, truePeak));
-
-    //==========================================================================
-    // Integrated loudness.
-    const auto blockSamples = (int) std::llround(sampleRate * 0.4);
-    const auto stepSamples  = juce::jmax(1, (int) std::llround(sampleRate * 0.1));
-
-    if (blockSamples <= 0 || numSamples < blockSamples)
-        return result; // Shorter than one gating block: there is no integrated value to give.
-
-    // K-weight every channel once, into its own buffer.
-    std::vector<std::vector<double>> weighted((size_t) numChannels);
-
-    for (int ch = 0; ch < numChannels; ++ch)
+    void add(const float* const* source, int numSamples)
     {
-        auto shelf    = detail::kWeightingShelf(sampleRate);
-        auto highPass = detail::kWeightingHighPass(sampleRate);
-
-        auto& out = weighted[(size_t) ch];
-        out.resize((size_t) numSamples);
+        if (sampleRate <= 0.0)
+            return;
 
         for (int i = 0; i < numSamples; ++i)
-            out[(size_t) i] = highPass.process(shelf.process((double) channels[ch][i]));
+        {
+            for (size_t ch = 0; ch < channels.size(); ++ch)
+            {
+                auto& channel = channels[ch];
+                const auto x = (double) source[ch][i];
+
+                peak = juce::jmax(peak, std::fabs(x));
+
+                // Two samples behind, because the curve between a pair needs the one after it.
+                if (seen == 0)
+                    channel.p0 = channel.p1 = channel.p2 = x;
+                else
+                {
+                    if (seen >= 2)
+                        between(channel.p0, channel.p1, channel.p2, x);
+
+                    if (seen >= 2)
+                    {
+                        channel.p0 = channel.p1;
+                        channel.p1 = channel.p2;
+                    }
+
+                    channel.p2 = x;
+                }
+
+                if (blockSamples > 0)
+                    channel.weighted[(size_t) ringAt] = channel.highPass.process(channel.shelf.process(x));
+            }
+
+            ++seen;
+
+            if (blockSamples <= 0)
+                continue;
+
+            if (++ringAt == blockSamples)
+                ringAt = 0;
+
+            if (seen >= blockSamples && (seen - blockSamples) % stepSamples == 0)
+                closeBlock();
+        }
     }
 
-    // Channel weights: 1.0 for left, right and centre. Surround would be 1.41, and nothing
-    // here produces surround, so anything past the first few channels is weighted 1.0 too
-    // rather than guessing at a layout we were never told.
-    const auto weightFor = [](int) { return 1.0; };
+    Loudness finish()
+    {
+        Loudness result;
 
-    std::vector<double> blockLoudness;
-    std::vector<double> blockPower;
+        if (seen <= 0 || channels.empty())
+            return result;
 
-    for (int start = 0; start + blockSamples <= numSamples; start += stepSamples)
+        // The last pairs, whose curve runs off the end: the end stands in for what is not there.
+        for (auto& channel : channels)
+        {
+            if (seen >= 2)
+                between(channel.p0, channel.p1, channel.p2, channel.p2);
+
+            between(seen >= 2 ? channel.p1 : channel.p2, channel.p2, channel.p2, channel.p2);
+        }
+
+        result.peakDb     = detail::toDb(peak);
+        result.truePeakDb = detail::toDb(juce::jmax(peak, truePeak));
+
+        // Shorter than one gating block, or silent throughout: there is no integrated value to
+        // give.
+        if (blockPower.empty())
+            return result;
+
+        // Absolute gate, then the relative gate 10 LU below what survived it.
+        const auto absoluteGated = meanPowerAbove(-70.0);
+
+        if (absoluteGated <= 0.0)
+            return result;
+
+        const auto relativeThreshold = -0.691 + 10.0 * std::log10(absoluteGated) - 10.0;
+        const auto finalPower = meanPowerAbove(juce::jmax(-70.0, relativeThreshold));
+
+        if (finalPower > 0.0)
+            result.lufs = (float) (-0.691 + 10.0 * std::log10(finalPower));
+
+        return result;
+    }
+
+private:
+    struct Channel
+    {
+        detail::Biquad shelf, highPass;
+        std::vector<double> weighted;            // the last blockSamples, as a ring
+        double p0 = 0.0, p1 = 0.0, p2 = 0.0;     // the last three samples
+    };
+
+    /** The highest the curve gets between p1 and p2. */
+    void between(double p0, double p1, double p2, double p3) noexcept
+    {
+        for (int step = 1; step < 4; ++step)
+        {
+            const auto t = (double) step * 0.25;
+            const auto interpolated = 0.5 * ((2.0 * p1)
+                                             + (-p0 + p2) * t
+                                             + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+                                             + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t);
+            truePeak = juce::jmax(truePeak, std::fabs(interpolated));
+        }
+    }
+
+    /** One gating block: the mean square of the last blockSamples, summed over the channels.
+
+        Channel weights are all 1.0. Surround would be 1.41, and nothing here produces surround,
+        so anything past the first few channels is weighted 1.0 too rather than guessing at a
+        layout we were never told. */
+    void closeBlock()
     {
         double summed = 0.0;
 
-        for (int ch = 0; ch < numChannels; ++ch)
+        for (const auto& channel : channels)
         {
             double meanSquare = 0.0;
-            const auto& data = weighted[(size_t) ch];
 
-            for (int i = start; i < start + blockSamples; ++i)
-                meanSquare += data[(size_t) i] * data[(size_t) i];
+            // Oldest first, which is from where the next sample would go round to it again.
+            for (int i = ringAt; i < blockSamples; ++i)
+                meanSquare += channel.weighted[(size_t) i] * channel.weighted[(size_t) i];
 
-            meanSquare /= (double) blockSamples;
-            summed += weightFor(ch) * meanSquare;
+            for (int i = 0; i < ringAt; ++i)
+                meanSquare += channel.weighted[(size_t) i] * channel.weighted[(size_t) i];
+
+            summed += meanSquare / (double) blockSamples;
         }
 
         if (summed <= 0.0)
-            continue;
+            return;
 
         blockPower.push_back(summed);
         blockLoudness.push_back(-0.691 + 10.0 * std::log10(summed));
     }
 
-    if (blockPower.empty())
-        return result;
-
-    // Absolute gate, then the relative gate 10 LU below what survived it.
-    const auto meanPowerAbove = [&](double thresholdLoudness) -> double
+    double meanPowerAbove(double thresholdLoudness) const noexcept
     {
         double total = 0.0;
         int counted = 0;
 
         for (size_t i = 0; i < blockPower.size(); ++i)
-        {
             if (blockLoudness[i] > thresholdLoudness)
             {
                 total += blockPower[i];
                 ++counted;
             }
-        }
 
         return counted > 0 ? total / (double) counted : 0.0;
-    };
+    }
 
-    const auto absoluteGated = meanPowerAbove(-70.0);
+    double sampleRate;
+    std::vector<Channel> channels;
+    int blockSamples = 0, stepSamples = 1, ringAt = 0;
+    std::int64_t seen = 0;
+    double peak = 0.0, truePeak = 0.0;
+    std::vector<double> blockPower, blockLoudness; // ten a second, so small however long the take
+};
 
-    if (absoluteGated <= 0.0)
-        return result;
+/** LoudnessMeter over a buffer that is all in one place. */
+inline Loudness measureLoudness(const float* const* channels, int numChannels, int numSamples,
+                                double sampleRate)
+{
+    if (channels == nullptr || numChannels <= 0 || numSamples <= 0 || sampleRate <= 0.0)
+        return {};
 
-    const auto relativeThreshold = -0.691 + 10.0 * std::log10(absoluteGated) - 10.0;
-    const auto finalPower = meanPowerAbove(juce::jmax(-70.0, relativeThreshold));
-
-    if (finalPower > 0.0)
-        result.lufs = (float) (-0.691 + 10.0 * std::log10(finalPower));
-
-    return result;
+    LoudnessMeter meter(numChannels, sampleRate);
+    meter.add(channels, numSamples);
+    return meter.finish();
 }
 
 //==============================================================================

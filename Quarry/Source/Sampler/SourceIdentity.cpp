@@ -506,10 +506,8 @@ SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle)
     return identity;
 }
 
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
+static juce::Image pictureOf(HWND window)
 {
-    auto* window = windowFor(processId, windowHandle).window;
-
     if (window == nullptr)
         return {};
 
@@ -597,6 +595,66 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
 
     ReleaseDC(nullptr, screenDc);
     return result;
+}
+
+juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
+{
+    return pictureOf(windowFor(processId, windowHandle).window);
+}
+
+//==============================================================================
+/** The window itself, if it is still the one that was pinned. */
+static HWND stillThere(const PinnedWindow& pinned)
+{
+    auto* window = asWindow(pinned.handle);
+
+    if (window == nullptr)
+        return nullptr;
+
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    return owner == pinned.ownerProcessId ? window : nullptr;
+}
+
+PinnedWindow pinWindow(juce::uint64 windowHandle)
+{
+    auto* window = asWindow(windowHandle);
+
+    if (window == nullptr)
+        return {};
+
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    return { windowHandle, (juce::uint32) owner };
+}
+
+juce::String titleOfPinned(const PinnedWindow& pinned)
+{
+    return titleOf(stillThere(pinned));
+}
+
+PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
+{
+    auto* window = stillThere(pinned);
+
+    if (window == nullptr || ! stillShowing(titleOf(window)))
+        return {};
+
+    // Both reads below wait for the window to answer. One that cannot answer this in a quarter
+    // of a second is left alone.
+    DWORD_PTR ignored = 0;
+
+    if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 250, &ignored) == 0)
+        return {};
+
+    PinnedReading reading;
+    reading.url = addressBarOf(window);
+    reading.image = pictureOf(window);
+
+    if (stillThere(pinned) != window || ! stillShowing(titleOf(window)))
+        return {};
+
+    return reading;
 }
 
 } // namespace quarry::sampler

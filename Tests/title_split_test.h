@@ -1,0 +1,475 @@
+//
+// Splitting a recording where the window's title changed, and the filing underneath it: sound
+// read where it lies in memory, and what is said and kept when a disk will not take it.
+//
+
+#ifndef QUARRY_TITLE_SPLIT_TEST_H
+#define QUARRY_TITLE_SPLIT_TEST_H
+
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <vector>
+
+#include "Sampler/NewestJob.h"
+#include "Sampler/TakeAudio.h"
+#include "Sampler/TakeFiler.h"
+#include "Sampler/TitleSplit.h"
+
+namespace title_split_test_utils
+{
+using namespace quarry::sampler;
+
+static int failures = 0;
+
+static void check(bool condition, const std::string& what)
+{
+    if (! condition)
+    {
+        std::cout << "  FAILED: " << what << std::endl;
+        ++failures;
+    }
+}
+
+constexpr double rate = 8000.0; // low, so that minutes of sound are quick to make and to read
+
+/** Stretches of steady noise, given as { seconds, amplitude }, held the way a take is. */
+static TakeAudio makeTake(const std::vector<std::pair<double, float>>& stretches, double sampleRate = rate)
+{
+    TakeAudio audio;
+    audio.setChannels(2);
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+
+    for (const auto& [length, amplitude] : stretches)
+    {
+        std::vector<float> left((size_t) (length * sampleRate)), right(left.size());
+
+        for (size_t i = 0; i < left.size(); ++i)
+        {
+            left[i] = noise(random) * amplitude;
+            right[i] = noise(random) * amplitude;
+        }
+
+        // In uneven runs, as a sound card hands them over.
+        for (size_t at = 0; at < left.size();)
+        {
+            const auto count = juce::jmin((size_t) 441, left.size() - at);
+            const float* run[2] = { left.data() + at, right.data() + at };
+            audio.append(run, 2, (int) count);
+            at += count;
+        }
+    }
+
+    return audio;
+}
+
+/** "a 0-10 b 10-20": which title each piece got and where it lies, to the nearest second. */
+static std::string planned(const TakeAudio& audio, const std::vector<std::pair<double, const char*>>& changes,
+                           const char* first)
+{
+    juce::StringArray titles { first };
+    std::vector<TitleMark> marks;
+
+    for (const auto& [at, title] : changes)
+    {
+        marks.push_back({ at, title });
+        titles.add(title);
+    }
+
+    juce::StringArray out;
+
+    for (const auto& piece : planPieces(audio, marks, titles, rate))
+        out.add(titles[piece.titleIndex] + " " + juce::String(juce::roundToInt((double) piece.from / rate)) + "-"
+                + juce::String(juce::roundToInt((double) piece.to / rate)));
+
+    return out.joinIntoString(" ").toStdString();
+}
+
+static void checkPlan(const std::string& got, const std::string& wanted, const std::string& what)
+{
+    check(got == wanted, what + " (got \"" + got + "\", wanted \"" + wanted + "\")");
+}
+
+/** A disk with room for so many bytes. */
+class SmallDisk : public juce::OutputStream
+{
+public:
+    SmallDisk(juce::MemoryBlock& into, size_t room) : block(into), limit(room) { block.reset(); }
+
+    void flush() override {}
+    juce::int64 getPosition() override { return position; }
+    bool setPosition(juce::int64 to) override { position = to; return true; }
+
+    bool write(const void* data, size_t count) override
+    {
+        if ((size_t) position + count > limit)
+            return false;
+
+        block.ensureSize((size_t) position + count, true);
+        block.copyFrom(data, (int) position, count);
+        position += (juce::int64) count;
+        return true;
+    }
+
+private:
+    juce::MemoryBlock& block;
+    size_t limit;
+    juce::int64 position = 0;
+};
+
+/** measureLoudness() as it was when it had to have the whole take in one buffer, and made
+    another in doubles. LoudnessMeter has to agree with it to the last bit. */
+static Loudness wholeBufferLoudness(const float* const* channels, int numChannels, int numSamples,
+                                    double sampleRate)
+{
+    Loudness result;
+
+    if (channels == nullptr || numChannels <= 0 || numSamples <= 0 || sampleRate <= 0.0)
+        return result;
+
+    // Sample peak, and the interpolated peak between samples.
+    double peak = 0.0;
+    double truePeak = 0.0;
+
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const auto* data = channels[ch];
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            peak = juce::jmax(peak, (double) std::fabs(data[i]));
+
+            const auto p0 = (double) data[juce::jmax(0, i - 1)];
+            const auto p1 = (double) data[i];
+            const auto p2 = (double) data[juce::jmin(numSamples - 1, i + 1)];
+            const auto p3 = (double) data[juce::jmin(numSamples - 1, i + 2)];
+
+            for (int step = 1; step < 4; ++step)
+            {
+                const auto t = (double) step * 0.25;
+                const auto interpolated = 0.5 * ((2.0 * p1)
+                                                 + (-p0 + p2) * t
+                                                 + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+                                                 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t);
+                truePeak = juce::jmax(truePeak, std::fabs(interpolated));
+            }
+        }
+    }
+
+    result.peakDb     = quarry::sampler::detail::toDb(peak);
+    result.truePeakDb = quarry::sampler::detail::toDb(juce::jmax(peak, truePeak));
+
+    //==========================================================================
+    // Integrated loudness.
+    const auto blockSamples = (int) std::llround(sampleRate * 0.4);
+    const auto stepSamples  = juce::jmax(1, (int) std::llround(sampleRate * 0.1));
+
+    if (blockSamples <= 0 || numSamples < blockSamples)
+        return result; // Shorter than one gating block: there is no integrated value to give.
+
+    // K-weight every channel once, into its own buffer.
+    std::vector<std::vector<double>> weighted((size_t) numChannels);
+
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto shelf    = quarry::sampler::detail::kWeightingShelf(sampleRate);
+        auto highPass = quarry::sampler::detail::kWeightingHighPass(sampleRate);
+
+        auto& out = weighted[(size_t) ch];
+        out.resize((size_t) numSamples);
+
+        for (int i = 0; i < numSamples; ++i)
+            out[(size_t) i] = highPass.process(shelf.process((double) channels[ch][i]));
+    }
+
+    // Channel weights: 1.0 for left, right and centre. Surround would be 1.41, and nothing
+    // here produces surround, so anything past the first few channels is weighted 1.0 too
+    // rather than guessing at a layout we were never told.
+    const auto weightFor = [](int) { return 1.0; };
+
+    std::vector<double> blockLoudness;
+    std::vector<double> blockPower;
+
+    for (int start = 0; start + blockSamples <= numSamples; start += stepSamples)
+    {
+        double summed = 0.0;
+
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            double meanSquare = 0.0;
+            const auto& data = weighted[(size_t) ch];
+
+            for (int i = start; i < start + blockSamples; ++i)
+                meanSquare += data[(size_t) i] * data[(size_t) i];
+
+            meanSquare /= (double) blockSamples;
+            summed += weightFor(ch) * meanSquare;
+        }
+
+        if (summed <= 0.0)
+            continue;
+
+        blockPower.push_back(summed);
+        blockLoudness.push_back(-0.691 + 10.0 * std::log10(summed));
+    }
+
+    if (blockPower.empty())
+        return result;
+
+    // Absolute gate, then the relative gate 10 LU below what survived it.
+    const auto meanPowerAbove = [&](double thresholdLoudness) -> double
+    {
+        double total = 0.0;
+        int counted = 0;
+
+        for (size_t i = 0; i < blockPower.size(); ++i)
+        {
+            if (blockLoudness[i] > thresholdLoudness)
+            {
+                total += blockPower[i];
+                ++counted;
+            }
+        }
+
+        return counted > 0 ? total / (double) counted : 0.0;
+    };
+
+    const auto absoluteGated = meanPowerAbove(-70.0);
+
+    if (absoluteGated <= 0.0)
+        return result;
+
+    const auto relativeThreshold = -0.691 + 10.0 * std::log10(absoluteGated) - 10.0;
+    const auto finalPower = meanPowerAbove(juce::jmax(-70.0, relativeThreshold));
+
+    if (finalPower > 0.0)
+        result.lufs = (float) (-0.691 + 10.0 * std::log10(finalPower));
+
+    return result;
+}
+} // namespace title_split_test_utils
+
+inline bool title_split_test()
+{
+    using namespace title_split_test_utils;
+    failures = 0;
+
+    //==========================================================================
+    // Reading a take where it lies gives what reading one long buffer gives.
+    for (const auto sampleRate : { 11025.0, 44100.0, 48000.0 })
+    {
+        const auto audio = makeTake({ { 0.3, 0.0f }, { 1.7, 0.4f }, { 0.5, 0.0002f }, { 1.1, 0.9f }, { 0.4, 0.0f } }, sampleRate);
+        const auto frames = (int) audio.frames();
+        std::vector<std::vector<float>> whole(2);
+
+        audio.forEachRun(0, frames, [&](const float* const* run, int count)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                whole[(size_t) ch].insert(whole[(size_t) ch].end(), run[ch], run[ch] + count);
+            return true;
+        });
+
+        check((int) whole[0].size() == frames, "every frame is read once");
+
+        // The whole of it, a middle that starts and ends inside blocks, and the very short.
+        for (const auto& [from, to] : std::vector<std::pair<int, int>> { { 0, frames }, { 12345, frames - 777 }, { 500, 501 }, { 500, 502 }, { 500, 503 } })
+        {
+            const float* pointers[2] = { whole[0].data() + from, whole[1].data() + from };
+            const auto was = wholeBufferLoudness(pointers, 2, to - from, sampleRate);
+            const auto is = audio.loudness(from, to, sampleRate);
+
+            check(was.peakDb == is.peakDb && was.truePeakDb == is.truePeakDb && was.lufs == is.lufs,
+                  "loudness read in runs is identical, " + std::to_string(to - from) + " frames at " + std::to_string((int) sampleRate));
+
+            const auto a = findTrimBounds(pointers, 2, to - from, -60.0f, 100);
+            const auto b = audio.trimBounds(from, to, -60.0f, 100);
+            check(a.startSample == b.startSample && a.endSample == b.endSample && a.foundSound == b.foundSound,
+                  "trimming read in runs is identical");
+        }
+    }
+
+    //==========================================================================
+    // Which titles count as a change.
+    {
+        TitleWatch watch("chrome.exe", "(413) First Song - YouTube - Google Chrome");
+
+        check(! watch.see("(414) First Song - YouTube - Google Chrome", 1.0), "a notification count is not a change");
+        check(! watch.see("(414) First Song - YouTube - Google Chrome", 9.0), "however long it stays");
+        check(! watch.see("Second Song - YouTube - Google Chrome", 10.0), "a new title is not accepted at once");
+        check(! watch.see("", 10.5), "an empty title says nothing");
+        check(! watch.see("(1) Second Song - YouTube - Google Chrome", 11.0), "and does not restart the wait");
+
+        const auto mark = watch.see("(1) Second Song - YouTube - Google Chrome", 12.0);
+        check(mark && mark->atSeconds == 10.0, "accepted once it has held, and dated from when it appeared");
+        check(mark && mark->title.contains("Second Song"), "with its title");
+        check(! watch.see("Second Song - YouTube - Google Chrome", 20.0), "and only once");
+    }
+    {
+        TitleWatch watch("app.exe", "A");
+        check(! watch.see("B", 1.0) && ! watch.see("A", 2.0) && ! watch.see("B", 2.5) && ! watch.see("A", 5.0),
+              "a title that comes and goes never happened");
+        check(! watch.see("B", 6.0) && ! watch.see("C", 7.0) && ! watch.see("C", 8.5), "a title on the way to another is skipped");
+        const auto mark = watch.see("C", 9.0);
+        check(mark && mark->title == "C" && mark->atSeconds == 7.0, "and the one that stays is dated from itself");
+    }
+
+    //==========================================================================
+    // What becomes a file.
+    checkPlan(planned(makeTake({ { 20, 0.5f } }), {}, "a"), "a 0-20", "no change is one piece");
+    checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 10, "b" }, { 20, "c" } }, "a"), "a 0-10 b 10-20 c 20-30",
+              "music that runs on is cut where the title changed");
+    checkPlan(planned(makeTake({ { 10, 0.5f }, { 6, 0.0f }, { 14, 0.5f } }), { { 10, "Paused" }, { 16, "a" } }, "a"), "a 0-30",
+              "pausing and going on is one piece");
+    checkPlan(planned(makeTake({ { 10, 0.5f }, { 6, 0.0f }, { 14, 0.5f } }), { { 10, "Paused" }, { 16, "b" } }, "a"), "a 0-10 b 16-30",
+              "a silent piece between two others is not filed");
+    checkPlan(planned(makeTake({ { 10, 0.5f }, { 10, 0.0f } }), { { 10, "Paused" } }, "a"), "a 0-10", "nor is one at the end");
+    checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 10, "b" }, { 13, "a" } }, "a"), "a 0-30", "a short visit elsewhere leaves one piece");
+    checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 10, "b" }, { 13, "c" } }, "a"), "a 0-13 c 13-30", "a short piece joins the one before");
+    checkPlan(planned(makeTake({ { 30, 0.5f } }), { { 3, "b" } }, "a"), "b 0-30", "a short first piece joins the one after, which names it");
+    checkPlan(planned(makeTake({ { 4, 0.5f } }), { { 3, "b" } }, "a"), "a 0-4", "a short recording stays whole, under what it mostly was");
+    checkPlan(planned(makeTake({ { 20, 0.0f } }), { { 10, "b" } }, "a"), "a 0-20", "a recording with no sound at all is one piece");
+    checkPlan(planned(makeTake({ { 60, 0.5f } }), { { 8, "b" }, { 9, "a" }, { 10, "b" }, { 11, "a" }, { 12, "b" }, { 13, "a" } }, "a"),
+              "a 0-60", "a title that flickers does not fill the library");
+    check(planPieces(TakeAudio(), {}, { "a" }, rate).empty(), "nothing recorded is no pieces");
+
+    {
+        // The title changes 0.8 s before the sound stops, and 1.4 s after.
+        const auto audio = makeTake({ { 10, 0.5f }, { 0.4, 0.0f }, { 20, 0.5f } });
+        const auto cut = [&](double at) { return (double) planPieces(audio, { { at, "b" } }, { "a", "b" }, rate)[0].to / rate; };
+
+        check(cut(9.2) > 10.0 && cut(9.2) < 10.4, "an early title is moved to the gap");
+        check(cut(11.6) > 10.0 && cut(11.6) < 10.4, "and so is a late one");
+        check(std::abs(cut(15.0) - 15.0) < 0.001, "with no gap in reach the title decides");
+    }
+    {
+        // Two changes with one gap between them. Each keeps its own side of the other.
+        const auto audio = makeTake({ { 10, 0.5f }, { 0.4, 0.0f }, { 20, 0.5f } });
+        const auto pieces = planPieces(audio, { { 9.5, "b" }, { 10.9, "c" }, { 11.0, "d" } }, { "a", "b", "c", "d" }, rate);
+        auto ordered = true;
+
+        for (size_t i = 0; i < pieces.size(); ++i)
+            ordered = ordered && pieces[i].from < pieces[i].to && (i == 0 || pieces[i].from >= pieces[i - 1].to);
+
+        check(ordered && pieces.back().to == audio.frames(), "cuts never cross");
+    }
+
+    //==========================================================================
+    // Filing.
+    const auto root = juce::File::createTempFile("quarry-title-split");
+    root.deleteFile();
+    root.createDirectory();
+
+    const auto describe = [](const juce::String& title)
+    {
+        SampleMetadata about;
+        about.capturedAt = juce::Time(2026, 11, 23, 12, 30, 15);
+        about.source.processName = "app.exe";
+        about.source.windowTitle = title;
+        return about;
+    };
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    {
+        const auto audio = makeTake({ { 10, 0.5f }, { 1, 0.0f }, { 9, 0.5f } });
+        auto about = describe("Second");
+        about.split.recording = "abc";
+        about.split.index = 2;
+        about.split.count = 2;
+        about.split.startSec = 10.5;
+        about.split.endSec = 20.0;
+
+        const auto from = (std::int64_t) (10.5 * rate);
+        const auto filed = fileTake(audio, from, audio.frames(), rate, about, juce::Image(juce::Image::RGB, 8, 8, true), root);
+        check(filed.ok && filed.message.startsWith("Kept 9."), "a piece is filed");
+        check(filed.metadata.trim.foundSound && std::abs(filed.metadata.trim.startSec - 0.498) < 0.001, "and trimmed from its own start");
+
+        const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(filed.audioFile));
+        check(reader != nullptr && reader->lengthInSamples == (juce::int64) std::llround(9.002 * rate) && reader->numChannels == 2,
+              "to the length it says");
+
+        if (reader != nullptr)
+        {
+            juce::AudioBuffer<float> back(2, (int) reader->lengthInSamples);
+            reader->read(&back, 0, back.getNumSamples(), 0, true, true);
+            auto same = true;
+            int at = 0;
+
+            audio.forEachRun(audio.frames() - reader->lengthInSamples, audio.frames(), [&](const float* const* run, int count)
+            {
+                for (int i = 0; i < count; ++i, ++at)
+                    same = same && back.getSample(0, at) == run[0][i] && back.getSample(1, at) == run[1][i];
+                return true;
+            });
+            check(same, "with exactly the samples that were recorded");
+        }
+
+        const auto sidecar = juce::JSON::parse(filed.sidecarFile);
+        const auto split = sidecar.getProperty("split", juce::var());
+        check(split.getProperty("recording", {}).toString() == "abc" && (int) split.getProperty("index", {}) == 2
+                  && (double) split.getProperty("startSec", {}) == 10.5, "the sidecar says which part of what it is");
+        check(! describe("x").toJson().contains("\"split\""), "a take that was not divided has no split block");
+        check(filed.audioFile.withFileExtension("png").existsAsFile()
+                  && sidecar.getProperty("source", {}).getProperty("screenshot", {}).toString() == filed.audioFile.withFileExtension("png").getFileName(),
+              "its picture is beside it");
+
+        const auto again = fileTake(audio, from, audio.frames(), rate, about, {}, root);
+        check(again.ok && again.audioFile != filed.audioFile, "the same name twice does not overwrite");
+    }
+
+    //==========================================================================
+    // A disk that will not take it.
+    {
+        const auto audio = makeTake({ { 60, 0.5f } });
+        juce::MemoryBlock all, some;
+        const auto full = writeWav(std::make_unique<SmallDisk>(all, 100000000), audio, 0, audio.frames(), rate, {});
+        check(full.frames == audio.frames() && full.headerBytes > 0
+                  && (std::int64_t) all.getSize() >= full.headerBytes + full.frames * 8, "a wav that fits is all there");
+
+        const auto part = writeWav(std::make_unique<SmallDisk>(some, 1000000), audio, 0, audio.frames(), rate, {});
+        check(part.frames > 0 && part.frames < audio.frames(), "a full disk is noticed, not reported as written");
+
+        const std::unique_ptr<juce::AudioFormatReader> reader(
+            juce::WavAudioFormat().createReaderFor(new juce::MemoryInputStream(some, false), true));
+        check(reader != nullptr && reader->lengthInSamples == part.frames, "and what did fit is still a wav");
+    }
+    {
+        // The library folder's name is taken by a file, so nothing can be made inside it.
+        const auto blocked = root.getChildFile("not-a-folder");
+        blocked.replaceWithText("x");
+        const auto filed = fileTake(makeTake({ { 2, 0.5f } }), 0, (std::int64_t) (2 * rate), rate, describe("x"), {}, blocked);
+        check(! filed.ok && filed.audioFile == juce::File() && filed.message.isNotEmpty(), "a folder that cannot be made is said so");
+    }
+
+    root.deleteRecursively();
+
+    //==========================================================================
+    // Asking a slow application.
+    {
+        juce::WaitableEvent begun, release;
+        juce::StringArray ran;
+        juce::CriticalSection lock;
+        const auto note = [&](const char* name) { const juce::ScopedLock l(lock); ran.add(name); };
+
+        NewestJob jobs;
+        check(jobs.waitUntilIdle(0), "idle before anything is asked");
+        jobs.post([&] { begun.signal(); release.wait(5000); note("first"); });
+        check(begun.wait(5000), "the first job starts");
+        jobs.post([&] { note("overtaken"); });
+        jobs.post([&] { note("newest"); });
+        check(! jobs.waitUntilIdle(20), "not idle while one is running");
+        release.signal();
+        check(jobs.waitUntilIdle(5000), "idle again after");
+        const juce::ScopedLock l(lock);
+        check(ran.joinIntoString(" ") == "first newest", "only the newest of those waiting ran");
+    }
+
+    if (failures == 0)
+        std::cout << "All title split tests passed" << std::endl;
+
+    return failures == 0;
+}
+
+#endif // QUARRY_TITLE_SPLIT_TEST_H
