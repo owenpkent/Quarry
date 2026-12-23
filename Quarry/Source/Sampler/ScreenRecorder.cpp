@@ -51,6 +51,7 @@
 #if JUCE_WINDOWS
 
 #include "ScreenMath.h"
+#include "SourceIdentity.h"
 
 #include <algorithm>
 #include <chrono>
@@ -902,9 +903,23 @@ struct ScreenRecorder::Impl
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
 
         if (target.windowHandle != 0)
-            mfCheck(interop->CreateForWindow(reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.windowHandle)),
-                                             winrt::guid_of<wgc::IGraphicsCaptureItem>(), winrt::put_abi(item)),
-                    "CreateForWindow");
+        {
+            // start() checked the window, but this runs later, after Direct3D is up, and
+            // CreateForWindow films whatever the handle names when it is called. Checked again on
+            // either side of it, so an item made for a window that changed is never used.
+            const auto stillPicked = [this] {
+                return isPickableWindow(target.windowHandle, target.ownerPid);
+            };
+
+            const auto bound = screenmath::bindWhilePicked(stillPicked, [&] {
+                mfCheck(interop->CreateForWindow(reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.windowHandle)),
+                                                 winrt::guid_of<wgc::IGraphicsCaptureItem>(), winrt::put_abi(item)),
+                        "CreateForWindow");
+            });
+
+            if (! bound)
+                throw std::runtime_error("the window changed before the picture started");
+        }
         else
             mfCheck(interop->CreateForMonitor(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY),
                                               winrt::guid_of<wgc::IGraphicsCaptureItem>(), winrt::put_abi(item)),

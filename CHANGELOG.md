@@ -7,6 +7,26 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
+  (title, date, time to the second) in one folder per month, `2026-11`, in place of
+  `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count
+  and the browser and site names, keeps its case and spaces, falls back to the application
+  name and then to "Take", and collisions become ` (2)`, ` (3)`. The library row shows the
+  same tidied title. Existing files are not renamed and still list.
+- The Sample page's library is one list of every take instead of a folder browser. A panel on
+  the left finds takes by date (a fold-out year, month and day tree, with Today, Yesterday and
+  Last 7 days), by name or by where they came from. The search box also matches dates, a WORDS
+  menu offers recent searches and common words so you can search without typing, and VIDEO and
+  LENGTH filters and a sort sit beside it. Each take shows its picture, and the one you pick
+  shows a larger picture and a waveform. A take you just recorded or downloaded lands selected
+  and tagged NEW.
+- The Sample page opens in a wider window, about 1300 across, so the list has room for whole
+  titles with the picked take beside it. The window goes back to its usual width on
+  Transcribe. A display too small for the wider window gets as wide a one as it has room
+  for, and never a narrower one than before.
+
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,
@@ -19,8 +39,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tray, on another desktop, suspended) is kept, and cannot be recorded until it is showing again.
   The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
   not change under an open menu; picking a window that has just closed leaves the previous pick
-  as it was. A pick of an application with no window records its sound only, with no title or
-  screenshot, instead of describing a window that opened since.
+  as it was, and so does picking a window whose recorded process changed while the menu was
+  open (a tab started playing). The arrow keys on the closed dropdown open its menu instead of
+  changing what it shows without choosing it, which left the box naming one source while
+  Record took another. The picture checks the window again when it starts filming, after
+  Record, so a window that closed and whose handle went to another application in between is
+  never filmed: the take goes on as sound only and says why. A pick of an application with no
+  window records its sound only, with no title or screenshot, instead of describing a window
+  that opened since.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
@@ -30,8 +56,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Sample page's window list no longer reshuffles while you scroll it. It was re-sorted four
   times a second by live level and window stacking order, so rows moved under the pointer
   whenever two applications played, music paused between notes, or another window was clicked.
-  Applications now rank by whether they have been quiet for less than three seconds, then by
-  name, and the three seconds are kept per application, so a helper process that drops out for
+  Applications now rank by whether they have been quiet for less than three seconds, then,
+  among the quiet ones, those holding an audio session ahead of those only showing a window,
+  then by name, and the three seconds are kept per application, so a helper process that drops out for
   a moment does not move its application. Windows keep their rows inside an application, also
   when the process behind one of them changes. An application is the process that owns the
   window, so a browser does not change places when the audio process behind one of its tabs
@@ -39,10 +66,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opens waits until the pointer leaves, and one that closes stays as a dimmed row that cannot
   be picked. The list re-ranks once, when the pointer leaves it. Closing the window you picked
   disables Record once the list has refreshed, instead of moving the recording to another
-  window of the same application; pick again, or the window comes back.
-- The Sample page's two lists scroll about one row per mouse wheel notch. JUCE's default
-  step jumped more than three rows a notch, which made it hard to stop on the row you
-  wanted.
+  window of the same application; pick again, or the window comes back. When two processes
+  play into one window (a launcher and its game), each row names its process, so the two no
+  longer look the same.
+- The Sample page's volume fix says so when it could not raise everything. An application can
+  play through several sounds; the fix raised one and said "back to full volume" while another
+  stayed low. It now reads the volume back, and when one is still low it says so and points to
+  the Windows Volume Mixer.
+- The Sample page's window list scrolls about one row per mouse wheel notch, as the library
+  already does. JUCE's default step jumped more than three rows a notch, which made it hard to
+  stop on the row you wanted.
 
 ### Changed
 

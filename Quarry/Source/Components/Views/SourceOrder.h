@@ -373,6 +373,24 @@ constexpr size_t none = std::numeric_limits<size_t>::max();
  * to nothing: a sibling of the same application is another window, not the one that was chosen.
  * `isGone` marks placeholders, which never resolve.
  */
+/**
+ * True when another row records a different process into the same window. A launcher and its
+ * game can both report one window; the title is then the same on both rows and only the process
+ * says which of them Record will capture, so the row has to name it.
+ */
+inline bool sharesWindow(const std::vector<Key>& rowKeys, size_t index)
+{
+    const auto& mine = rowKeys[index];
+
+    if (mine.windowHandle == 0)
+        return false;
+
+    return std::any_of(rowKeys.begin(), rowKeys.end(), [&mine](const Key& other) {
+        return other.ownerPid == mine.ownerPid && other.windowHandle == mine.windowHandle
+            && other.processId != mine.processId;
+    });
+}
+
 inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
 {
     for (size_t i = 0; i < rowKeys.size(); ++i)
@@ -470,6 +488,42 @@ inline std::optional<SourcePick> pickForItem(const std::vector<SourcePick>& item
  *  - `picked`: the item's pick, to become the pick as it was when the menu was built.
  *  - `closed`: the item named a row that is no longer there; the current pick is unchanged.
  */
+/**
+ * A pick still means what it meant when it was offered. A window the list shows must still be a
+ * row with the whole key: the process recording into a window can change under it (a tab starts
+ * playing), and the item then no longer says what Record would take. A window the list does not
+ * show is asked of Windows through `windowOwned` (hidden, on another desktop, or the list is
+ * stale), and a windowless session must still be a row.
+ */
+inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKeys, const std::vector<bool>& isGone,
+                           const std::function<bool(const Key&)>& windowOwned)
+{
+    if (! pick.isRow())
+        return true;
+
+    if (pick.isWindow())
+    {
+        bool listed = false;
+
+        for (size_t i = 0; i < rowKeys.size(); ++i)
+        {
+            const auto& row = rowKeys[i];
+
+            if (isGone[i] || row.windowHandle != pick.key.windowHandle || row.ownerPid != pick.key.ownerPid)
+                continue;
+
+            if (row == pick.key)
+                return true;
+
+            listed = true;
+        }
+
+        return ! listed && windowOwned && windowOwned(pick.key);
+    }
+
+    return resolvePick(pick, rowKeys, isGone) != none;
+}
+
 struct MenuChoice
 {
     enum class Kind { dismissed, picked, closed };

@@ -24,6 +24,7 @@
 // Colours::transparentBlack: windows.h declares a Rectangle() that makes the unqualified
 // name ambiguous, and wingdi.h defines TRANSPARENT as the integer 1, which turns
 // UIDefines' colour of that name into a number halfway through an argument list.
+#include "Sampler/SampleMath.h"
 #include "Sampler/SampleRecorder.h"
 #include "Sampler/ScreenRecorder.h"
 #include "Sampler/TakeDrag.h"
@@ -34,6 +35,7 @@ using okstudio::capture::WasapiProcessLoopback;
 namespace
 {
 constexpr int rowHeight = 34; // The line's minimum hit target. Nothing here is smaller.
+
 constexpr int buttonHeight = 36;
 
 /** A list that moves about one row per wheel notch. JUCE scrolls 14 steps per unit of wheel
@@ -73,18 +75,6 @@ constexpr int meterHeight = 14;
 constexpr int capturesButtonHeight = 24;
 constexpr int narrowWidth = 300;
 
-/** The library's fixed columns. What is left over is what the capture was.
-
-    Three, deliberately. The application was on every row and said the same thing on each,
-    which is a column that costs a scan and returns nothing. Loudness and whether the source
-    was guessed are both real, and both belong to using a sample rather than finding one; they
-    stay in the sidecar. */
-constexpr int whenWidth = 52;
-constexpr int lengthWidth = 56;
-
-/** The "VIDEO" tag on a row whose take has a picture. */
-constexpr int videoTagWidth = 44;
-
 /** The gutter an application's name sits in, to the left of its windows' titles.
 
     Wide enough for the names that actually turn up. It was 64, which truncated
@@ -111,33 +101,6 @@ constexpr int statusHeight = 34;
 /** What the status line says when the picked window is no longer in the list. */
 const String closedNotice = "The window you picked closed. Pick another.";
 const String notShowingNotice = "The window you picked is not showing. Record waits for it.";
-
-/** The immediate child of `under` that `file` sits somewhere inside.
-
-    An invalid File when `file` is directly in `under`, or not inside it at all. This is what
-    turns a flat list of capture paths back into the one level of folders above them. */
-File branchOf(const File& under, const File& file)
-{
-    if (! file.isAChildOf(under))
-        return {};
-
-    auto candidate = file.getParentDirectory();
-
-    if (candidate == under)
-        return {};
-
-    while (candidate.getParentDirectory() != under)
-    {
-        const auto up = candidate.getParentDirectory();
-
-        if (up == candidate) // the filesystem root, which `under` was not
-            return {};
-
-        candidate = up;
-    }
-
-    return candidate;
-}
 
 /** The application's name as it is read, rather than as the process table spells it. The
     extension is not something anyone picking a source is choosing between. */
@@ -253,21 +216,24 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
 
     //==========================================================================
     // The library: everything captured so far, read back off its own sidecars.
-    mLibraryModel = std::make_unique<LibraryModel>(*this);
+    mLibraryView = std::make_unique<SampleLibraryView>();
+    mLibraryView->onSelectionChanged = [this]() {
+        // A scan or a delete lands here too, and the status line has already said what it has to.
+        if (! mQuietSelection)
+        {
+            if (const auto* entry = mLibraryView->selectedEntry())
+                mStatusText = quarry::sampler::browse::takeTitle(*entry);
 
-    mLibraryList = std::make_unique<OneRowWheelList>("Library", mLibraryModel.get());
-    mLibraryList->setRowHeight(rowHeight);
-    mLibraryList->setColour(ListBox::backgroundColourId, PANEL_BOT);
-    mLibraryList->setColour(ListBox::outlineColourId, Colours::transparentBlack);
-    addAndMakeVisible(*mLibraryList);
+            mDownloadNote.clear();
+        }
 
-    mSearchBox = std::make_unique<TextEditor>("Search");
-    mSearchBox->setTextToShowWhenEmpty("search captures", TEXT_DIM);
-    mSearchBox->setColour(TextEditor::backgroundColourId, PANEL_BOT);
-    mSearchBox->setColour(TextEditor::textColourId, TEXT_MAIN);
-    mSearchBox->setColour(TextEditor::outlineColourId, Colours::transparentBlack);
-    mSearchBox->onTextChange = [this]() { _rebuildBrowse(); };
-    addAndMakeVisible(*mSearchBox);
+        _updateEnablements();
+        repaint();
+    };
+    mLibraryView->onTranscribe = [this](const quarry::sampler::LibraryEntry&) { _openSelectedInTranscribe(); };
+    mLibraryView->onReveal = [this](const quarry::sampler::LibraryEntry&) { _revealSelected(); };
+    mLibraryView->onDelete = [this](const quarry::sampler::LibraryEntry&) { _deleteSelected(); };
+    addAndMakeVisible(*mLibraryView);
 
     mLinkBox = std::make_unique<TextEditor>("Link");
     mLinkBox->setTextToShowWhenEmpty("paste a YouTube or other video link", TEXT_DIM);
@@ -345,10 +311,6 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
             _submitLink(mLinkBox->getText());
     });
 
-    mTranscribeButton = makeLibraryButton("TRANSCRIBE", [this]() { _openSelectedInTranscribe(); });
-    mRevealButton = makeLibraryButton("SHOW IN FOLDER", [this]() { _revealSelected(); });
-    mDeleteButton = makeLibraryButton("DELETE", [this]() { _deleteSelected(); });
-
     // Quiet, like the folder control beside it: showing the captures at all is a preference,
     // not part of the job the page is doing.
     mCapturesButton = std::make_unique<TextButton>("hide captures");
@@ -363,8 +325,6 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
         mStatusText = "This version of Windows cannot record a single application.";
     else
         mStatusText = "Pick an application, then record.";
-
-    mBrowseFolder = _libraryRoot();
 
     _refreshSources();
     _rescanLibrary();
@@ -472,6 +432,10 @@ String SamplePageView::_finishTake(bool& outWritten)
         status += " (no picture: " + picture.message + ")";
 
     outWritten = written.ok;
+
+    if (written.ok)
+        mLastWrittenFile = written.audioFile;
+
     return status;
 }
 
@@ -507,7 +471,6 @@ void SamplePageView::resized()
         mHeaderBounds = {};
         mSourceFilter->setBounds({});
         mLibraryHeaderBounds = {};
-        mLibraryColumnsBounds = {};
         mSelectionBounds = {};
 
         mSourceChooser->setBounds(column.removeFromTop(chooserHeight));
@@ -598,14 +561,6 @@ void SamplePageView::resized()
 
     library.removeFromTop(4);
 
-    auto libraryFooter = library.removeFromBottom(buttonHeight);
-    library.removeFromBottom(8);
-
-    mTranscribeButton->setBounds(libraryFooter.removeFromLeft(150));
-    libraryFooter.removeFromLeft(10);
-    mRevealButton->setBounds(libraryFooter.removeFromLeft(170));
-    mDeleteButton->setBounds(libraryFooter.removeFromRight(120));
-
     auto linkRow = library.removeFromTop(30);
     mDownloadButton->setBounds(linkRow.removeFromRight(110));
     linkRow.removeFromRight(6);
@@ -631,17 +586,9 @@ void SamplePageView::resized()
     mLinkBox->setColour(TextEditor::outlineColourId, accent);
     mLinkBox->setColour(TextEditor::focusedOutlineColourId, accent);
 
-    mSearchBox->setBounds(library.removeFromTop(26));
-    library.removeFromTop(8);
-
-    mLibraryColumnsBounds = library.removeFromTop(18);
-    library.removeFromTop(2);
-
-    // A list box whose height is not a whole number of rows slices the last one through the
-    // middle of its text, which reads as a rendering fault rather than as "there is more
-    // below". Give back the remainder instead.
-    library.removeFromBottom(library.getHeight() % rowHeight);
-    mLibraryList->setBounds(library);
+    // Everything left is the browser: it lays out its own search, navigation, list and picked
+    // take, and carries the buttons the page's footer used to.
+    mLibraryView->setBounds(library);
 }
 
 void SamplePageView::paint(Graphics& g)
@@ -663,15 +610,10 @@ void SamplePageView::paint(Graphics& g)
         // a setting sitting at the same weight as the content.
         auto libraryHeader = mLibraryHeaderBounds.withTrimmedLeft(10);
 
-        const auto root = _libraryRoot();
         const auto scanning = mScanRunning.load();
 
-        // Where you are, once you are anywhere but the top. A count of everything is the right
-        // thing to say about the whole folder and the wrong thing to say about one day inside
-        // it, which is what the browser is standing in.
-        const auto where = scanning                  ? String("reading ...")
-                         : mBrowseFolder != root     ? mBrowseFolder.getRelativePathFrom(root)
-                                                     : String((int) mAllEntries.size()) + " captured";
+        // Where you are is the browser's to say now; the header keeps the count of everything.
+        const auto where = scanning ? String("reading ...") : String(mCapturedCount) + " captured";
 
         g.drawText("CAPTURES", libraryHeader.removeFromLeft(88), Justification::centredLeft, false);
         g.drawText(where, libraryHeader, Justification::centredLeft, true);
@@ -679,7 +621,6 @@ void SamplePageView::paint(Graphics& g)
 
     if (mShowCaptures)
     {
-        _paintLibraryColumns(g);
         _paintSelection(g);
     }
 
@@ -693,25 +634,6 @@ void SamplePageView::paint(Graphics& g)
     // and neither the rail nor the narrow window is wide enough to say it on one. Inset both
     // sides, because with the captures away there is nothing to the right to stop it.
     g.drawFittedText(mDownloadNote.resolve(mStatusText), mStatusBounds.reduced(6, 0), Justification::bottomLeft, 2);
-}
-
-void SamplePageView::_paintLibraryColumns(Graphics& g)
-{
-    auto columns = mLibraryColumnsBounds.reduced(10, 0);
-
-    if (columns.getWidth() < 200)
-        return;
-
-    g.setColour(TEXT_DIM);
-    g.setFont(UIDefines::LABEL_FONT().withHeight(11.0f));
-
-    // Right to left, matching the row beneath, so a heading cannot drift off its column.
-    g.drawText("LENGTH", columns.removeFromRight(lengthWidth), Justification::centredRight, false);
-    columns.removeFromRight(10);
-
-    g.drawText("WHEN", columns.removeFromLeft(whenWidth), Justification::centredLeft, false);
-    columns.removeFromLeft(10);
-    g.drawText("CAPTURE", columns, Justification::centredLeft, false);
 }
 
 void SamplePageView::_paintSelection(Graphics& g)
@@ -757,7 +679,10 @@ void SamplePageView::_paintSelection(Graphics& g)
 
     // The full window title, wrapped. The row above elides it, and with two windows of one
     // application the elided tail is exactly the part that says which of them this is.
+    // A window two processes record into leads with the process, so a long title wrapping to
+    // the panel's last line cannot push out the one part that tells the two apart.
     const auto title = everything ? _everythingLabel()
+                     : source->sharesWindow ? _titleOf(*source)
                      : source->windowTitle.isNotEmpty() ? source->windowTitle
                                                         : appLabel(source->name);
 
@@ -776,6 +701,7 @@ void SamplePageView::_paintSelection(Graphics& g)
     // Only when it adds something. On an application showing one window the title above is
     // already the process name, and saying it twice reads as a bug.
     const auto beneath = everything ? String("every application at once")
+                       : source->sharesWindow ? String()
                        : appLabel(source->name) != title ? appLabel(source->name)
                                                          : String();
 
@@ -911,7 +837,10 @@ void SamplePageView::_finishLink(const TranscriptionManager::DownloadResult& inR
         if (inResult.failed > 0)
             mDownloadNote.set(mStatusText);
 
+        // Fetched by the person just now, so it is new to them, and it says what it is.
         mPendingSelect = newest;
+        mPendingIsNew = true;
+        mPendingSayTitle = true;
         _setLinkState(LinkState::idle, {});
         _rescanLibrary();
         return;
@@ -922,38 +851,29 @@ void SamplePageView::_finishLink(const TranscriptionManager::DownloadResult& inR
                       + inResult.outDir.getFullPathName() + failedText);
 }
 
-bool SamplePageView::_selectFile(const File& inAudio)
+bool SamplePageView::_selectFile(const File& inAudio, bool inIsNew, bool inSayTitle)
 {
-    for (const auto& entry : mAllEntries)
+    // The view's own callback would write the title over the status line; whether that is wanted
+    // is the caller's to say.
+    mQuietSelection = true;
+    const auto found = mLibraryView->selectFile(inAudio, inIsNew);
+    mQuietSelection = false;
+
+    if (! found)
+        return false;
+
+    if (inSayTitle)
     {
-        if (entry.audioFile != inAudio)
-            continue;
-
-        // Out of any search, into the folder the file is in, so the row is on screen to select.
-        if (mSearchBox != nullptr && mSearchBox->getText().isNotEmpty())
-            mSearchBox->setText({}, false);
-
-        mBrowseFolder = inAudio.getParentDirectory();
-        _rebuildBrowse();
-
-        for (size_t i = 0; i < mShownEntries.size(); ++i)
+        if (const auto* entry = mLibraryView->selectedEntry())
         {
-            if (mShownEntries[i].audioFile == inAudio)
-            {
-                mSelectedEntryRow = (int) i;
-                mLibraryList->scrollToEnsureRowIsOnscreen(_upRowCount() + (int) mBrowseFolders.size() + (int) i);
-                mStatusText = mShownEntries[i].windowTitle.isNotEmpty() ? mShownEntries[i].windowTitle
-                                                                       : mShownEntries[i].displayName();
-                mDownloadNote.anchor(mStatusText);
-                _updateEnablements();
-                mLibraryList->repaint();
-                repaint();
-                return true;
-            }
+            mStatusText = quarry::sampler::browse::takeTitle(*entry);
+            mDownloadNote.anchor(mStatusText);
         }
     }
 
-    return false;
+    _updateEnablements();
+    repaint();
+    return true;
 }
 
 void SamplePageView::_setMedia(const String& inMedia)
@@ -1380,6 +1300,15 @@ void SamplePageView::_refreshSources()
         ordered[i].oneOfSeveral = siblings > 1;
     }
 
+    std::vector<SourceOrder::Key> orderedKeys;
+    orderedKeys.reserve(ordered.size());
+
+    for (const auto& row : ordered)
+        orderedKeys.push_back(_keyOf(row));
+
+    for (size_t i = 0; i < ordered.size(); ++i)
+        ordered[i].sharesWindow = SourceOrder::sharesWindow(orderedKeys, i);
+
     mSources = std::move(ordered);
     _dropPickIfWindowGone();
     _applySourceFilter(hold);
@@ -1649,7 +1578,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
 
     g.setColour(TEXT_MAIN.withMultipliedAlpha(textAlpha));
     g.setFont(UIDefines::ROW_TITLE_FONT());
-    g.drawText(source.windowTitle, text, Justification::centredLeft, true);
+    g.drawText(_titleOf(source), text, Justification::centredLeft, true);
 
     paintMeter(meter);
 }
@@ -1695,8 +1624,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
 
         // Say the window back, because on a row that is one of several it is the only part
         // that identifies what was picked.
-        const auto what = picked.oneOfSeveral && picked.windowTitle.isNotEmpty() ? picked.windowTitle
-                                                                                 : picked.name;
+        const auto what = _titleOf(picked);
 
         mStatusText = picked.hasAudioSession
                         ? "Ready to record " + what
@@ -1730,6 +1658,14 @@ const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
 
     const auto index = SourceOrder::resolvePick(mPick, keys, isGone);
     return index == SourceOrder::none ? nullptr : &mSources[index];
+}
+
+String SamplePageView::_titleOf(const SourceRow& inRow)
+{
+    if (inRow.sharesWindow)
+        return appLabel(inRow.name) + ": " + (inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : String("window"));
+
+    return inRow.oneOfSeveral && inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : inRow.name;
 }
 
 SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
@@ -1846,10 +1782,8 @@ void SamplePageView::_updateEnablements()
 
     mFolderButton->setTooltip("Captures are kept in " + _libraryRoot().getFullPathName());
 
-    const auto haveEntry = _selectedEntry() != nullptr;
-    mTranscribeButton->setEnabled(haveEntry && ! recording);
-    mRevealButton->setEnabled(haveEntry);
-    mDeleteButton->setEnabled(haveEntry);
+    if (mLibraryView != nullptr)
+        mLibraryView->setTranscribeAllowed(! recording);
 }
 
 //==============================================================================
@@ -1871,9 +1805,15 @@ void SamplePageView::_toggleRecording()
         mRecordLevel[0] = 0.0f;
         mRecordLevel[1] = 0.0f;
 
-        // A take that just landed should be in the list without being asked for.
+        // A take that just landed should be in the list without being asked for, selected and
+        // tagged NEW. The status line keeps saying where it was saved rather than its title.
         if (written)
+        {
+            mPendingSelect = mLastWrittenFile;
+            mPendingIsNew = true;
+            mPendingSayTitle = false;
             _rescanLibrary();
+        }
 
         _updateEnablements();
         repaint();
@@ -1934,6 +1874,7 @@ void SamplePageView::_toggleRecording()
         else if (mPick.isWindow())
         {
             pictureTarget.windowHandle = mPick.key.windowHandle;
+            pictureTarget.ownerPid = mPick.key.ownerPid;
             wantPicture = true;
         }
         else
@@ -1994,8 +1935,7 @@ void SamplePageView::_toggleRecording()
                                    mPick.isWindow() ? mPick.key.windowHandle : 0,
                                    mPick.key.ownerPid);
 
-        what = source->oneOfSeveral && source->windowTitle.isNotEmpty() ? source->windowTitle
-                                                                        : source->name;
+        what = _titleOf(*source);
     }
 
     if (started.failed())
@@ -2057,174 +1997,29 @@ void SamplePageView::_fixSelectedVolume()
     if (source == nullptr)
         return;
 
-    if (WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f))
-        mStatusText = "Set " + source->name + " back to full volume.";
-    else
-        mStatusText = "Could not change that application's volume.";
+    const auto name = appLabel(source->name);
+    const bool set = WasapiProcessLoopback::setSessionVolume(source->processId, 1.0f);
 
+    // Read it back rather than trust the call. An application can hold several sessions; the
+    // warning is the lowest of them, and Windows is asked to set one, the first it lists. Saying
+    // "back to full volume" with another still at 30% sends a quiet take out the door.
     _refreshSources();
+
+    const auto* after = _selectedSource();
+
+    if (! set)
+        mStatusText = "Could not change that application's volume.";
+    else if (after != nullptr && after->hasAudioSession && after->volume < 0.999f)
+        mStatusText = name + " has another sound still at " + String(roundToInt(after->volume * 100.0f))
+                    + "%. Raise it in the Windows Volume Mixer.";
+    else
+        mStatusText = "Set " + name + " back to full volume.";
+
     repaint();
 }
 
 //==============================================================================
 // The library.
-
-int SamplePageView::LibraryModel::getNumRows()
-{
-    return owner._upRowCount() + (int) owner.mBrowseFolders.size() + (int) owner.mShownEntries.size();
-}
-
-void SamplePageView::LibraryModel::paintListBoxItem(int row, Graphics& g, int width, int height, bool)
-{
-    const auto ups = owner._upRowCount();
-    const auto folders = (int) owner.mBrowseFolders.size();
-
-    if (! isPositiveAndBelow(row, getNumRows()))
-        return;
-
-    // Only a take can be the selection; the way back up and the folders are somewhere to
-    // go, so they stripe like everything else but never take the accent bar.
-    const auto entryRowForSelection = row - ups - folders;
-    const auto rowIsChosen = entryRowForSelection >= 0 && entryRowForSelection == owner.mSelectedEntryRow;
-
-    const auto fullRow = juce::Rectangle<int>(0, 0, width, height);
-    quarry::lnf::listRowBackground(g, fullRow, row, rowIsChosen,
-                                   okstudio::obsidian::accentOf(owner).base);
-
-    auto bounds = fullRow.reduced(2, 1);
-    bounds.removeFromLeft(3);
-
-    g.setFont(UIDefines::ROW_TITLE_FONT());
-
-    // The way back up, and the folders inside this one, both read as somewhere to go. Only the
-    // takes below them are something to play, so only they can be the selection.
-    if (row < ups + folders)
-    {
-        auto text = bounds.reduced(8, 0);
-
-        g.setColour(TEXT_DIM);
-
-        if (row < ups)
-        {
-            g.setFont(UIDefines::ROW_META_FONT());
-            g.drawText("..", text.removeFromLeft(whenWidth), Justification::centredLeft, false);
-            text.removeFromLeft(10);
-            g.drawText("back to " + owner.mBrowseFolder.getParentDirectory().getFileName(), text,
-                       Justification::centredLeft, true);
-            return;
-        }
-
-        const auto index = (size_t) (row - ups);
-        const auto held = owner.mBrowseCounts[index];
-
-        g.setFont(UIDefines::ROW_META_FONT());
-        g.drawText(String(held) + (held == 1 ? " take" : " takes"),
-                   text.removeFromRight(lengthWidth + 30), Justification::centredRight, false);
-        text.removeFromRight(10);
-
-        g.drawText(">", text.removeFromLeft(whenWidth), Justification::centredLeft, false);
-        text.removeFromLeft(10);
-
-        g.setColour(TEXT_MAIN);
-        g.setFont(UIDefines::ROW_TITLE_FONT());
-        g.drawText(owner.mBrowseFolders[index].getFileName(), text, Justification::centredLeft, true);
-        return;
-    }
-
-    const auto& entry = owner.mShownEntries[(size_t) entryRowForSelection];
-
-    // The fill and the accent bar are already down: listRowBackground drew them at the top
-    // of this function, where it also knows the stripe phase, so there is no second
-    // selection test to make here.
-
-    auto text = bounds.reduced(8, 0);
-
-    // Right to left, so the numbers line up down the list however long the names are.
-    g.setColour(TEXT_DIM);
-    g.setFont(UIDefines::ROW_META_FONT());
-    g.drawText(String(entry.durationSec, 1) + " s", text.removeFromRight(lengthWidth),
-               Justification::centredRight, false);
-    text.removeFromRight(10);
-
-    // A take that was filmed says so, to the left of the length. Dim like the numbers: it is
-    // a fact about the take, not something to read before the name.
-    if (entry.videoFile != File())
-    {
-        g.drawText("VIDEO", text.removeFromRight(videoTagWidth), Justification::centredRight, false);
-        text.removeFromRight(10);
-    }
-
-    // The time it was taken, rather than the digits the file name starts with. Same fact,
-    // read without decoding it.
-    g.drawText(entry.capturedAt.toString(false, true, false, true), text.removeFromLeft(whenWidth),
-               Justification::centredLeft, false);
-    text.removeFromLeft(10);
-
-    // What the window said, which is what the capture is of. The file name is a slug built
-    // from it and reads like one; it stays the name on disk and in search, not on the row.
-    const auto name = entry.windowTitle.isNotEmpty() ? entry.windowTitle : entry.displayName();
-
-    g.setColour(TEXT_MAIN);
-    g.setFont(UIDefines::ROW_TITLE_FONT());
-    g.drawText(name, text, Justification::centredLeft, true);
-}
-
-void SamplePageView::LibraryModel::listBoxItemClicked(int row, const MouseEvent&)
-{
-    const auto ups = owner._upRowCount();
-    const auto folders = (int) owner.mBrowseFolders.size();
-
-    if (! isPositiveAndBelow(row, getNumRows()))
-        return;
-
-    if (row < ups)
-    {
-        owner._enterFolder(owner.mBrowseFolder.getParentDirectory());
-        return;
-    }
-
-    if (row < ups + folders)
-    {
-        owner._enterFolder(owner.mBrowseFolders[(size_t) (row - ups)]);
-        return;
-    }
-
-    const auto entryRow = row - ups - folders;
-    owner.mSelectedEntryRow = entryRow;
-
-    const auto& entry = owner.mShownEntries[(size_t) entryRow];
-    owner.mDownloadNote.clear();
-    owner.mStatusText = entry.windowTitle.isNotEmpty() ? entry.windowTitle : entry.displayName();
-
-    owner._updateEnablements();
-    owner.mLibraryList->repaint();
-    owner.repaint();
-}
-
-var SamplePageView::LibraryModel::getDragSourceDescription(const SparseSet<int>& rowsToDescribe)
-{
-    // One take at a time, and only a take: the way back up and the folders are somewhere to go.
-    // The rows asked about are the list's own selection, which the press has just made and which
-    // _rebuildBrowse clears, so a press that walked into a folder leaves nothing here to drag.
-    if (rowsToDescribe.size() != 1)
-        return {};
-
-    const auto index = quarry::sampler::takeIndexForRow(
-        rowsToDescribe[0], owner._upRowCount(), (int) owner.mBrowseFolders.size(), (int) owner.mShownEntries.size());
-
-    if (index < 0)
-        return {};
-
-    return quarry::sampler::takeDragDescription(owner.mShownEntries[(size_t) index].audioFile);
-}
-
-String SamplePageView::LibraryModel::getTooltipForRow(int row)
-{
-    const auto index = quarry::sampler::takeIndexForRow(
-        row, owner._upRowCount(), (int) owner.mBrowseFolders.size(), (int) owner.mShownEntries.size());
-
-    return index < 0 ? String() : String("Drag onto a track in Ableton, or into any other app");
-}
 
 bool SamplePageView::shouldDropFilesWhenDraggedExternally(const DragAndDropTarget::SourceDetails& details,
                                                           StringArray& files,
@@ -2234,7 +2029,7 @@ bool SamplePageView::shouldDropFilesWhenDraggedExternally(const DragAndDropTarge
     // describing nothing.
     canMoveFiles = false;
 
-    if (details.sourceComponent != mLibraryList.get())
+    if (mLibraryView == nullptr || ! mLibraryView->isTakeDragSource(details.sourceComponent.get()))
         return false;
 
     return quarry::sampler::filesForTakeDrag(details.description, files);
@@ -2242,10 +2037,7 @@ bool SamplePageView::shouldDropFilesWhenDraggedExternally(const DragAndDropTarge
 
 const quarry::sampler::LibraryEntry* SamplePageView::_selectedEntry() const
 {
-    if (! isPositiveAndBelow(mSelectedEntryRow, (int) mShownEntries.size()))
-        return nullptr;
-
-    return &mShownEntries[(size_t) mSelectedEntryRow];
+    return mLibraryView != nullptr ? mLibraryView->selectedEntry() : nullptr;
 }
 
 void SamplePageView::_rescanLibrary()
@@ -2274,14 +2066,25 @@ void SamplePageView::_rescanLibrary()
             if (safe == nullptr)
                 return;
 
-            safe->mAllEntries = std::move(found);
+            safe->mCapturedCount = (int) found.size();
             safe->mScanRunning.store(false);
-            safe->_rebuildBrowse();
+
+            safe->mQuietSelection = true;
+            safe->mLibraryView->setEntries(std::move(found));
+            safe->mQuietSelection = false;
+
+            safe->_updateEnablements();
+            safe->repaint();
 
             const auto again = safe->mRescanAgain.exchange(false);
 
-            if (safe->mPendingSelect != File() && (safe->_selectFile(safe->mPendingSelect) || ! again))
+            if (safe->mPendingSelect != File()
+                && (safe->_selectFile(safe->mPendingSelect, safe->mPendingIsNew, safe->mPendingSayTitle) || ! again))
+            {
                 safe->mPendingSelect = File();
+                safe->mPendingIsNew = false;
+                safe->mPendingSayTitle = true;
+            }
 
             if (again)
                 safe->_rescanLibrary();
@@ -2354,11 +2157,6 @@ bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
     if (! inPick.isRow())
         return true;
 
-    // A window is asked of Windows: the list may be stale, and a window that is only hidden is
-    // still the one that was meant (Record says when it is not showing).
-    if (inPick.isWindow())
-        return quarry::sampler::isWindowOwnedBy(inPick.key.windowHandle, inPick.key.ownerPid);
-
     std::vector<SourceOrder::Key> keys;
     std::vector<bool> isGone;
 
@@ -2368,7 +2166,11 @@ bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
         isGone.push_back(source.gone);
     }
 
-    return SourceOrder::resolvePick(inPick, keys, isGone) != SourceOrder::none;
+    // A window the list does not show is asked of Windows: a window that is only hidden is still
+    // the one that was meant (Record says when it is not showing).
+    return SourceOrder::pickStillThere(inPick, keys, isGone, [](const SourceOrder::Key& inKey) {
+        return quarry::sampler::isWindowOwnedBy(inKey.windowHandle, inKey.ownerPid);
+    });
 }
 
 void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
@@ -2379,7 +2181,7 @@ void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
     const auto locked = mRecorder != nullptr && mRecorder->isRecording();
 
     if (inChoice.kind == Kind::closed && ! locked)
-        mStatusText = "That window closed.";
+        mStatusText = "That item closed or changed while the menu was open. Pick again.";
 
     if (inChoice.kind == Kind::picked && ! locked)
     {
@@ -2435,8 +2237,7 @@ void SamplePageView::_setCapturesVisible(bool shouldShow)
     mCapturesButton->setButtonText(shouldShow ? "hide captures" : "captures");
     mCapturesButton->setTitle(shouldShow ? "Hide captures" : "Show captures");
 
-    for (auto* part : { static_cast<Component*>(mLibraryList.get()),
-                        static_cast<Component*>(mSearchBox.get()),
+    for (auto* part : { static_cast<Component*>(mLibraryView.get()),
                         static_cast<Component*>(mLinkBox.get()),
                         static_cast<Component*>(mDownloadButton.get()),
                         static_cast<Component*>(mDownloadPathLabel.get()),
@@ -2445,9 +2246,6 @@ void SamplePageView::_setCapturesVisible(bool shouldShow)
                         static_cast<Component*>(mMediaButtons[1].get()),
                         static_cast<Component*>(mMediaButtons[2].get()),
                         static_cast<Component*>(mPlaylistToggle.get()),
-                        static_cast<Component*>(mTranscribeButton.get()),
-                        static_cast<Component*>(mRevealButton.get()),
-                        static_cast<Component*>(mDeleteButton.get()),
                         static_cast<Component*>(mFolderButton.get()),
                         static_cast<Component*>(mSourceList.get()),
                         static_cast<Component*>(mSourceFilter.get()) })
@@ -2468,95 +2266,6 @@ void SamplePageView::_setCapturesVisible(bool shouldShow)
         onPreferredWidthChanged();
 
     resized();
-    repaint();
-}
-
-int SamplePageView::_upRowCount() const
-{
-    if (mSearchBox != nullptr && mSearchBox->getText().trim().isNotEmpty())
-        return 0;
-
-    return mBrowseFolder != _libraryRoot() && mBrowseFolder != File() ? 1 : 0;
-}
-
-void SamplePageView::_enterFolder(const File& folder)
-{
-    const auto root = _libraryRoot();
-
-    // Never above the capture folder. A browser that can wander out into the rest of the disk
-    // is a different and much larger promise than the one this makes.
-    if (folder != root && ! folder.isAChildOf(root))
-        return;
-
-    mBrowseFolder = folder;
-    _rebuildBrowse();
-}
-
-void SamplePageView::_rebuildBrowse()
-{
-    const auto root = _libraryRoot();
-
-    if (mBrowseFolder == File() || (mBrowseFolder != root && ! mBrowseFolder.isAChildOf(root)))
-        mBrowseFolder = root;
-
-    mBrowseFolders.clear();
-    mBrowseCounts.clear();
-    mShownEntries.clear();
-    mSelectedEntryRow = -1;
-
-    const auto query = mSearchBox != nullptr ? mSearchBox->getText().trim() : String();
-
-    // A search looks everywhere. Not knowing which folder a thing is in is the whole reason
-    // anyone types in that box, so a query flattens the tree rather than filtering one level
-    // of it; the folders come back when the box is emptied.
-    if (query.isNotEmpty())
-    {
-        mShownEntries = quarry::sampler::SampleLibrary::filter(mAllEntries, query);
-    }
-    else
-    {
-        for (const auto& entry : mAllEntries)
-        {
-            if (entry.audioFile.getParentDirectory() == mBrowseFolder)
-            {
-                mShownEntries.push_back(entry);
-                continue;
-            }
-
-            // Folders come out of what the scan already found, not out of another walk of the
-            // disk, so one appears exactly when there is a capture somewhere inside it and
-            // never when it is empty.
-            const auto branch = branchOf(mBrowseFolder, entry.audioFile);
-
-            if (branch == File())
-                continue;
-
-            const auto at = std::find(mBrowseFolders.begin(), mBrowseFolders.end(), branch);
-
-            if (at == mBrowseFolders.end())
-            {
-                mBrowseFolders.push_back(branch);
-                mBrowseCounts.push_back(1);
-            }
-            else
-            {
-                ++mBrowseCounts[(size_t) std::distance(mBrowseFolders.begin(), at)];
-            }
-        }
-    }
-
-    if (mLibraryList != nullptr)
-    {
-        // The list keeps a selection of its own, by row number, and it is what a drag out of the
-        // list carries. The rows have just changed under it, so it goes the way of
-        // mSelectedEntryRow above: otherwise a press on a folder, which lands here, would leave
-        // whichever take now sits on that row number ready to be dragged.
-        mLibraryList->deselectAllRows();
-        mLibraryList->updateContent();
-        mLibraryList->repaint();
-    }
-
-    _updateEnablements();
     repaint();
 }
 

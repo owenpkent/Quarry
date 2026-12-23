@@ -358,6 +358,167 @@ inline juce::String slugify(const juce::String& text, int maxLength = 48)
 }
 
 /**
+ * Text reduced to something every filesystem accepts, but still readable: case, spaces and
+ * Unicode letters are kept. Characters Windows, macOS or Linux refuse in a file name
+ * (`<>:"/\|?*` and control characters) become spaces, runs of whitespace collapse to one
+ * space, and trailing dots and spaces go, since Windows silently drops them.
+ *
+ * A run of dots becomes one dot ("Wait... What" is "Wait. What"). The library refuses any
+ * companion file whose name holds "..", as a guard against a crafted sidecar reaching out of
+ * its folder (SampleLibrary::siblingNamed), so a take named with an ellipsis would lose its
+ * picture and its video in the list, and Delete would leave them on disk. The title as it
+ * was is still in the sidecar.
+ *
+ * Capped on a word boundary under the same rule as slugify: keep the last whole word unless
+ * that throws away more than half the name.
+ */
+inline juce::String fileSafeTitle(const juce::String& text, int maxLength = 60)
+{
+    juce::String out;
+    bool pendingSpace = false;
+
+    for (auto character : text)
+    {
+        const auto illegal = character < 32 || character == 127 || juce::String("<>:\"/\\|?*").containsChar(character);
+
+        if (illegal || juce::CharacterFunctions::isWhitespace(character))
+        {
+            pendingSpace = true;
+            continue;
+        }
+
+        if (character == '.' && ! pendingSpace && out.endsWithChar('.'))
+            continue;
+
+        if (pendingSpace && out.isNotEmpty())
+            out += ' ';
+
+        pendingSpace = false;
+        out += character;
+    }
+
+    if (maxLength > 0 && out.length() > maxLength)
+    {
+        out = out.substring(0, maxLength);
+
+        const auto lastSpace = out.lastIndexOfChar(' ');
+        if (lastSpace > maxLength / 2)
+            out = out.substring(0, lastSpace);
+    }
+
+    return out.trimCharactersAtEnd(" .");
+}
+
+/**
+ * The part of a URL's host that names the site: "youtube" for youtube.com and for
+ * music.youtube.com, "spotify" for open.spotify.com. Empty when there is no usable host.
+ * Plain string parsing, no public suffix list: a two letter country code after a short
+ * second level label ("bbc.co.uk") is treated as a two part suffix, which covers the
+ * common cases.
+ */
+inline juce::String siteLabelFromUrl(const juce::String& url)
+{
+    auto host = url.trim();
+
+    if (host.contains("://"))
+        host = host.fromFirstOccurrenceOf("://", false, false);
+
+    host = host.upToFirstOccurrenceOf("/", false, false)
+               .upToFirstOccurrenceOf("?", false, false)
+               .upToFirstOccurrenceOf("#", false, false)
+               .fromLastOccurrenceOf("@", false, false)
+               .upToLastOccurrenceOf(":", false, false)
+               .toLowerCase();
+
+    // upToLastOccurrenceOf returns the whole string when there is no colon, which is what
+    // we want; with a port it drops the port.
+    auto labels = juce::StringArray::fromTokens(host, ".", "");
+    labels.removeEmptyStrings();
+
+    while (labels.size() > 2 && (labels[0] == "www" || labels[0] == "m"))
+        labels.remove(0);
+
+    if (labels.size() < 2)
+        return {};
+
+    auto index = labels.size() - 2;
+
+    if (labels.size() >= 3 && labels[labels.size() - 1].length() == 2 && labels[index].length() <= 3)
+        --index;
+
+    return labels[index];
+}
+
+/** What a download's sidecar gives as its source in place of a process name. */
+inline const char* const downloadSourceName = "download";
+
+/**
+ * Text as it is compared when deciding whether a piece of a title is a name and nothing
+ * else: lower case, with its spaces tidied and without the zero width characters some
+ * applications put inside their own name. Every other character is kept, in any script.
+ */
+inline juce::String comparableText(const juce::String& text)
+{
+    juce::String out;
+    bool pendingSpace = false;
+
+    for (auto character : text)
+    {
+        if (character == 0x200b || character == 0x200c || character == 0x200d || character == 0xfeff)
+            continue;
+
+        if (juce::CharacterFunctions::isWhitespace(character) || character == 0xa0)
+        {
+            pendingSpace = true;
+            continue;
+        }
+
+        if (pendingSpace && out.isNotEmpty())
+            out += ' ';
+
+        pendingSpace = false;
+        out += juce::CharacterFunctions::toLowerCase(character);
+    }
+
+    return out;
+}
+
+/**
+ * The names an application signs its window titles with, as comparableText gives them: its
+ * process name ("spotify" for Spotify.exe), and for the browsers whose title says more than
+ * that, what it says. A short list, kept here, is the price of comparing whole segments: a
+ * rule loose enough to find "Google Chrome" from "chrome" without one also finds
+ * "Chrome Hearts". A browser that is not listed keeps its name in the title, which costs a
+ * longer take name and nothing else.
+ */
+inline juce::StringArray windowNamesOf(const juce::String& sourceName)
+{
+    const auto process = comparableText(sourceName.upToLastOccurrenceOf(".exe", false, true));
+
+    if (process.isEmpty() || sourceName == downloadSourceName)
+        return {};
+
+    juce::StringArray names;
+    names.add(process);
+
+    if (process == "chrome")
+    {
+        names.add("google chrome");
+    }
+    else if (process == "firefox")
+    {
+        names.add("mozilla firefox");
+        names.add("mozilla firefox private browsing");
+    }
+    else if (process == "msedge")
+    {
+        names.add("microsoft edge");
+    }
+
+    return names;
+}
+
+/**
  * A window title with the noise the application put in it taken back out.
  *
  * Browsers pad their titles at both ends. A real capture came back as
@@ -368,9 +529,36 @@ inline juce::String slugify(const juce::String& text, int maxLength = 48)
  * The trailing rule is general rather than a list of browsers: a segment goes only when it
  * names the source itself, so "silence - YouTube" keeps YouTube, and Spotify or a game does
  * the same thing without being enumerated here.
+ *
+ * When the page's URL is known, a trailing segment that names the site goes too, because
+ * the site is also in the metadata and only crowds the name: with a youtube.com address,
+ * "(273) 18+ / Demo - YouTube - Google Chrome" becomes "18+ / Demo". Without a URL the
+ * site name stays, since there is nothing to say it is the site rather than the title.
+ *
+ * Both rules are narrow on purpose, because the words that name an application or a site
+ * also turn up in titles. A segment goes only when the whole of it, as written, is a name
+ * and nothing else: every character is compared (see comparableText), so nothing a title
+ * says can be mistaken for a name by being left out of the comparison. The application is
+ * only ever the very last segment, and it is the process's own name ("Spotify") or the name
+ * that browser is known to sign with ("Google Chrome"), see windowNamesOf. The site is taken
+ * off once, and it is the site ("YouTube") or the site and "Music" ("YouTube Music"). So
+ * "Band - YouTube Star - YouTube - Google Chrome" keeps "Band - YouTube Star", and
+ * "Band - Chrome Hearts" and a title with other words beside the site's name in its last
+ * segment are left alone. The cost is that a name signed some other way ("Spotify Web
+ * Player", a browser not listed) stays in the take's name.
+ *
+ * A download's title came from the site's own record of the item, not from a window, so
+ * there is no branding in it to take out and it is returned as it is.
+ *
+ * One thing this cannot tell apart: a title that itself begins with a number in brackets
+ * looks exactly like a notification count, and loses it.
  */
-inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName)
+inline juce::String tidyWindowTitle(const juce::String& title, const juce::String& sourceName,
+                                    const juce::String& url = {})
 {
+    if (sourceName == downloadSourceName)
+        return title.trim();
+
     auto out = title.trim();
 
     // A leading "(413)" is a notification count, not part of what is playing.
@@ -382,13 +570,22 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
             out = out.substring(close + 1).trim();
     }
 
-    const auto sourceSlug = slugify(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+    const auto appNames = windowNamesOf(sourceName);
+    auto siteLabel = siteLabelFromUrl(url);
 
-    if (sourceSlug.isEmpty())
+    // A segment of one or two letters is as likely to be a title as a site.
+    if (siteLabel.length() < 3)
+        siteLabel = {};
+
+    if (appNames.isEmpty() && siteLabel.isEmpty())
         return out;
 
     // Titles separate with a hyphen, sometimes an en or em dash. Peel trailing segments off
-    // for as long as they are naming the application rather than the thing being played.
+    // for as long as they are naming the application or the site rather than the thing
+    // being played: the application first, if it is there, then the site, each once.
+    auto peeled = 0;
+    auto siteGone = false;
+
     for (;;)
     {
         auto cut = out.lastIndexOf(" - ");
@@ -408,48 +605,96 @@ inline juce::String tidyWindowTitle(const juce::String& title, const juce::Strin
         if (cut <= 0)
             break;
 
-        const auto tail = out.substring(cut + width).trim();
+        // The segment as written, every character of it: a comparison that had dropped the
+        // characters it did not know would take "YouTube" followed by a word in another
+        // script for the site's name, and the word would go with it.
+        const auto tail = comparableText(out.substring(cut + width));
 
-        if (! slugify(tail, 64).contains(sourceSlug))
+        const auto namesSource = peeled == 0 && appNames.contains(tail);
+        const auto namesSite = ! siteGone && siteLabel.isNotEmpty()
+                               && (tail == siteLabel || tail == siteLabel + " music");
+
+        if (! namesSource && ! namesSite)
             break;
 
+        siteGone = siteGone || (namesSite && ! namesSource);
         out = out.substring(0, cut).trim();
+        ++peeled;
     }
 
     return out;
 }
 
-/** The folders a capture lands in, date first: "2026-08/2026-08-16". */
-inline juce::String dateFolder(juce::Time when)
+/** An application's name as a person would write it: "chrome.exe" is "Chrome". Empty when
+    there is no name. What a take with no title is called, on disk and on its library row. */
+inline juce::String appDisplayName(const juce::String& sourceName)
 {
-    return when.formatted("%Y-%m") + "/" + when.formatted("%Y-%m-%d");
+    const auto name = fileSafeTitle(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
+    return name.isEmpty() ? name : name.substring(0, 1).toUpperCase() + name.substring(1);
 }
 
 /**
- * The filename, without extension: "143052-chrome-never-gonna-give-you-up".
- *
- * Time first so a folder sorts chronologically, then the source the date-first layout
- * dropped, then whatever the thing called itself. Any part that is missing is skipped
- * rather than left as an empty gap, so a capture with no title is still a sensible name.
+ * True when Windows would open a device and not a file of this name. The reserved names are
+ * CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM and LPT followed by one digit, in any case,
+ * and a name is reserved when the part before its first dot is one of them, whatever follows:
+ * "NUL.demo 2026-11-21 130038.wav" is the null device, and a take written to it is gone.
+ * Trailing spaces before the dot do not help ("NUL .txt" is still the device).
  */
-inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title)
+inline bool isWindowsDeviceName(const juce::String& fileName)
 {
-    juce::StringArray parts;
-    parts.add(when.formatted("%H%M%S"));
+    const auto base = fileName.upToFirstOccurrenceOf(".", false, false).trimEnd().toUpperCase();
 
-    // "chrome.exe" is the source's name, but ".exe" says nothing in a filename.
-    const auto source = slugify(sourceName.upToLastOccurrenceOf(".exe", false, true), 24);
-    if (source.isNotEmpty())
-        parts.add(source);
+    for (const auto* name : { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" })
+        if (base == name)
+            return true;
 
-    const auto titleSlug = slugify(tidyWindowTitle(title, sourceName), 48);
-    if (titleSlug.isNotEmpty())
-        parts.add(titleSlug);
-
-    return parts.joinIntoString("-");
+    // The digit may also be a superscript one, two or three, which Windows treats the same.
+    return base.length() == 4 && (base.startsWith("COM") || base.startsWith("LPT"))
+           && juce::String::fromUTF8("0123456789\xc2\xb9\xc2\xb2\xc2\xb3").containsChar(base[3]);
 }
 
-/** `stem`, or `stem-02`, or the first number after that which is not taken. Nothing a
+/** The folder a capture lands in: one per month, "2026-08". A month holds few enough files
+    to browse, and the date and time are in each file's own name. */
+inline juce::String dateFolder(juce::Time when)
+{
+    return when.formatted("%Y-%m");
+}
+
+/**
+ * The filename, without extension: "18+ Demo 2026-11-21 130038".
+ *
+ * Title first, as the person would say it, then the date and the time so a folder still sorts
+ * by name within a title. The time is to the second, not the minute, so that a name is used
+ * once: to the minute, a take deleted and recorded again within that minute got the first
+ * one's name, and anything that had remembered the file by its path (a library catalog, a
+ * project) would then be pointing at other audio. The title keeps its case and spaces. With no
+ * title the application's name stands in, capitalised and without ".exe" ("Chrome 2026-12-20
+ * 201105"), and with nothing known at all the name starts "Take".
+ *
+ * A name Windows reserves for a device gets an underscore in front ("_NUL.demo 2026-11-21
+ * 130038"), see isWindowsDeviceName.
+ *
+ * The time is the local wall clock, so "used once" has one known hole: in the hour that is
+ * repeated when the clocks go back, the same second comes round twice. Two takes of one title
+ * exactly an hour apart in that hour, the first deleted before the second is made, share a
+ * name. uniqueStem covers the case where the first is still there.
+ */
+inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
+                               const juce::String& url = {})
+{
+    auto name = fileSafeTitle(tidyWindowTitle(title, sourceName, url));
+
+    if (name.isEmpty())
+        name = appDisplayName(sourceName);
+
+    if (name.isEmpty())
+        name = "Take";
+
+    const auto stem = name + " " + when.formatted("%Y-%m-%d %H%M%S");
+    return isWindowsDeviceName(stem) ? "_" + stem : stem;
+}
+
+/** `stem`, or `stem (2)`, or the first number after that which is not taken. Nothing a
     capture writes ever replaces something already on disk. */
 inline juce::String uniqueStem(const juce::String& stem,
                                const std::function<bool(const juce::String&)>& isTaken)
@@ -459,13 +704,13 @@ inline juce::String uniqueStem(const juce::String& stem,
 
     for (int suffix = 2; suffix < 1000; ++suffix)
     {
-        const auto candidate = stem + "-" + juce::String(suffix).paddedLeft('0', 2);
+        const auto candidate = stem + " (" + juce::String(suffix) + ")";
 
         if (! isTaken(candidate))
             return candidate;
     }
 
-    return stem + "-" + juce::String(juce::Time::getHighResolutionTicks());
+    return stem + " " + juce::String(juce::Time::getHighResolutionTicks());
 }
 
 } // namespace quarry::sampler
