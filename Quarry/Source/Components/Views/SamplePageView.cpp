@@ -199,13 +199,10 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mFixVolumeButton->onClick = [this]() { _fixSelectedVolume(); };
     addAndMakeVisible(*mFixVolumeButton);
 
-    // A switch, built like the audio / video / both buttons beside the library: toggle state,
-    // token colours, and a title that stays put because the text does. Remembered between
+    // An on/off switch (quarry::lnf::setSwitch). The whole row is the hit target. Remembered between
     // launches, and only changeable between takes (see _updateEnablements).
-    mPictureButton = std::make_unique<TextButton>("WITH PICTURE");
-    mPictureButton->setClickingTogglesState(true);
-    mPictureButton->setColour(TextButton::buttonColourId, CONTROL_BG);
-    mPictureButton->setColour(TextButton::textColourOffId, TEXT_MAIN);
+    mPictureButton = std::make_unique<ToggleButton>("Record the picture");
+    quarry::lnf::setSwitch(*mPictureButton);
     mPictureButton->setTitle("Record the picture too");
     mPictureButton->setTooltip("Also record the window's picture to an mp4 next to the wav");
     mPictureButton->setToggleState(TakeNaming::samplePicture(mProcessor.getValueTree()), dontSendNotification);
@@ -214,10 +211,8 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     };
     addAndMakeVisible(*mPictureButton);
 
-    mSplitButton = std::make_unique<TextButton>("SPLIT WHEN TITLE CHANGES");
-    mSplitButton->setClickingTogglesState(true);
-    mSplitButton->setColour(TextButton::buttonColourId, CONTROL_BG);
-    mSplitButton->setColour(TextButton::textColourOffId, TEXT_MAIN);
+    mSplitButton = std::make_unique<ToggleButton>("Split when title changes");
+    quarry::lnf::setSwitch(*mSplitButton);
     mSplitButton->setTitle("Split when the title changes");
     mSplitButton->setToggleState(TakeNaming::sampleSplitTitle(mProcessor.getValueTree()), dontSendNotification);
     mSplitButton->onClick = [this]() {

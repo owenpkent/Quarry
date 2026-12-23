@@ -20,6 +20,7 @@
 #include "sidecar_integration_test.h"
 #include "activity_log_test.h"
 #include "focus_ring_test.h"
+#include "switch_focus_test.h"
 #include "engine_catalog_test.h"
 #include "left_column_test.h"
 #include "sample_bar_test.h"
@@ -104,6 +105,9 @@ int main()
 
     std::cout << std::endl << "FOCUS RING TEST" << std::endl;
     result |= !focus_ring_test();
+
+    std::cout << std::endl << "SWITCH FOCUS TEST" << std::endl;
+    result |= !switch_focus_test();
 
     std::cout << std::endl << "ENGINE CATALOG TEST" << std::endl;
     result |= !engine_catalog_test();

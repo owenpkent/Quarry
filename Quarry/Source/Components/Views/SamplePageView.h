@@ -238,11 +238,12 @@ private:
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
-    /** "With picture": also film the window to an mp4 beside the wav. Persisted. */
-    std::unique_ptr<TextButton> mPictureButton;
+    /** "Record the picture": a switch that also films the window to an mp4 beside the wav.
+        Persisted. */
+    std::unique_ptr<ToggleButton> mPictureButton;
 
     /** Whether a take of one window is divided where that window's title changes. Persisted. */
-    std::unique_ptr<TextButton> mSplitButton;
+    std::unique_ptr<ToggleButton> mSplitButton;
     std::unique_ptr<TextButton> mFolderButton;
 
     /** The whole of the browser: navigation, search, the list and the picked take. It is given the

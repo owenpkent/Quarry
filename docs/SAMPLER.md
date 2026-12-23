@@ -48,7 +48,7 @@ source is the metadata, and transcription is something you may never run.
 | Quarry analysis | Nothing automatic. Key, tempo and MIDI are one click, never a default |
 | Semantic tagging | Deferred, with a schema slot reserved. See *Open: classification* |
 | Library | One list of every take, read from the sidecars, with a navigation panel (date, name, source), search and filters, no index file. Can be turned off. A take drags out of the list onto a DAW track |
-| Picture | Optional "with picture" switch: the take also films its window (or the main screen) to an mp4 with the same sound. Computer sound only, no microphone |
+| Picture | Optional "Record the picture" switch: the take also films its window (or the main screen) to an mp4 with the same sound. Computer sound only, no microphone |
 
 ---
 
@@ -469,7 +469,7 @@ page, because JUCE's `ComboBox` carries its own name, value and expanded state.
 
 ## The picture
 
-The page has a **WITH PICTURE** switch (remembered, changeable between takes only). With it
+The page has a **Record the picture** on/off switch (remembered, changeable between takes only). With it
 on, a take also records the picked window's picture to `<stem>.mp4` beside the wav, with the
 same computer sound as its soundtrack. For "Everything" it records the main screen. No
 microphone is involved. A source with no window (the tooltip says so) records sound only, and
@@ -541,7 +541,7 @@ Known limits:
 
 ## Dividing a recording by window title
 
-The page has a **SPLIT WHEN TITLE CHANGES** switch under WITH PICTURE (remembered, changeable
+The page has a **Split when title changes** on/off switch under Record the picture (remembered, changeable
 between takes only, off by default). With it on, a take of one picked window becomes one take for
 each thing the window's title showed. Everything, a source with no window, a window that will not
 take a tag and a take with the picture on all stay one take, and the status line says why while it
