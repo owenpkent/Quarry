@@ -98,8 +98,9 @@ the sample. Each piece's `capturedAt` is the take's start plus the piece's offse
 Every piece carries a recording id shared by the pieces, its number, how many there are, and
 its start and end in the original recording before trimming. When there is a picture, every
 piece is first filed with the name of the whole mp4 and where that starts in the original
-recording, before any cutting. Once a piece has its own mp4 it carries where that starts, and the
-whole's name goes when the whole does. All the pieces go in one month's folder, even if the month
+recording, before any cutting. Once a piece has its own mp4 it carries where that starts as well.
+The whole's name and start stay for good, as a record of where the piece came from, even after the
+whole itself is gone. So a sidecar can name an original that no longer exists. All the pieces go in one month's folder, even if the month
 turned while recording, because a sidecar only names files beside it. These are additions to the schema, as
 `video` was. They are there from the first version because they cannot be added to old takes
 later, and they are what grouping pieces, joining a wrong split, or lining a wav up with its
@@ -173,7 +174,7 @@ direction is:
 - let one step alone delete it, after reading everything again from disk;
 - do the work somewhere that outlives the page.
 
-What follows is the design as reviewed.
+What follows is the design as reviewed. Where it disagrees with the list above, the list wins.
 
 
 While it is being cut, the whole mp4 belongs to the recording and not to any one take. Deleting
