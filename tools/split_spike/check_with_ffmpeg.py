@@ -44,6 +44,12 @@ def frames(path, width, height):
     return (bits * (1 << np.arange(16))).sum(axis=1), rows[:, 2, 80] > 128
 
 
+def shown_at(path):
+    """When each frame is shown, on the file's own clock."""
+    out = run("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "json", str(path))
+    return np.array(sorted(float(p["pts_time"]) for p in json.loads(out)["packets"]))
+
+
 def sound(path, rate):
     """The sound placed on the file's own clock: sample 0 is time 0."""
     raw = run("ffmpeg", "-v", "error", "-i", str(path), "-vn", "-af", "aresample=async=1:first_pts=0",
@@ -102,6 +108,8 @@ def main():
         rate = int(audio["sample_rate"])
         numbers, flashes = frames(path, int(video["width"]), int(video["height"]))
         pcm = sound(path, rate)
+        times = shown_at(path)
+        on_time = len(times) == len(numbers) and bool(np.all(np.abs(times - np.arange(len(times)) / FPS) < 0.001))
 
         in_order = bool(np.all(np.diff(numbers) == 1))
         flashes_right = all(bool(f) == (int(n) in EVENTS) for n, f in zip(numbers, flashes))
@@ -109,26 +117,29 @@ def main():
         early = 0
         opens = float(audio.get("start_time", 0.0))
 
-        for index in np.flatnonzero(flashes):
+        for index in np.flatnonzero(flashes[:len(times)]):
+            # When it is really shown, not when it should be: the picture can be the late one.
+            flash = times[index]
+
             # A piece's sound is full one packet after it opens. split_spike checks that this is
             # before the cut, so a flash shown earlier than that belongs to the piece before.
-            if opens > 0 and index / FPS < opens + PACKET / rate:
+            if opens > 0 and flash < opens + PACKET / rate:
                 early += 1
                 continue
 
-            centre = int(index / FPS * rate)
+            centre = int(flash * rate)
             reach = int(0.08 * rate)
             lo = max(0, centre - reach)
             window = pcm[lo:centre + reach]
             peak = int(np.argmax(window)) if len(window) else 0
-            offsets.append(float((lo + peak) / rate - index / FPS) if len(window) and window[peak] > 0.4 else float("nan"))
+            offsets.append(float((lo + peak) / rate - flash) if len(window) and window[peak] > 0.4 else float("nan"))
 
         # Every one of them, asked for by name: a nan compares as neither better nor worse.
         together = bool(offsets) and all(np.isfinite(o) and abs(o) * rate <= TOLERANCE + 0.01 for o in offsets)
-        ok = in_order and flashes_right and together
+        ok = in_order and on_time and flashes_right and together
         failed += not ok
         print(f"{'PASS' if ok else 'FAIL'}  {path.name:24} frames {numbers[0]}-{numbers[-1]} ({len(numbers)})"
-              f"  in order {in_order}  flashes {flashes_right}"
+              f"  in order {in_order}  on time {on_time}  flashes {flashes_right}"
               f"  click-flash samples {[round(o * rate, 1) for o in offsets]}, {early} before the sound opens"
               f"  starts v {video.get('start_time')} a {audio.get('start_time')}"
               f"  priming {audio.get('initial_padding', '?')}  B {video.get('has_b_frames')}")

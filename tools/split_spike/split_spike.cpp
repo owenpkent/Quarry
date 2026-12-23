@@ -51,7 +51,7 @@
 //   encoder paths, and 3840x2160 on the NVIDIA encoder.
 //
 //   What half-second keyframes cost, as luma PSNR against a high bitrate copy, at the app's
-//   bitrate and the same file size. Both encoders default to one second:
+//   target bitrate (file sizes still vary, by about 10% for the software encoder's still). Both encoders default to one second:
 //
 //                          moving picture        still picture
 //     NVIDIA               40.6 to 39.1 dB       42.5 to 39.6 dB
@@ -884,7 +884,10 @@ void run(const Options& options, const EncoderPath& path)
         {
             const auto expected = static_cast<double>(e) / fps;
             const auto click = clickNear(d.sound, seconds(d.soundStart), expected, options.rate);
-            wholeOffset = std::abs(click - expected) > std::abs(wholeOffset) ? click - expected : wholeOffset;
+            const auto shown = static_cast<size_t>(e) < d.frames.size() ? seconds(d.frames[static_cast<size_t>(e)].time) : -1.0;
+
+            for (const auto off : { click - expected, click - shown })
+                wholeOffset = std::abs(off) > std::abs(wholeOffset) ? off : wholeOffset;
         }
         expect(d.frames.size() == totalFrames, text("%d frames in, %d out", totalFrames, static_cast<int>(d.frames.size())));
         expect(std::abs(wholeOffset) * options.rate <= clickTolerance + 0.01,
@@ -1004,9 +1007,15 @@ void run(const Options& options, const EncoderPath& path)
                 ++beforeSound;
             else if (e >= firstFrame && e < firstFrame + wantFrames)
             {
+                // Against when the flash is really shown and also where the formula puts it, so that
+                // neither stream can be late without it showing.
+                const auto frame = static_cast<size_t>(e - firstFrame);
+                const auto shown = frame < d.frames.size() ? seconds(d.frames[frame].time) : -1.0;
                 const auto click = clickNear(d.sound, seconds(d.soundStart), inMp4, options.rate);
-                const auto off = click < 0.0 ? 1.0 : click - inMp4;
-                worst = std::abs(off) > std::abs(worst) ? off : worst;
+
+                for (const auto off : { click < 0.0 ? 1.0 : click - inMp4, click < 0.0 || shown < 0.0 ? 1.0 : click - shown })
+                    worst = std::abs(off) > std::abs(worst) ? off : worst;
+
                 ++clicks;
             }
 
