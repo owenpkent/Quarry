@@ -15,6 +15,7 @@
 #include "sampler_test.h"
 #include "library_browse_test.h"
 #include "title_split_test.h"
+#include "video_split_test.h"
 #include "screen_test.h"
 #include "take_drag_test.h"
 #include "sidecar_integration_test.h"
@@ -86,6 +87,9 @@ int main()
 
     std::cout << std::endl << "TITLE SPLIT TEST" << std::endl;
     result |= !title_split_test();
+
+    std::cout << std::endl << "VIDEO SPLIT TEST" << std::endl;
+    result |= !video_split_test();
 
     std::cout << std::endl << "SCREEN TEST" << std::endl;
     result |= !screen_test();

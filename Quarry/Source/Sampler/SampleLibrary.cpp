@@ -4,6 +4,8 @@
 
 #include "SampleLibrary.h"
 
+#include "VideoSplit.h"
+
 #include <algorithm>
 
 namespace quarry::sampler
@@ -84,6 +86,12 @@ LibraryEntry SampleLibrary::parse(const juce::File& sidecar)
         if (! entry.videoFile.existsAsFile())
             entry.videoFile = juce::File();
     }
+
+    // Only a file that is named as one, because remove() may put it in the recycle bin and the
+    // name came out of a file that may have come from anywhere.
+    if (const auto whole = siblingNamed(sidecar, textOf(parsed.getProperty("split", juce::var()), "wholeVideo"));
+        whole.getFileName().endsWith(wholeVideoSuffix) && whole.existsAsFile())
+        entry.wholeVideo = whole;
 
     if (audio.isObject())
     {
@@ -182,6 +190,21 @@ bool SampleLibrary::remove(const LibraryEntry& entry)
 
     if (entry.videoFile.existsAsFile())
         entry.videoFile.moveToTrash();
+
+    // The last take that names a whole recording's picture takes the picture with it.
+    if (entry.wholeVideo.existsAsFile())
+    {
+        auto wanted = false;
+
+        for (const auto& item : juce::RangedDirectoryIterator(entry.wholeVideo.getParentDirectory(), false, "*.json", juce::File::findFiles))
+        {
+            const auto other = parse(item.getFile());
+            wanted = wanted || (other.wholeVideo == entry.wholeVideo && other.audioFile.existsAsFile());
+        }
+
+        if (! wanted)
+            entry.wholeVideo.moveToTrash();
+    }
 
     return removed;
 }

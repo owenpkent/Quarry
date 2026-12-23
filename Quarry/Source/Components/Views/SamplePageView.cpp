@@ -26,6 +26,7 @@
 #include "Sampler/SampleMath.h"
 #include "Sampler/SampleRecorder.h"
 #include "Sampler/ScreenRecorder.h"
+#include "Sampler/VideoCut.h"
 #include "Sampler/TakeDrag.h"
 #include <okstudio/WasapiProcessLoopback.h>
 
@@ -139,6 +140,23 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
 {
     mRecorder = std::make_unique<quarry::sampler::SampleRecorder>();
     mScreen = std::make_unique<quarry::sampler::ScreenRecorder>();
+
+    mVideoSplitter = std::make_unique<quarry::sampler::VideoSplitter>(quarry::sampler::cutVideo);
+    mVideoSplitter->onDone = [safe = Component::SafePointer<SamplePageView>(this)](const quarry::sampler::VideoSplitResult& result)
+    {
+        MessageManager::callAsync([safe, result]
+        {
+            if (safe == nullptr)
+                return;
+
+            // The status line belongs to a take while one is running.
+            if (result.message.isNotEmpty() && ! safe->mRecorder->isRecording())
+                safe->mStatusText = result.message;
+
+            safe->_rescanLibrary();
+            safe->repaint();
+        });
+    };
 
     // Asked once: the label that uses it is painted on every tick.
     mHostName = File::getSpecialLocation(File::hostApplicationPath).getFileNameWithoutExtension();
@@ -417,6 +435,22 @@ String SamplePageView::_finishTake(bool& outWritten)
         companion.height = picture.height;
         companion.fps = picture.fps;
         companion.durationSec = picture.durationSec;
+        companion.startSec = picture.startsAtSec;
+    }
+
+    if (mSplitting)
+    {
+        mSplitting = false;
+        auto status = _finishPieces(picture.ok ? &companion : nullptr, outWritten);
+        mRecorder->setTap(nullptr);
+        mTakeHasPicture = false;
+        mPictureTempFile = File();
+        mPictureStoppedNote = {};
+
+        if (hadPicture && outWritten && ! picture.ok)
+            status += " (no picture: " + picture.message + ")";
+
+        return status;
     }
 
     const auto written = mRecorder->stop(picture.ok ? &companion : nullptr);
@@ -442,6 +476,53 @@ String SamplePageView::_finishTake(bool& outWritten)
 
     if (written.ok)
         mLastWrittenFile = written.audioFile;
+
+    return status;
+}
+
+String SamplePageView::_finishPieces(const quarry::sampler::CompanionVideo* inVideo, bool& outWritten)
+{
+    auto filed = mRecorder->stopPieces(inVideo);
+    auto kept = 0;
+    StringArray problems;
+
+    for (const auto& take : filed.takes)
+    {
+        if (take.ok)
+        {
+            ++kept;
+            mLastWrittenFile = take.audioFile;
+        }
+        else
+        {
+            problems.add(take.message);
+        }
+    }
+
+    outWritten = kept > 0;
+
+    if (filed.takes.size() == 1)
+        return kept == 1 ? filed.takes[0].message + "  ->  " + filed.takes[0].audioFile.getFileName()
+                         : filed.takes[0].message;
+
+    auto status = "Kept " + String(kept) + " takes";
+
+    if (! problems.isEmpty())
+        status = problems[0] + " (" + String(kept) + " of " + String((int) filed.takes.size()) + " takes kept)";
+
+    if (! filed.picture.pieces.empty())
+    {
+        status += ". Dividing the picture...";
+        mVideoSplitter->add(std::move(filed.picture));
+    }
+    else if (filed.wholeVideo != File())
+    {
+        status += ". The picture could not be divided. All of it is in " + filed.wholeVideo.getFileName();
+    }
+    else if (inVideo != nullptr)
+    {
+        status += ". The picture could not be saved";
+    }
 
     return status;
 }
@@ -1004,6 +1085,8 @@ void SamplePageView::timerCallback()
         follow(mRecordLevel[0], peaks.left);
         follow(mRecordLevel[1], peaks.right);
 
+        mRecorder->watchTitle();
+
         const auto failure = mRecorder->streamFailure();
 
         if (failure.isNotEmpty())
@@ -1030,7 +1113,8 @@ void SamplePageView::timerCallback()
         mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
                     + (! mTakeHasPicture              ? String()
                        : mPictureStoppedNote.isEmpty() ? String(", with picture")
-                                                       : mPictureStoppedNote);
+                                                       : mPictureStoppedNote)
+                    + (mRecorder->titleChanges() > 0 ? ", title " + String(mRecorder->titleChanges() + 1) : String());
     }
     else
     {
@@ -1683,6 +1767,9 @@ void SamplePageView::_toggleRecording()
 
         // The window that was picked, so the sidecar records the one chosen rather than
         // whichever of the application's windows a guess would have landed on.
+        mSplitting = source->windowHandle != 0
+                  && (bool) mProcessor.getValueTree().getProperty(NnId::SampleSplitTitleId, false);
+        mRecorder->setSplitOnTitle(mSplitting);
         started = mRecorder->start(session, _libraryRoot(), source->windowHandle);
 
         what = source->oneOfSeveral && source->windowTitle.isNotEmpty() ? source->windowTitle
@@ -1691,6 +1778,7 @@ void SamplePageView::_toggleRecording()
 
     if (started.failed())
     {
+        mSplitting = false;
         mRecorder->setTap(nullptr);
         mStatusText = started.getErrorMessage();
         _updateEnablements();
@@ -1715,10 +1803,12 @@ void SamplePageView::_toggleRecording()
         }
         else
         {
-            mPictureTempFile = root.getChildFile(".quarry-picture-"
-                                                 + String::toHexString(Random::getSystemRandom().nextInt64())
-                                                 + ".mp4.part");
-            pictureStarted = mScreen->start(pictureTarget, mPictureTempFile, mRecorder->sampleRate());
+            quarry::sampler::ScreenRecorder::Options options;
+            options.divisible = mSplitting;
+            options.takeFrames = &mRecorder->frameCounter();
+
+            mPictureTempFile = quarry::sampler::newPartFile(root);
+            pictureStarted = mScreen->start(pictureTarget, mPictureTempFile, mRecorder->sampleRate(), options);
         }
 
         if (pictureStarted.wasOk())
@@ -1792,6 +1882,9 @@ void SamplePageView::_rescanLibrary()
     const auto root = _libraryRoot();
 
     mScanPool->addJob([this, root]() {
+        if (! mStalePartsRemoved.exchange(true))
+            quarry::sampler::removeStaleParts(root);
+
         auto found = quarry::sampler::SampleLibrary::scan(root);
 
         // Back to the message thread to publish. The SafePointer is what makes closing the

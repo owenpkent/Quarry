@@ -336,6 +336,7 @@ public:
     struct Config
     {
         int w = 0, h = 0, fps = 0;
+        bool divisible = false;
         bool gpu = true;
         bool hardware = true;
         UINT32 audioRate = 48000;
@@ -385,7 +386,19 @@ public:
         MFSetAttributeSize(videoIn.Get(), MF_MT_FRAME_SIZE, static_cast<UINT32>(c.w), static_cast<UINT32>(c.h));
         MFSetAttributeRatio(videoIn.Get(), MF_MT_FRAME_RATE, static_cast<UINT32>(c.fps), 1);
         MFSetAttributeRatio(videoIn.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        mfCheck(writer->SetInputMediaType(videoStream, videoIn.Get(), nullptr), "SetInputMediaType(video)");
+
+        // Somewhere to cut it, when it may have to be: see Options::divisible. Given with the
+        // input type so that it reaches the video encoder and nothing else.
+        ComPtr<IMFAttributes> encoding;
+
+        if (c.divisible)
+        {
+            mfCheck(MFCreateAttributes(&encoding, 2), "MFCreateAttributes");
+            encoding->SetUINT32(CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(c.fps / 2));
+            encoding->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+        }
+
+        mfCheck(writer->SetInputMediaType(videoStream, videoIn.Get(), encoding.Get()), "SetInputMediaType(video)");
 
         ComPtr<IMFMediaType> audioOut;
         mfCheck(MFCreateMediaType(&audioOut), "MFCreateMediaType");
@@ -637,6 +650,7 @@ struct ScreenRecorder::Impl
     // Set by start(), read by the worker.
     Target target;
     juce::File tempFile;
+    Options options;
     double inRate = 48000.0;
     int outRate = 48000;
 
@@ -653,18 +667,24 @@ struct ScreenRecorder::Impl
     std::atomic<juce::int64> originQpc { 0 };
     std::atomic<juce::int64> firstBlockStartQpc { 0 };
     std::atomic<juce::int64> firstBlockFrames { 0 };
+    std::atomic<juce::int64> firstBlockTakeFrame { -1 };   // which frame of the take it began at
 
     // Silence the worker wrote for a stalled source, in the source's frames, which the capture
     // thread takes back out of the silence the source hands over late. Added to by the worker,
     // spent or cleared by the capture thread.
     std::atomic<juce::int64> silenceCredit { 0 };
 
+    // Silence written for a stall that the source never did hand over, in its frames. The track
+    // has it and the take does not, so everything after it is that much later in the track.
+    std::atomic<juce::int64> silenceNotInTake { 0 };
+
     // Written by the worker before it exits, read by finish() after the join.
     Finished result;
 
-    void prepare(const Target& t, const juce::File& file, double sampleRate)
+    void prepare(const Target& t, const juce::File& file, double sampleRate, const Options& o)
     {
         target = t;
+        options = o;
         tempFile = file;
         inRate = sampleRate;
         outRate = (sampleRate == 44100.0 || sampleRate == 48000.0) ? static_cast<int>(sampleRate) : 48000;
@@ -675,7 +695,9 @@ struct ScreenRecorder::Impl
         originQpc.store(0);
         firstBlockStartQpc.store(0);
         firstBlockFrames.store(0);
+        firstBlockTakeFrame.store(-1);
         silenceCredit.store(0);
+        silenceNotInTake.store(0);
         result = Finished();
 
         // Nothing is in flight to the FIFO now: it is only touched while `accepting`, and that
@@ -706,6 +728,18 @@ struct ScreenRecorder::Impl
         bool started = false;
         double lastDeliverySeconds = 0.0;  // picture time when the source last delivered anything
         juce::int64 dropRemaining = 0;  // frames of the first block still to skip, at the input rate
+
+        // One moment known on both clocks: this frame of the take is this frame of the track.
+        // Everything after follows at the same pace, so one is enough.
+        juce::int64 takeFrame = -1, trackFrame = 0;
+
+        /** Where the track starts in the take, in seconds, or -1 if no sound ever came. */
+        double startsAtSec() const
+        {
+            return takeFrame < 0 ? -1.0
+                                 : static_cast<double>(takeFrame) / impl.inRate
+                                       - static_cast<double>(trackFrame) / static_cast<double>(impl.outRate);
+        }
 
         std::vector<float> in, converted;
         std::vector<juce::int16> pcm;
@@ -795,6 +829,12 @@ struct ScreenRecorder::Impl
                     writeSilence(static_cast<juce::int64>(std::llround(
                         static_cast<double>(align.silenceFrames) * impl.outRate / impl.inRate)));
                     dropRemaining = align.dropFrames;
+                }
+
+                if (takeFrame < 0 && impl.firstBlockTakeFrame.load() >= 0)
+                {
+                    takeFrame = impl.firstBlockTakeFrame.load() + dropRemaining;
+                    trackFrame = written;
                 }
 
                 const auto skip = static_cast<int>(std::min<juce::int64>(dropRemaining, frames));
@@ -922,7 +962,7 @@ struct ScreenRecorder::Impl
             std::string lastError;
             bool opened = false;
 
-            for (const auto& attempt : attempts)
+            const auto tryOpening = [&](const Attempt& attempt, bool divisible)
             {
                 try
                 {
@@ -931,19 +971,30 @@ struct ScreenRecorder::Impl
                     config.w = capturer.encW;
                     config.h = capturer.encH;
                     config.fps = sm::framesPerSecond;
+                    config.divisible = divisible;
                     config.gpu = attempt.gpu;
                     config.hardware = attempt.hardware;
                     config.audioRate = static_cast<UINT32>(outRate);
                     config.path = tempFile.getFullPathName().toWideCharPointer();
                     config.device = device.Get();
                     encoder.open(config);
-                    opened = true;
-                    break;
+                    return true;
                 }
                 catch (const std::exception& e)
                 {
                     lastError = e.what();
+                    return false;
                 }
+            };
+
+            // An encoder that will not have its keyframes placed is used without. The picture
+            // can still be cut then, only less closely.
+            for (const auto& attempt : attempts)
+            {
+                opened = (options.divisible && tryOpening(attempt, true)) || tryOpening(attempt, false);
+
+                if (opened)
+                    break;
             }
 
             if (! opened)
@@ -1062,6 +1113,13 @@ struct ScreenRecorder::Impl
             result.height = capturer.encH;
             result.fps = fps;
             result.durationSec = static_cast<double>(ticks) / fps;
+
+            // Sound that was dropped, or silence that only the track has, leaves everything after
+            // it out of step with the take, and there is no longer one place where the picture
+            // starts. A frame or so of it is not worth giving the answer up for.
+            const auto inStep = owner.droppedAudioFrames() == 0
+                             && static_cast<double>(silenceNotInTake.load()) < 0.04 * inRate;
+            result.startsAtSec = inStep ? audio.startsAtSec() : -1.0;
         }
         catch (const std::exception& e)
         {
@@ -1096,7 +1154,8 @@ juce::String ScreenRecorder::failure() const
     return failureText;
 }
 
-juce::Result ScreenRecorder::start(const Target& target, const juce::File& tempFile, double audioSampleRate)
+juce::Result ScreenRecorder::start(const Target& target, const juce::File& tempFile, double audioSampleRate,
+                                   const Options& options)
 {
     if (recording.load())
         return juce::Result::fail("Already recording the picture");
@@ -1122,7 +1181,7 @@ juce::Result ScreenRecorder::start(const Target& target, const juce::File& tempF
 
     droppedFrames.store(0);
     tempFile.deleteFile();
-    impl->prepare(target, tempFile, audioSampleRate);
+    impl->prepare(target, tempFile, audioSampleRate, options);
 
     try
     {
@@ -1211,6 +1270,7 @@ void ScreenRecorder::loopbackBlockAt(const float* const* channels, int numChanne
     // not a dropped block, so it is not counted. The origin is valid here because it is stored
     // before `accepting` is set. A block with no time from the stream is taken to end on
     // arrival, which is after the origin, so `early` is 0 for it and nothing changes.
+    const auto delivered = numSamples;
     int early = 0;
 
     if (when.startQpc100ns > 0 && impl->firstBlockStartQpc.load(std::memory_order_relaxed) == 0)
@@ -1245,6 +1305,10 @@ void ScreenRecorder::loopbackBlockAt(const float* const* channels, int numChanne
         }
         else
         {
+            // Before the first block there is nothing in the take to be out of step with.
+            if (impl->firstBlockStartQpc.load(std::memory_order_relaxed) != 0)
+                impl->silenceNotInTake.fetch_add(credit, std::memory_order_relaxed);
+
             impl->silenceCredit.store(0, std::memory_order_relaxed);
         }
     }
@@ -1273,6 +1337,10 @@ void ScreenRecorder::loopbackBlockAt(const float* const* channels, int numChanne
                            : when.startQpc100ns > 0
                              ? sm::qpcFrom100ns(when.startQpc100ns, qpcFrequency())
                              : sm::blockStartFromArrival(qpcNow(), numSamples, impl->inRate, qpcFrequency());
+
+        if (impl->options.takeFrames != nullptr)
+            impl->firstBlockTakeFrame.store(impl->options.takeFrames->load() - delivered + early + skipped,
+                                            std::memory_order_relaxed);
 
         impl->firstBlockFrames.store(numSamples, std::memory_order_relaxed);
         impl->firstBlockStartQpc.store(std::max<juce::int64>(1, start), std::memory_order_relaxed);

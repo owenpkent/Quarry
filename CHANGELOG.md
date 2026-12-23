@@ -9,6 +9,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Unfinished picture files left in the capture folder by a crash are removed once they are a day
+  old. They were hidden, and stayed for good.
 - Saving a long capture needs far less memory. It used to take about five times the size of the
   recording, near 14 GB for two hours, and now takes little more than the recording itself.
 - Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`

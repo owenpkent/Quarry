@@ -16,6 +16,7 @@ file(GLOB_RECURSE HEADERS_TESTS ${CMAKE_CURRENT_LIST_DIR}/../Lib/*.h)
 target_sources(${PROJECT_NAME} PRIVATE Tests.cpp ${SOURCES_TESTS} ${HEADERS_TESTS}
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleLibrary.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/TakeFiler.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/VideoSplit.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdatePolicy.cpp
         $<$<BOOL:${WIN32}>:${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdateInstaller.cpp>
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/MidiFile/MidiFileWriter.cpp)
@@ -87,6 +88,9 @@ if (WIN32)
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleRecorder.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SourceIdentity.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/TakeFiler.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/ScreenRecorder.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/VideoCut.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/VideoSplit.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleLibrary.cpp)
 
     target_include_directories(SamplerSmoke PRIVATE
@@ -100,6 +104,7 @@ if (WIN32)
     target_link_libraries(SamplerSmoke PRIVATE
             winmm
             psapi
+            d3d11 dxgi mfplat mfreadwrite mfuuid windowsapp
             juce::juce_audio_formats
             juce::juce_audio_basics
             juce::juce_graphics

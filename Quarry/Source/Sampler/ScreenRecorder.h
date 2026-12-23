@@ -49,6 +49,20 @@ public:
         bool primaryMonitor = false;
     };
 
+    /** How the picture is to be made, beyond what of. */
+    struct Options
+    {
+        /** It may be divided afterwards, so it needs somewhere to be cut: a keyframe every half
+            second, and frames stored in the order they are shown. Costs some quality at the same
+            size, so only asked for when it is wanted. */
+        bool divisible = false;
+
+        /** The take's own count of the frames it has kept, the block now being delivered
+            included. What lets finish() say where in the take the picture starts. Read on the
+            capture thread, so it must live as long as the recorder that is delivering. */
+        const std::atomic<juce::int64>* takeFrames = nullptr;
+    };
+
     /** What finish() produced, or why it produced nothing. */
     struct Finished
     {
@@ -59,6 +73,11 @@ public:
         int height = 0;
         double fps = 0.0;
         double durationSec = 0.0;
+
+        /** Where the picture starts in the take, in seconds from the take's first frame, or
+            negative when that is not known. It starts late because an encoder has to open and a
+            first frame has to arrive. */
+        double startsAtSec = -1.0;
     };
 
     ScreenRecorder();
@@ -73,7 +92,13 @@ public:
      * changing may not deliver one for a while, and the message thread must not sit there.
      * If nothing arrives within two seconds the worker sets failure() and gives up.
      */
-    juce::Result start(const Target& target, const juce::File& tempFile, double audioSampleRate);
+    juce::Result start(const Target& target, const juce::File& tempFile, double audioSampleRate,
+                       const Options& options);
+
+    juce::Result start(const Target& target, const juce::File& tempFile, double audioSampleRate)
+    {
+        return start(target, tempFile, audioSampleRate, Options());
+    }
 
     bool isRecording() const noexcept { return recording.load(); }
 

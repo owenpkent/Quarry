@@ -62,6 +62,11 @@ inline static Identifier CaptureBrowserVisibleId = "CAPTURE_BROWSER_VISIBLE";
 // Everything) to an mp4 beside the wav. Off by default: it costs a GPU encoder and disk.
 inline static Identifier SamplePictureId = "SAMPLE_PICTURE";
 
+// Whether a Sample page take of one window is divided into a take for each thing the window's
+// title says it showed. Off by default: a browser's title follows the tab in front and not the
+// one playing. Nothing on the page sets it yet.
+inline static Identifier SampleSplitTitleId = "SAMPLE_SPLIT_TITLE";
+
 // Where link downloads are saved, and which of audio / video / both they fetch. Empty folder means
 // the capture folder (TakeNaming::downloadFolder). Whether to take a whole playlist is deliberately
 // not stored: it is off at every launch.

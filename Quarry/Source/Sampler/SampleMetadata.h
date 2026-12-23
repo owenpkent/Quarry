@@ -85,6 +85,11 @@ struct SampleMetadata
         int height = 0;
         double fps = 0.0;
         double durationSec = 0.0;
+
+        /** Where it starts in the original recording, before trimming, as `split` counts it.
+            Negative when not known, and then not written. The wav and the mp4 never start
+            together; this is what lines them up. */
+        double startSec = -1.0;
     };
 
     /** Which part of a longer recording this take is, when a change of window title divided it.
@@ -98,6 +103,13 @@ struct SampleMetadata
         int count = 0;
         double startSec = 0.0;
         double endSec = 0.0;
+
+        /** The picture of the whole recording, for as long as that is kept: until every piece has
+            its own part of it. Filename only, beside the audio. */
+        juce::String wholeVideo;
+
+        /** Where that picture starts in the original recording, or negative when not known. */
+        double wholeVideoStartSec = -1.0;
     };
 
     Source source;
@@ -188,6 +200,10 @@ struct SampleMetadata
             videoVar->setProperty("height", video.height);
             videoVar->setProperty("fps", video.fps);
             videoVar->setProperty("durationSec", video.durationSec);
+
+            if (video.startSec >= 0.0)
+                videoVar->setProperty("startSec", video.startSec);
+
             root->setProperty("video", juce::var(videoVar));
         }
 
@@ -199,6 +215,15 @@ struct SampleMetadata
             splitVar->setProperty("count", split.count);
             splitVar->setProperty("startSec", split.startSec);
             splitVar->setProperty("endSec", split.endSec);
+
+            if (split.wholeVideo.isNotEmpty())
+            {
+                splitVar->setProperty("wholeVideo", split.wholeVideo);
+
+                if (split.wholeVideoStartSec >= 0.0)
+                    splitVar->setProperty("wholeVideoStartSec", split.wholeVideoStartSec);
+            }
+
             root->setProperty("split", juce::var(splitVar));
         }
 

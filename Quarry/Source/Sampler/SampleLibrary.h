@@ -27,6 +27,10 @@ struct LibraryEntry
     juce::File imageFile;
     juce::File videoFile;   // invalid when the take had no picture
 
+    /** The picture of the whole recording this take is a piece of, for as long as that is kept.
+        Not this take's: the other pieces name it too. */
+    juce::File wholeVideo;
+
     juce::Time capturedAt;
     juce::String appName;
     juce::String windowTitle;
