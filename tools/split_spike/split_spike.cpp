@@ -21,23 +21,34 @@
 //
 // RESULTS (2026-12-23, RTX 5090, Windows 11 build 26300, 14 s at 60 fps):
 //
-//   Yes, it works. Every check passed on the NVIDIA encoder and on Windows' software encoder, from
+//   Yes, it works. The checks passed on the NVIDIA encoder and on Windows' software encoder, from
 //   GPU textures and from memory; at 640x360, 1366x768, 1920x1080 and 3840x2160 (the last on the
 //   NVIDIA encoder only); at 44.1 and 48 kHz. ffmpeg agreed on every file it was given.
 //
 //   - The pieces hold the recording's own bytes. Each took 20 to 60 ms to cut.
-//   - Flash and click stay together to the sample, in both Windows' decoders and ffmpeg.
+//   - Flash and click stay together to within a sample, in both Windows' decoders and ffmpeg. Two
+//     samples is what the checks allow.
+//   - Every frame and every sound packet of the recording is in a piece. Pieces share the frames
+//     and packets either side of a cut, by up to about 550 ms.
 //   - Keyframe spacing and "no B-frames" are honoured by both encoders when they are passed as
 //     encoding parameters with the video stream's input type. MF_SINK_WRITER_ENCODER_CONFIG was
 //     not needed, and not tried.
 //   - The mp4 writer does keep a sound stream that starts a little after the picture.
 //
-//   Two things the cut has to do, both found by getting them wrong first (see cut()):
+//   Four things the cut has to do, all found by getting them wrong first (see cut()):
 //
 //   - Seek twice. After one seek the sound can start later than the picture's keyframe, 100 ms
 //     in one run, and the piece opens without it.
 //   - Start on the first whole sound packet that begins with the picture or after it. Moving an
 //     earlier one to zero makes the whole piece's sound late, 8 ms in one run.
+//   - Choose a keyframe two sound packets before the cut, or an exact cut on a keyframe opens with
+//     a moment of silence where the sound should be (--shift 0.75077 lost a click to it).
+//   - Keep the packet that crosses the end. Leaving it to the next piece can leave it to nobody
+//     (--shift -0.03 lost a click, --shift 0.25077 a packet at the join).
+//
+//   Run those three shifts at both rates after any change to cut(). Run again after the last two
+//   were added: 640x360 at both rates with each shift and with none, and 1920x1080, on all three
+//   encoder paths, and 3840x2160 on the NVIDIA encoder.
 //
 //   What half-second keyframes cost, as luma PSNR against a high bitrate copy, at the app's
 //   bitrate and the same file size. Both encoders default to one second:
@@ -100,6 +111,8 @@ void check(HRESULT hr, const char* what)
 }
 
 constexpr int64_t ticksPerSecond = 10000000; // Media Foundation's 100 ns units
+constexpr int64_t packetSamples = 1024;       // in one AAC packet
+constexpr double clickTolerance = 2.0;        // samples: the tone under a click moves its peak by one
 
 int64_t timeOf(int64_t n, int64_t perSecond) { return n * ticksPerSecond / perSecond; }
 double seconds(int64_t t) { return static_cast<double>(t) / ticksPerSecond; }
@@ -509,9 +522,16 @@ Reader openCompressed(const fs::path& file)
 }
 
 /**
- * Copies [from, to) of `source` into `target` without decoding anything, starting at the last
- * keyframe at or before `from`. Times are in the source mp4's own time. Returns where in the
- * source the new file starts.
+ * Copies [from, to) of `source` into `target` without decoding anything. Times are in the source
+ * mp4's own time. Returns where in the source the new file starts.
+ *
+ * It starts at the last keyframe that is at least two sound packets before `from`. A new file's
+ * sound can only open on a whole packet, so up to one packet after its picture, and a packet with
+ * none before it does not decode to full sound. Starting that much earlier puts both of those
+ * before `from`, where nothing was asked for.
+ *
+ * It ends with the last sound packet that begins before `to`, so up to one packet late. The next
+ * piece holds every packet that begins after its own start, so between them none is left out.
  */
 int64_t cut(const fs::path& source, const fs::path& target, int64_t from, int64_t to)
 {
@@ -545,8 +565,10 @@ int64_t cut(const fs::path& source, const fs::path& target, int64_t from, int64_
     // The first seek only asks where the keyframe is. A seek puts the picture on its keyframe
     // but may start the sound nearer the time asked for, 100 ms after the picture in one run, so
     // the copy starts from a second seek to well before the keyframe and drops what is early.
+    UINT32 audioRate = 0;
+    check(in.audioType->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &audioRate), "the sound's rate");
     int64_t start = -1;
-    seek(from);
+    seek(from - 2 * packetSamples * ticksPerSecond / audioRate);
 
     while (start < 0)
     {
@@ -573,9 +595,8 @@ int64_t cut(const fs::path& source, const fs::path& target, int64_t from, int64_
 
     const auto writeAudio = [&](IMFSample* sample)
     {
-        LONGLONG t = 0, d = 0;
+        LONGLONG t = 0;
         sample->GetSampleTime(&t);
-        sample->GetSampleDuration(&d);
 
         // Whole packets only, from the first that begins with the picture or after it. One that
         // began before would have to be moved to zero, and every later one would play late by
@@ -584,7 +605,7 @@ int64_t cut(const fs::path& source, const fs::path& target, int64_t from, int64_
         if (t < start)
             return;
 
-        if (t + d / 2 >= to)
+        if (t >= to)
         {
             audioDone = true;
             return;
@@ -866,12 +887,15 @@ void run(const Options& options, const EncoderPath& path)
             wholeOffset = std::abs(click - expected) > std::abs(wholeOffset) ? click - expected : wholeOffset;
         }
         expect(d.frames.size() == totalFrames, text("%d frames in, %d out", totalFrames, static_cast<int>(d.frames.size())));
-        expect(std::abs(wholeOffset) <= 1.0 / fps, text("click is %+.1f ms from the flash at worst", wholeOffset * 1000.0));
+        expect(std::abs(wholeOffset) * options.rate <= clickTolerance + 0.01,
+               text("click is %+.1f samples from the flash at worst", wholeOffset * options.rate));
     }
 
     const auto end = mp4LeadSeconds + static_cast<double>(totalFrames) / fps;
     const double starts[] = { 0.0, cutTimes[0], cutTimes[1] };
     const double ends[] = { cutTimes[0], cutTimes[1], end };
+    const auto packet = static_cast<double>(packetSamples) / options.rate;
+    size_t nextPacket = 0; // the first of the recording's sound packets that no piece holds yet
 
     for (int p = 0; p < 3; ++p)
     {
@@ -901,19 +925,39 @@ void run(const Options& options, const EncoderPath& path)
         const auto wavCount = static_cast<size_t>(stop - first - trim);
         writeWav(options.dir / (name + ".wav"), wav, wavCount, options.rate);
 
-        expect(from - began >= 0 && from - began < timeOf(gopFrames, fps),
-               text("starts %.0f ms before the cut, less than half a second", seconds(from - began) * 1000.0));
+        expect(from - began >= 0 && seconds(from - began) < static_cast<double>(gopFrames) / fps + 2.0 * packet + 0.0005,
+               text("starts %.0f ms before the cut, at most half a second and two packets", seconds(from - began) * 1000.0));
 
-        // Nothing re-encoded: the bytes are the recording's bytes, in order.
+        // Nothing re-encoded: the bytes are the recording's bytes, in order. Looked for at the time
+        // they should be from, so a run of packets that are alike cannot be mistaken for another.
         const auto pieces = packetsOf(file);
-        const auto sameBytes = [](const std::vector<Packet>& part, const std::vector<Packet>& all)
+        const auto placeOf = [began](const std::vector<Packet>& part, const std::vector<Packet>& all)
         {
-            const auto at = std::search(all.begin(), all.end(), part.begin(), part.end(),
-                                        [](const Packet& a, const Packet& b) { return a.hash == b.hash; });
-            return ! part.empty() && at != all.end();
+            if (part.empty())
+                return all.size();
+
+            const auto wanted = part.front().time + began;
+            size_t at = 0;
+            while (at < all.size() && all[at].time < wanted - ticksPerSecond / 2000)
+                ++at;
+
+            const auto same = at + part.size() <= all.size()
+                           && std::equal(part.begin(), part.end(), all.begin() + static_cast<std::ptrdiff_t>(at),
+                                         [](const Packet& a, const Packet& b) { return a.hash == b.hash; });
+            return same ? at : all.size();
         };
-        expect(sameBytes(pieces.video, source.video), text("%d pictures stored byte for byte", static_cast<int>(pieces.video.size())));
-        expect(sameBytes(pieces.audio, source.audio), text("%d sound packets stored byte for byte", static_cast<int>(pieces.audio.size())));
+        const auto soundAt = placeOf(pieces.audio, source.audio);
+        expect(placeOf(pieces.video, source.video) < source.video.size(),
+               text("%d pictures stored byte for byte", static_cast<int>(pieces.video.size())));
+        expect(soundAt < source.audio.size(), text("%d sound packets stored byte for byte", static_cast<int>(pieces.audio.size())));
+
+        // A piece can be whole in itself and still leave a packet out between it and the next.
+        expect(soundAt <= nextPacket, text("sound packets %d to %d, none missing since the last piece's %d", static_cast<int>(soundAt),
+                                           static_cast<int>(soundAt + pieces.audio.size()) - 1, static_cast<int>(nextPacket) - 1));
+        nextPacket = soundAt + pieces.audio.size();
+
+        if (p == 2)
+            expect(nextPacket == source.audio.size(), "and the last piece runs to the last packet");
 
         const auto d = decode(file);
         const auto firstFrame = static_cast<int>(std::llround(seconds(began) * fps));
@@ -937,19 +981,28 @@ void run(const Options& options, const EncoderPath& path)
         // one happens to be there.
         const auto lateBy = pieces.audio.empty() ? 1.0 : seconds(pieces.audio.front().time);
         const auto endsAt = pieces.audio.empty() ? 0.0 : seconds(pieces.audio.back().time) + 1024.0 / options.rate;
-        const auto length = static_cast<double>(wantFrames) / fps;
-        expect(lateBy < 1024.0 / options.rate + 0.0005 && std::abs(endsAt - length) < 0.035,
-               text("sound opens %.1f ms after the picture and ends %+.1f ms from it", lateBy * 1000.0, (endsAt - length) * 1000.0));
+        const auto length = p == 2 ? static_cast<double>(wantFrames) / fps : seconds(to - began);
+
+        // Full sound from one packet in, and that has to be before what was asked for begins. The
+        // recording itself has no earlier sound to open with, so its first piece is as it was.
+        const auto fullFrom = p == 0 ? 0.0 : lateBy + packet;
+        expect(p == 0 ? lateBy < 0.0005 : fullFrom <= seconds(from - began) + 0.0005,
+               text("sound opens %.1f ms after the picture, %.1f ms before the cut", lateBy * 1000.0, (seconds(from - began) - lateBy) * 1000.0));
+        expect(endsAt - length > (p == 2 ? -packet : -0.0005) && endsAt - length < packet + 0.0005,
+               text("and ends %+.1f ms from the end asked for, never short of it", (endsAt - length) * 1000.0));
 
         double worst = 0.0;
-        int clicks = 0, wavClicks = 0;
+        int clicks = 0, wavClicks = 0, beforeSound = 0;
         auto wavExact = true;
 
         for (const auto e : events)
         {
             const auto inMp4 = eventTime(e) - mp4Start;
 
-            if (e >= firstFrame && e < firstFrame + wantFrames)
+            // Shown before the sound is full, which the check above has put before the cut.
+            if (e >= firstFrame && e < firstFrame + wantFrames && inMp4 < fullFrom)
+                ++beforeSound;
+            else if (e >= firstFrame && e < firstFrame + wantFrames)
             {
                 const auto click = clickNear(d.sound, seconds(d.soundStart), inMp4, options.rate);
                 const auto off = click < 0.0 ? 1.0 : click - inMp4;
@@ -970,8 +1023,11 @@ void run(const Options& options, const EncoderPath& path)
             }
         }
 
-        expect(std::abs(worst) <= 1.0 / fps, text("%d clicks, %+.1f ms from the flash at worst (recording: %+.1f)",
-                                                  clicks, worst * 1000.0, wholeOffset * 1000.0));
+        // In samples, not frames: an error of a few milliseconds is a mistake in the cut, and a
+        // frame's tolerance would hide it.
+        expect(clicks > 0 && std::abs(worst) * options.rate <= clickTolerance + 0.01,
+               text("%d clicks, %+.1f samples from the flash at worst (recording: %+.1f), %d flashes before the sound opens",
+                    clicks, worst * options.rate, wholeOffset * options.rate, beforeSound));
         expect(wavExact && wavClicks > 0, text("%d clicks in the wav to the sample, %.0f ms trimmed from its start", wavClicks,
                                                1000.0 * static_cast<double>(trim) / options.rate));
 
@@ -1012,6 +1068,28 @@ int main(int argc, char** argv)
         else if (a == "--mbps") options.mbps = std::atof(next().c_str());
         else if (a == "--record-only") options.recordOnly = true;
         else { std::printf("unknown option %s, see the top of split_spike.cpp\n", a.c_str()); return 2; }
+    }
+
+    const auto known = options.path == "all"
+                    || std::any_of(std::begin(encoderPaths), std::end(encoderPaths), [&](const EncoderPath& p) { return options.path == p.name; });
+
+    if (! known)
+    {
+        std::printf("unknown path %s: all, gpu-hw, gpu-sw or cpu-sw\n", options.path.c_str());
+        return 2;
+    }
+
+    // Room for the 160 pixel square under the 48 rows of bar code, and an encoder's even sizes.
+    if (options.w < 160 || options.h < 208 || options.w > 7680 || options.h > 4320 || options.w % 2 != 0 || options.h % 2 != 0)
+    {
+        std::printf("size must be even and from 160x208 to 7680x4320\n");
+        return 2;
+    }
+
+    if (options.rate != 44100 && options.rate != 48000)
+    {
+        std::printf("rate must be 44100 or 48000\n");
+        return 2;
     }
 
     try

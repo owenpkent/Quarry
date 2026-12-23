@@ -18,6 +18,8 @@ import numpy as np
 
 FPS = 60
 EVENTS = {45, 200, 274, 290, 400, 545, 600, 800}
+PACKET = 1024    # samples in one AAC packet
+TOLERANCE = 2    # samples a click may be from its flash
 
 
 def run(*args):
@@ -49,11 +51,52 @@ def sound(path, rate):
     return np.frombuffer(raw, np.float32)
 
 
-def main():
-    folder = Path(sys.argv[1])
+def packets(path):
+    """What each stored sound packet hashes to, in order."""
+    out = run("ffprobe", "-v", "error", "-select_streams", "a", "-show_packets", "-show_data_hash", "md5",
+              "-show_entries", "packet=data_hash", "-of", "json", str(path))
+    return [p["data_hash"] for p in json.loads(out)["packets"]]
+
+
+def joins(folder):
+    """How many recordings have a sound packet that none of their pieces holds."""
     failed = 0
 
-    for path in sorted(folder.glob("*.mp4")):
+    for whole in sorted(folder.glob("*-whole.mp4")):
+        source = packets(whole)
+        reached = 0
+        ok = True
+        spans = []
+
+        for piece in sorted(folder.glob(whole.name.replace("-whole.mp4", "-piece*.mp4"))):
+            part = packets(piece)
+            # The latest place it fits without leaving a gap, or the first place it fits at all.
+            places = [i for i in range(len(source) - len(part) + 1) if source[i:i + len(part)] == part]
+            at = max((i for i in places if i <= reached), default=places[0] if places else -1)
+            ok = ok and bool(part) and 0 <= at <= reached
+            reached = at + len(part)
+            spans.append((at, reached - 1))
+
+        if not spans:
+            continue
+
+        ok = ok and reached == len(source)
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {whole.name:24} sound packets {spans} of {len(source)}")
+
+    return failed
+
+
+def main():
+    folder = Path(sys.argv[1])
+    paths = sorted(folder.glob("*.mp4"))
+    failed = 0
+
+    if not paths:
+        print(f"no mp4s in {folder}")
+        return 2
+
+    for path in paths:
         info = streams(path)
         video, audio = info["video"], info["audio"]
         rate = int(audio["sample_rate"])
@@ -63,8 +106,16 @@ def main():
         in_order = bool(np.all(np.diff(numbers) == 1))
         flashes_right = all(bool(f) == (int(n) in EVENTS) for n, f in zip(numbers, flashes))
         offsets = []
+        early = 0
+        opens = float(audio.get("start_time", 0.0))
 
         for index in np.flatnonzero(flashes):
+            # A piece's sound is full one packet after it opens. split_spike checks that this is
+            # before the cut, so a flash shown earlier than that belongs to the piece before.
+            if opens > 0 and index / FPS < opens + PACKET / rate:
+                early += 1
+                continue
+
             centre = int(index / FPS * rate)
             reach = int(0.08 * rate)
             lo = max(0, centre - reach)
@@ -72,15 +123,17 @@ def main():
             peak = int(np.argmax(window)) if len(window) else 0
             offsets.append(float((lo + peak) / rate - index / FPS) if len(window) and window[peak] > 0.4 else float("nan"))
 
-        worst = max((abs(o) for o in offsets), default=float("nan"))
-        ok = in_order and flashes_right and worst <= 1 / FPS
+        # Every one of them, asked for by name: a nan compares as neither better nor worse.
+        together = bool(offsets) and all(np.isfinite(o) and abs(o) * rate <= TOLERANCE + 0.01 for o in offsets)
+        ok = in_order and flashes_right and together
         failed += not ok
         print(f"{'PASS' if ok else 'FAIL'}  {path.name:24} frames {numbers[0]}-{numbers[-1]} ({len(numbers)})"
               f"  in order {in_order}  flashes {flashes_right}"
-              f"  click-flash ms {[round(o * 1000, 1) for o in offsets]}"
+              f"  click-flash samples {[round(o * rate, 1) for o in offsets]}, {early} before the sound opens"
               f"  starts v {video.get('start_time')} a {audio.get('start_time')}"
               f"  priming {audio.get('initial_padding', '?')}  B {video.get('has_b_frames')}")
 
+    failed += joins(folder)
     print("ALL PASSED" if failed == 0 else f"{failed} FAILED")
     return failed != 0
 
