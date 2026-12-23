@@ -58,7 +58,8 @@ Only one standalone Quarry runs at a time (`Quarry/Source/StandaloneApp.cpp`), w
 relaunch has to live with. The installer starts the new `Quarry.exe` only after the old process
 has exited, and the old one gives up its claim as the last thing it does, so the new one finds
 nothing in its way. If a Quarry that holds the claim has no window (it is still starting, or
-still closing), a new launch waits up to three seconds for it to go before giving up. A Quarry
+still closing), a new launch waits up to three seconds for it to go, and if it is still there
+says Quarry is already open instead of opening. A Quarry
 started by hand while the installer is working is the one that stays: the installer's relaunch
 brings that window forward and goes away, so the "Updated to Quarry X.Y.Z" line is not shown.
 

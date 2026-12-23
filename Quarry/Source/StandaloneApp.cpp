@@ -4,6 +4,8 @@
 
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
+#include "InstanceClaim.h"
+
 #if JUCE_WINDOWS
 // After JuceHeader.h, and only here: windows.h defines macros that collide with JUCE's names.
 #ifndef NOMINMAX
@@ -44,14 +46,24 @@ constexpr int waitForOtherToLeaveMs = 3000;
     running copy was started from or what its window is titled. */
 const wchar_t* const mainWindowProperty = L"com.okstudio.quarry.standalone.main";
 
+enum class Shown
+{
+    noWindow,      // no running Quarry has a main window (yet, or any more)
+    broughtUp,     // asked to restore and come to the front
+    notResponding  // found, but its window has stopped answering Windows
+};
+
 /**
  * Brings the running Quarry's window to the front, restored if it was minimised. Done from
  * here, the process the person has just started, because Windows lets that process choose the
- * foreground window and would only flash the taskbar for the other. It needs nothing from the
- * running copy, so a Quarry that has stopped responding is also brought up, where it can be
- * seen and closed, instead of every launch after it doing nothing visible.
+ * foreground window and would only flash the taskbar for the other.
+ *
+ * Nothing here waits on the other process: the restore is posted (ShowWindowAsync), and the
+ * foreground request is best effort, as Windows may refuse it. A window that has stopped
+ * answering is not touched at all, because even posting to it does nothing, and the person is
+ * told instead (see claimOnlyInstance).
  */
-bool showRunningInstance()
+Shown showRunningInstance()
 {
     HWND found = nullptr;
 
@@ -66,88 +78,23 @@ bool showRunningInstance()
                 reinterpret_cast<LPARAM>(&found));
 
     if (found == nullptr)
-        return false;
+        return Shown::noWindow;
+
+    if (IsHungAppWindow(found))
+        return Shown::notResponding;
 
     if (IsIconic(found))
-        ShowWindow(found, SW_RESTORE);
+        ShowWindowAsync(found, SW_RESTORE);
 
     SetForegroundWindow(found);
-    return true;
+    return Shown::broughtUp;
 }
 #endif
 
-const char* const showYourselfMessage = "com.okstudio.quarry.standalone/show";
-
-/**
- * The claim to being the one Quarry. Taken and given up on the message thread.
- *
- * On Windows this is a mutex in the login session's own namespace ("Local\"), not
- * juce::InterProcessLock, which asks for a machine-wide one first: with that, a second person
- * logged in to the same PC could not open Quarry while the first had it open, and could not be
- * shown the first person's window either. The system gives the mutex up when the process ends,
- * however it ends, so a crash does not lock Quarry out.
- */
-class InstanceClaim
-{
-public:
-    InstanceClaim() = default;
-    ~InstanceClaim() { release(); }
-
-    /** True when the claim is ours, waiting up to `timeoutMs` for another copy to give it up. */
-    bool take(int timeoutMs)
-    {
-       #if JUCE_WINDOWS
-        if (owned)
-            return true;
-
-        if (handle == nullptr)
-            handle = CreateMutexW(nullptr, FALSE, (juce::String("Local\\") + instanceLockName).toWideCharPointer());
-
-        // If the system will not make one there is no telling whether another copy is running,
-        // and turning the person away from their own application is the worse mistake.
-        if (handle == nullptr)
-            return true;
-
-        const auto result = WaitForSingleObject(handle, static_cast<DWORD>(juce::jmax(0, timeoutMs)));
-        owned = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
-        return owned;
-       #else
-        return lock.enter(timeoutMs);
-       #endif
-    }
-
-    void release()
-    {
-       #if JUCE_WINDOWS
-        if (handle == nullptr)
-            return;
-
-        if (owned)
-            ReleaseMutex(handle);
-
-        CloseHandle(handle);
-        handle = nullptr;
-        owned = false;
-       #else
-        lock.exit();
-       #endif
-    }
-
-private:
-   #if JUCE_WINDOWS
-    HANDLE handle = nullptr;
-    bool owned = false;
-   #else
-    juce::InterProcessLock lock { instanceLockName };
-   #endif
-
-    JUCE_DECLARE_NON_COPYABLE(InstanceClaim)
-};
 } // namespace
 
 //==============================================================================
-class QuarryStandaloneApp final : public juce::JUCEApplication,
-                                  private juce::ActionListener
+class QuarryStandaloneApp final : public juce::JUCEApplication
 {
 public:
     QuarryStandaloneApp()
@@ -178,13 +125,25 @@ public:
     //==============================================================================
     void initialise(const juce::String&) override
     {
-        if (! claimOnlyInstance())
+        const auto refusal = claimOnlyInstance();
+
+        if (refusal.has_value())
         {
-            quit();
+            // Nothing has been read or opened: no settings, no audio device, no window.
+            if (refusal->isEmpty())
+            {
+                quit();
+                return;
+            }
+
+            juce::NativeMessageBox::showAsync(juce::MessageBoxOptions()
+                                                  .withIconType(juce::MessageBoxIconType::InfoIcon)
+                                                  .withTitle(getApplicationName())
+                                                  .withMessage(*refusal)
+                                                  .withButton("OK"),
+                                              [](int) { juce::JUCEApplicationBase::quit(); });
             return;
         }
-
-        juce::MessageManager::getInstance()->registerBroadcastListener(this);
 
         mainWindow = juce::rawToUniquePtr(createWindow());
 
@@ -209,8 +168,6 @@ public:
 
     void shutdown() override
     {
-        juce::MessageManager::getInstance()->deregisterBroadcastListener(this);
-
        #if JUCE_WINDOWS
         if (mainWindow != nullptr)
             if (auto* handle = mainWindow->getWindowHandle())
@@ -250,38 +207,66 @@ public:
 
 private:
     /**
-     * True when this is the only Quarry and should carry on starting. False when another is
-     * running: it has been shown (or asked to show itself), and this one should go away.
+     * Nothing when this is the only Quarry and should carry on starting. Otherwise this one goes
+     * away, after saying why when the reason is not already on screen: an empty string means the
+     * running Quarry's window was brought forward and nothing needs saying.
+     *
+     * Owning the claim and bringing a window forward are separate outcomes. A Quarry that holds
+     * the claim with no window is waited for (still starting, or closing: quit and open again, or
+     * the updater restarting it), and takes this one's place if it goes. One that has stopped
+     * responding is not waited on, and the person is told how to close it.
      */
-    bool claimOnlyInstance()
+    std::optional<juce::String> claimOnlyInstance()
     {
-        if (claim.take(0))
-            return true;
+        auto outcome = claim.take(0);
+
+        if (outcome == InstanceClaim::Outcome::ours)
+            return std::nullopt;
 
        #if JUCE_WINDOWS
-        if (showRunningInstance())
-            return false;
-       #else
-        // Elsewhere the running copy is asked to come forward, and there is no telling from here
-        // whether it heard.
-        juce::MessageManager::broadcastMessage(showYourselfMessage);
+        const auto notResponding = juce::String("Quarry is already open but not responding. Close it from Task Manager, "
+                                                "then open Quarry again.");
+
+        switch (showRunningInstance())
+        {
+            case Shown::broughtUp:     return juce::String();
+            case Shown::notResponding: return notResponding;
+            case Shown::noWindow:      break;
+        }
        #endif
 
-        // The lock is held and there is no window to show: the other copy is still starting, or
-        // it is on its way out (the person closed it and opened it again, or an update is
-        // restarting it). Wait for it to go, and take its place if it does.
-        return claim.take(waitForOtherToLeaveMs);
-    }
+        if (outcome == InstanceClaim::Outcome::held)
+        {
+            outcome = claim.take(waitForOtherToLeaveMs);
 
-    void actionListenerCallback(const juce::String& message) override
-    {
-        if (message != showYourselfMessage || mainWindow == nullptr)
-            return;
+            if (outcome == InstanceClaim::Outcome::ours)
+                return std::nullopt;
 
-        if (mainWindow->isMinimised())
-            mainWindow->setMinimised(false);
+           #if JUCE_WINDOWS
+            // It may have finished starting while this one waited.
+            switch (showRunningInstance())
+            {
+                case Shown::broughtUp:     return juce::String();
+                case Shown::notResponding: return notResponding;
+                case Shown::noWindow:      break;
+            }
+           #endif
+        }
 
-        mainWindow->toFront(true);
+        if (outcome == InstanceClaim::Outcome::failed)
+            return "Quarry could not check whether it is already open (system error "
+                   + juce::String((juce::int64) claim.errorCode()) + "), so it has not opened a second copy. "
+                   "Try again; if this keeps happening, restart the computer.";
+
+       #if JUCE_WINDOWS
+        return juce::String("Quarry is already open, but its window could not be found. If it does not appear, "
+                            "close it from Task Manager, then open Quarry again.");
+       #else
+        // There is no way to bring another process's window forward from here on these systems
+        // that works for every copy (JUCE's broadcast does nothing on Linux, and on macOS reaches
+        // only a copy started from the same path), so this one says so instead of trying.
+        return juce::String("Quarry is already open. Switch to its window from the dock or taskbar.");
+       #endif
     }
 
     juce::StandaloneFilterWindow* createWindow()
@@ -327,7 +312,7 @@ private:
     juce::ApplicationProperties appProperties;
     std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
     std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
-    InstanceClaim claim;
+    InstanceClaim claim { instanceLockName };
 };
 
 // What JUCE's standalone wrapper calls to make the application, in place of its own class.
