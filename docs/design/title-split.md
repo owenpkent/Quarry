@@ -1,7 +1,7 @@
 # Split a recording when the window title changes
 
-Status: planned, not built (2026-12-23), except that the mp4 cut has been proven in
-`tools/split_spike`. Reviewed twice against the code the same day and revised each time. Part of the Sample page redesign, after the four pull requests in
+Status: planned (2026-12-23); the mp4 cut is proven in `tools/split_spike`. Reviewed against the
+code the same day and revised each time. Part of the Sample page redesign, after the four pull requests in
 [library-browser.md](library-browser.md). The picture has to split too, so sound and picture
 ship together.
 
@@ -36,7 +36,11 @@ Then the pieces are tidied, in this order:
 - **A piece with no sound is not filed.** Some players change their title when paused, so a
   pause would otherwise leave a silent file behind.
 - **The same title on both sides of a silent piece is one piece.** Pausing and resuming a song
-  gives one file with the pause in it, as today.
+  gives one file with the pause in it, as today. This only holds when the whole stretch is
+  silent. A player that brings the title back some seconds after the sound leaves music under the
+  paused title, and that is filed as a piece of its own. Joining every A, B, A would also swallow
+  a real track between two others, and nothing in the recording tells the two apart. No sound is
+  lost either way.
 - **A piece under about five seconds joins the one before it**, or the one after if it is
   first. A title that flickers cannot fill the library.
 - **If nothing had sound**, the whole take is filed as one, as today.
@@ -59,7 +63,12 @@ path:
   skipped, so a stalled read cannot pile up work.
 - Stop does not wait long for it. A piece can be filed without a URL or a screenshot. Its title
   is already known, so its name does not depend on this.
-- Once the picked window has closed, no more splits are made.
+- Once the picked window has closed, no more splits are made. Windows can give the closed
+  window's handle to a new window of the same process, which owner and title cannot tell apart, so
+  the window's end is listened for (`EVENT_OBJECT_DESTROY`), with the picture on or off. After it,
+  nothing more is read through that handle. If Windows will not let us listen, the take is not
+  split.
+- The first piece follows the same rules. Only a take that is not being split may guess.
 
 ## The sound
 
@@ -79,8 +88,11 @@ the sample. Each piece's `capturedAt` is the take's start plus the piece's offse
 ## What the sidecar records
 
 Every piece carries a recording id shared by the pieces, its number, how many there are, and
-its start and end in the original recording before trimming. A piece with a picture also
-carries where its mp4 starts in the original recording. These are additions to the schema, as
+its start and end in the original recording before trimming. When there is a picture, every
+piece is first filed with the name of the whole mp4 and where that starts in the original
+recording, before any cutting. Once a piece has its own mp4 it carries where that starts, and the
+whole's name goes when the whole does. All the pieces go in one month's folder, even if the month
+turned while recording, because a sidecar only names files beside it. These are additions to the schema, as
 `video` was. They are there from the first version because they cannot be added to old takes
 later, and they are what grouping pieces, joining a wrong split, or lining a wav up with its
 mp4 would need.
@@ -100,10 +112,10 @@ An ffmpeg the person installed themselves is not distributed by Quarry at all.
 ### While recording
 
 One mp4, as now, with a keyframe every half second and no B-frames: GOP size 30 and B-picture
-count 0, passed as encoding parameters with the video stream's input type. Video can only be cut
-without re-encoding at a keyframe, so this sets how close a cut can land.
+count 0, passed as encoding parameters with the video stream's input type. Video can
+only be cut without re-encoding at a keyframe, so this sets how close a cut can land.
 
-This is set only when the split switch is on. It costs some quality at the same file size (the
+This is set only when the split switch is on. It costs some quality at the same target bitrate (the
 encoders' own default is one second), and a recording that will not be split should not pay it.
 
 ### Lining the picture up with the sound
@@ -118,15 +130,17 @@ began, and every cut subtracts it. If the picture recorder dropped any sound
 
 A piece can only **start** on a keyframe, but with no B-frames it can **end** on any frame. So:
 
-- a piece starts at the last keyframe at or before the sound's cut;
-- the piece before it runs right up to the sound's cut.
+- a piece starts at the last keyframe that is at least two AAC packets (about 45 ms) before the
+  sound's cut;
+- the piece before it runs right up to the sound's cut, and keeps the sound packet that crosses it.
 
-The two overlap by up to half a second, and no picture is lost from either. A piece can open
+The two packets are there because a file's sound can only open on a whole packet, up to 21 ms
+after its picture, and the first packet does not decode to full sound with none before it. Both
+then fall before the cut, so everything after it has its sound. Between them, consecutive pieces
+hold every packet of the recording.
+
+The two overlap by up to about 550 ms, and no picture is lost from either. A piece can open
 with a moment of the one before it. The wav stays exact.
-
-The mp4's sound is stored in packets of 1024 samples and is copied whole, starting with the first
-packet that begins with the picture or after it. So a piece's mp4 can open with up to 23 ms of
-silence, and is exactly in step from there.
 
 The wav and mp4 of a piece therefore still do not start together, as today. For an event at
 time `t` in the original recording:
@@ -134,18 +148,34 @@ time `t` in the original recording:
     in the wav:  t - piece start - trim start
     in the mp4:  t - mp4 start
 
+A silent stretch that is not filed still has a picture. It goes to the piece before it, or to the
+first piece if it comes before all of them, so that piece's mp4 is longer than its wav. A pause
+left running for an hour is then an hour of mp4; losing it without a word would be worse.
+
 ### After Stop
 
 While it is being cut, the whole mp4 belongs to the recording and not to any one take. Deleting
 a take recycles the video its sidecar names, so if the first piece owned the whole mp4,
 deleting that piece would take away every other piece's picture.
 
-1. File every wav and sidecar. No sidecar names a video yet. Rename the whole mp4 to
-   `<first piece>-whole.mp4`, a visible file that no take names as its own.
+1. Rename the whole mp4 to `<first piece>-whole.mp4`, a visible file that no take names as its
+   own. File every wav and sidecar, each naming that file as the whole it came from. The name is
+   for a person to read; it is found by what the sidecars say, never by working it out.
 2. On a worker, cut the mp4. A source reader hands over the compressed samples and a sink
-   writer puts each range in a hidden `.part` file, with times starting at zero.
+   writer puts each range in a hidden `.quarry-picture-….mp4.part` file, with times starting at
+   zero.
 3. For each piece in turn: rename its `.part` into place, then rewrite its sidecar to name it.
-4. Delete the whole mp4 only when every piece that still exists names its own video.
+4. Delete the whole mp4 only when every planned piece is accounted for: it names its own video, or
+   it was deleted.
+
+Counting the takes that are left cannot settle step 4, because one that failed to save is missing
+from that count too. So the plan of pieces decides:
+
+- If any wav or sidecar could not be saved, the whole mp4 stays for good, even when every cut
+  works. It may be the only copy of that stretch.
+- A piece with both its wav and its sidecar gone was deleted. The whole mp4 then goes to the
+  recycle bin instead of being deleted outright.
+- A piece with only one of the two gone is a doubt, and the whole mp4 stays.
 
 What is left if it stops early, by a crash, a full disk, a failed cut or a closed window:
 
@@ -159,7 +189,10 @@ What is left if it stops early, by a crash, a full disk, a failed cut or a close
 The whole picture is always there until every piece has its own, so nothing needs repairing.
 Quarry does not resume a cut by itself in the first version. The status line says the picture
 was not split and names the whole mp4. The sidecars hold the offsets a later "finish splitting"
-would need. Leftover `.part` files more than a day old are deleted when the page opens.
+would need, and any one of them is enough to find the whole mp4.
+
+Leftover part files more than a day old are deleted when the page opens, by the whole of the name
+above and never by `.part` alone: the capture folder can be one that other programs use.
 
 A take deleted during the cut is skipped. Deleting the last remaining take of a recording
 recycles its whole mp4 too, if there still is one. Recording again while a cut runs is allowed.
@@ -180,16 +213,19 @@ the pieces back. `check_with_ffmpeg.py` reads the same files with unrelated deco
 Results on 2026-12-23, on the NVIDIA encoder and Windows' software encoder:
 
 - every piece holds the recording's own bytes, so nothing was re-encoded;
-- every frame from the starting keyframe to the cut is there once, in order;
-- flash and click are together to the sample, and where the formulas above put them;
+- every frame and every sound packet of the recording is in a piece. Within a piece no frame is
+  missing or repeated; neighbours share the overlap;
+- flash and click are together to within one sample, measured against when each frame is really
+  shown, and where the formulas above put them. The checks allow two;
 - the wavs are exact to the sample, including one trimmed at its start;
 - a piece takes 20 to 60 ms to cut from a 14 second recording;
 - half-second keyframes cost about 1.5 dB on a moving picture. On a still, grainy one they cost
   3 dB on the NVIDIA encoder and 12 dB on the software one, which is the fallback.
 
-Two rules for the code came out of it, both explained in `cut()` in the spike: seek twice, because
-after one seek the sound can start 100 ms after the picture; and never move a sound packet to
-zero, because every later one is then late by the same amount.
+Four rules for the code came out of it, explained in the spike: seek twice, because after one seek
+the sound can start 100 ms after the picture; never move a sound packet to zero, because every
+later one is then late by the same amount; start two packets early; and keep the packet that
+crosses the end. The last two each lost a click or a packet before they were there.
 
 Still to test before release: playing the pieces in Chrome and in Windows' own player, encoders
 other than NVIDIA's, a long recording, and a real captured window.
