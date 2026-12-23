@@ -127,6 +127,30 @@ inline bool take_tag_lock_test()
         }
     }
 
+    // A file of that name that Quarry did not make is never touched: the save is refused as busy
+    // and the file keeps its contents, whether the sidecar is good or not.
+    {
+        const juce::File foreign(lockPath);
+        const juce::String sentinel = "not Quarry's, keep this.";
+
+        foreign.replaceWithText(sentinel);
+
+        juce::StringArray after;
+        bool busy = false;
+        check(! SampleLibrary::setTag(entry, "Vocal", true, after, &busy) && busy,
+              "a lock file that was already there counts as busy");
+        check(foreign.loadFileAsString() == sentinel, "and is left exactly as it was");
+        check(! entry.sidecarFile.loadFileAsString().contains("Vocal"), "and the sidecar is unchanged");
+
+        const auto good = entry.sidecarFile.loadFileAsString();
+        entry.sidecarFile.replaceWithText("{ not json");
+        check(! SampleLibrary::setTag(entry, "Vocal", true, after), "with a broken sidecar too");
+        check(foreign.loadFileAsString() == sentinel, "the file is left as it was");
+
+        entry.sidecarFile.replaceWithText(good);
+        foreign.deleteFile();
+    }
+
     // After the alias holder let go, saves go through again and every tag is kept.
     {
         juce::StringArray after;

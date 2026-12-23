@@ -425,9 +425,12 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     across every Quarry that can see it (the app, the plugin in any number of hosts, other
     machines on a shared folder): each holds a hidden file beside the sidecar,
     `take.json.lock`, which the file system lets one writer open at a time and deletes when it
-    is closed, also when the process holding it ends. A second writer is never made to wait:
-    its pill goes back and the status line says another Quarry is saving that take's tags, so
-    the person clicks again. A named lock was tried first and taken out, because a name is
+    is closed, also when the process holding it ends. The file is only ever created, never
+    opened, so a file of that name that something else left there is never deleted (that take
+    cannot be tagged until it goes). A second writer is never made to wait: its pill goes back
+    and the status line says another Quarry is saving that take's tags, so the person clicks
+    again; when that click saves, the message is replaced with "Saved the tags for ...", so it
+    cannot be followed a second time. A named lock was tried first and taken out, because a name is
     made from a path and one folder has several (a short name, a mapped drive), and because
     waiting for it held the page for two seconds; the file is the same file whatever it is
     called. Only the Windows build has the Sample page, so only it writes tags. The new file

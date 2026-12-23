@@ -202,8 +202,11 @@ namespace
  * once, and says so, so a click never holds the page.
  *
  * The file is hidden and is deleted by Windows when the last handle on it closes, which is also
- * what happens if the process holding it ends, however it ends, so no stale lock is left. Only
- * the Windows build has a Sample page and so only it writes tags; elsewhere this is a no-op.
+ * what happens if the process holding it ends, however it ends, so no stale lock is left. It is
+ * only ever created here, never opened: a file of that name that is already there belongs to
+ * another writer, or to something that is not Quarry, and is left exactly as it is (the take
+ * cannot be tagged until it goes). Only the Windows build has a Sample page and so only it
+ * writes tags; elsewhere this is a no-op.
  */
 class SidecarLock
 {
@@ -211,14 +214,18 @@ public:
     explicit SidecarLock(const juce::File& sidecar)
     {
        #if JUCE_WINDOWS
+        // CREATE_NEW: delete-on-close applies to whatever was opened, so opening a file that was
+        // already there would delete it when the save ends.
         mHandle = CreateFileW((sidecar.getFullPathName() + ".lock").toWideCharPointer(), GENERIC_WRITE, 0, nullptr,
-                              OPEN_ALWAYS,
+                              CREATE_NEW,
                               FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
 
         if (mHandle == INVALID_HANDLE_VALUE)
         {
             mHandle = nullptr;
-            mBusy = GetLastError() == ERROR_SHARING_VIOLATION;
+
+            const auto error = GetLastError();
+            mBusy = error == ERROR_FILE_EXISTS || error == ERROR_SHARING_VIOLATION;
         }
        #else
         juce::ignoreUnused(sidecar);

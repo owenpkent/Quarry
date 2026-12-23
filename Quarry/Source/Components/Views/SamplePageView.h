@@ -344,6 +344,10 @@ private:
         alone, so a failure reported during a take can be read. */
     Time mStatusHeldUntil;
 
+    /** The message a failed tag save put on the status line, so a save that then succeeds can
+        take it back: "click the tag again", left up after the click worked, invites undoing it. */
+    String mTagFailureText;
+
     /** What the meter is showing, per side. Not the raw peak: it decays towards it. */
     float mRecordLevel[2] { 0.0f, 0.0f };
 

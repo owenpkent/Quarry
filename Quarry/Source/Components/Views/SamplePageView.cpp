@@ -2001,9 +2001,21 @@ void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, con
         mStatusText = busy ? "Another Quarry is saving tags for " + inBefore.displayName() + ". Click the tag again."
                            : "Could not save the tags for " + inBefore.displayName() + ".";
         mStatusHeldUntil = Time::getCurrentTime() + RelativeTime::seconds(6.0);
+        mTagFailureText = mStatusText;
         repaint();
         return;
     }
+
+    // Saved. A failure message still showing is out of date, and following it would undo this.
+    // Only that message goes: anything else on the status line since is left as it is.
+    if (mTagFailureText.isNotEmpty() && mStatusText == mTagFailureText)
+    {
+        mStatusText = "Saved the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = {};
+        repaint();
+    }
+
+    mTagFailureText = {};
 
     // The file is the record. It can hold a tag the view had not seen (the view's copy is from the
     // last scan), and then what the view guessed is not what is there.

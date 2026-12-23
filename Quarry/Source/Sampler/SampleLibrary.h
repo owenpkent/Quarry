@@ -84,7 +84,8 @@ public:
         Across processes and machines the change holds a file beside the sidecar
         ("take.json.lock") that the file system lets one writer open at a time. A second writer
         is refused at once, without waiting: false, with `busy` set when given, and the person
-        tries again. */
+        tries again. The lock file is only ever created and removed by this; one that is already
+        there is left alone and counts as busy. */
     static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter,
                        bool* busy = nullptr);
 
