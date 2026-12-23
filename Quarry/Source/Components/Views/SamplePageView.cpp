@@ -1876,6 +1876,7 @@ void SamplePageView::_toggleRecording()
         else if (mPick.isWindow())
         {
             pictureTarget.windowHandle = mPick.key.windowHandle;
+            pictureTarget.ownerPid = mPick.key.ownerPid;
             wantPicture = true;
         }
         else
@@ -2158,11 +2159,6 @@ bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
     if (! inPick.isRow())
         return true;
 
-    // A window is asked of Windows: the list may be stale, and a window that is only hidden is
-    // still the one that was meant (Record says when it is not showing).
-    if (inPick.isWindow())
-        return quarry::sampler::isWindowOwnedBy(inPick.key.windowHandle, inPick.key.ownerPid);
-
     std::vector<SourceOrder::Key> keys;
     std::vector<bool> isGone;
 
@@ -2172,7 +2168,11 @@ bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
         isGone.push_back(source.gone);
     }
 
-    return SourceOrder::resolvePick(inPick, keys, isGone) != SourceOrder::none;
+    // A window the list does not show is asked of Windows: a window that is only hidden is still
+    // the one that was meant (Record says when it is not showing).
+    return SourceOrder::pickStillThere(inPick, keys, isGone, [](const SourceOrder::Key& inKey) {
+        return quarry::sampler::isWindowOwnedBy(inKey.windowHandle, inKey.ownerPid);
+    });
 }
 
 void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
@@ -2183,7 +2183,7 @@ void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
     const auto locked = mRecorder != nullptr && mRecorder->isRecording();
 
     if (inChoice.kind == Kind::closed && ! locked)
-        mStatusText = "That window closed.";
+        mStatusText = "That item closed or changed while the menu was open. Pick again.";
 
     if (inChoice.kind == Kind::picked && ! locked)
     {

@@ -46,6 +46,12 @@ public:
     struct Target
     {
         juce::uint64 windowHandle = 0;
+
+        /** The process that owned the window when it was picked. A handle can close and be given
+            to another application before the worker binds it, so the window is checked against
+            this on the worker as well (screenmath::bindWhilePicked). */
+        juce::uint32 ownerPid = 0;
+
         bool primaryMonitor = false;
     };
 

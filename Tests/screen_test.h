@@ -474,6 +474,25 @@ inline bool screen_test()
     check(sm::framesPerSecond == 60, "the picture runs at 60 fps");
     check(sm::fifoSeconds == 2.0, "the audio hand-off holds two seconds");
 
+    //==========================================================================
+    // The worker binds the picked window only while it is still the one picked: checked before
+    // the bind and after it, since the handle can change hands while Direct3D starts.
+    {
+        int binds = 0;
+        const auto bind = [&binds] { ++binds; };
+
+        check(sm::bindWhilePicked([] { return true; }, bind) && binds == 1, "a window still picked is bound");
+
+        binds = 0;
+        check(! sm::bindWhilePicked([] { return false; }, bind) && binds == 0,
+              "a window that changed before the bind is not bound at all");
+
+        binds = 0;
+        int asked = 0;
+        check(! sm::bindWhilePicked([&asked] { return ++asked == 1; }, bind) && binds == 1 && asked == 2,
+              "a window that changed during the bind is refused, so its item is not used");
+    }
+
     if (failures == 0)
         std::cout << "  all screen checks passed" << std::endl;
 

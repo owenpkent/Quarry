@@ -463,7 +463,10 @@ happen without the mouse, and the page is largely closed to a screen reader:
   calls rather than components, so none of the state they carry reaches a screen reader.
 
 The dropdown in the narrow window is the exception and is the most accessible control on the
-page, because JUCE's `ComboBox` carries its own name, value and expanded state.
+page, because JUCE's `ComboBox` carries its own name, value and expanded state. Its arrow keys
+open the menu rather than stepping the shown item, so the keyboard chooses through the same
+checked menu as the mouse (`PickChooser.h`): a box that named one source while Record took
+another was the alternative.
 
 ---
 

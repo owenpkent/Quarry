@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "Components/Views/SourceOrder.h"
+#include "Components/Views/PickChooser.h"
 #include "Sampler/SourceIdentity.h"
 
 namespace source_order_test_utils
@@ -625,6 +626,70 @@ inline bool source_order_test()
         const auto hiddenButThere = SourceOrder::resolveMenuChoice(snapshot, 2, [](const SourcePick&) { return true; });
         check(hiddenButThere.kind == MenuChoice::Kind::picked && hiddenButThere.pick == browser,
               "a window that exists but is not listed is still picked");
+    }
+
+    // The page's own live check (pickStillThere). The browser item was offered as window A of
+    // owner 100 recorded from 100; a tab then starts playing and the row becomes (100, A, 150).
+    {
+        using SourceOrder::MenuChoice;
+        using SourceOrder::SourcePick;
+
+        const SourcePick offered = SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const auto windowsSaysThere = [](const Key&) { return true; };
+
+        const std::vector<Key> handedOff { SourceOrder::key(100, 0xA, 150), SourceOrder::key(200, 0xE, 200) };
+        check(! SourceOrder::pickStillThere(offered, handedOff, {false, false}, windowsSaysThere),
+              "a listed window now recorded from another process is not the item that was offered");
+
+        const auto choice = SourceOrder::resolveMenuChoice({SourcePick::everythingPick(), offered}, 2,
+                                                           [&](const SourcePick& p) {
+                                                               return SourceOrder::pickStillThere(p, handedOff, {false, false},
+                                                                                                  windowsSaysThere);
+                                                           });
+        check(choice.kind == MenuChoice::Kind::closed, "so choosing it is refused and the pick is kept");
+
+        const std::vector<Key> same { SourceOrder::key(100, 0xA, 100) };
+        check(SourceOrder::pickStillThere(offered, same, {false}, windowsSaysThere), "the same row is still there");
+
+        const std::vector<Key> unlisted { SourceOrder::key(200, 0xE, 200) };
+        check(SourceOrder::pickStillThere(offered, unlisted, {false}, windowsSaysThere),
+              "a window the list does not show is Windows' answer: hidden is still there");
+        check(! SourceOrder::pickStillThere(offered, unlisted, {false}, [](const Key&) { return false; }),
+              "and a window Windows does not have is not");
+
+        check(! SourceOrder::pickStillThere(offered, handedOff, {true, false}, [](const Key&) { return false; }),
+              "a gone row is not a listed one");
+
+        const SourcePick session = SourcePick::onRow(SourceOrder::windowlessKey(77));
+        check(! SourceOrder::pickStillThere(session, same, {false}, windowsSaysThere),
+              "a windowless session must still be a row");
+        check(SourceOrder::pickStillThere(SourcePick::everythingPick(), {}, {}, nullptr), "everything is always there");
+    }
+
+    // The dropdown's arrow keys open the menu and never move the selection on their own.
+    {
+        struct Probe : PickChooser
+        {
+            using PickChooser::PickChooser;
+            int opened = 0;
+            void showPopup() override { ++opened; }
+        };
+
+        Probe box("probe");
+        box.addItem("Everything", 1);
+        box.addItem("Helper", 2);
+        box.addItem("Editor", 3);
+        box.setSelectedId(1, juce::dontSendNotification);
+
+        int changes = 0;
+        box.onChange = [&changes] { ++changes; };
+
+        for (const int code : {juce::KeyPress::downKey, juce::KeyPress::upKey, juce::KeyPress::rightKey,
+                               juce::KeyPress::leftKey, juce::KeyPress::downKey})
+            check(box.keyPressed(juce::KeyPress(code)), "an arrow key is taken by the dropdown");
+
+        check(box.getSelectedId() == 1 && changes == 0, "arrow keys leave the shown item as it was");
+        check(box.opened == 5, "each arrow opens the menu, where the choice is checked");
     }
 
     // Hidden, cloaked, destroyed, taken over: what is kept, what clears, what may be captured.

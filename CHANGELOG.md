@@ -39,8 +39,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tray, on another desktop, suspended) is kept, and cannot be recorded until it is showing again.
   The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
   not change under an open menu; picking a window that has just closed leaves the previous pick
-  as it was. A pick of an application with no window records its sound only, with no title or
-  screenshot, instead of describing a window that opened since.
+  as it was, and so does picking a window whose recorded process changed while the menu was
+  open (a tab started playing). The arrow keys on the closed dropdown open its menu instead of
+  changing what it shows without choosing it, which left the box naming one source while
+  Record took another. The picture checks the window again when it starts filming, after
+  Record, so a window that closed and whose handle went to another application in between is
+  never filmed: the take goes on as sound only and says why. A pick of an application with no
+  window records its sound only, with no title or screenshot, instead of describing a window
+  that opened since.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
