@@ -36,6 +36,7 @@ Then the pieces are tidied, in this order:
 - **A piece with no sound is not filed.** Some players change their title when paused, so a
   pause would otherwise leave a silent file behind. No sound means below what 16 bits can hold,
   and not merely quiet next to the rest of the recording: a quiet track beside a loud one is kept.
+  This is the one definition of silence for the whole split; see "The sound".
 - **The same title on both sides of a silent piece is one piece.** Pausing and resuming a song
   gives one file with the pause in it, as today. This only holds when the whole stretch is
   silent. A player that brings the title back some seconds after the sound leaves music under the
@@ -44,8 +45,8 @@ Then the pieces are tidied, in this order:
   lost either way.
 - **A piece under about five seconds joins the one before it**, or the one after if it is
   first. A title that flickers cannot fill the library.
-- **If only one piece is left, or nothing had sound**, the whole recording is filed as one take, as
-  today. Its trim then holds any silence before the sound, which is what lines up its picture.
+- **If only one piece is left, or nothing had sound**, the whole recording is filed as one take. Its
+  trim then holds any silence before the sound, which is what lines up its picture.
 
 The times are starting points, to be tuned on real recordings.
 
@@ -67,15 +68,19 @@ path:
   behind when the page closes. A piece can be filed without a URL or a screenshot. Its title
   is already known, so its name does not depend on this.
 - Once the picked window has closed, no more splits are made. Windows can give the closed
-  window's handle to a new window of the same process, which owner and title cannot tell apart, so
-  the window's end is listened for (`EVENT_OBJECT_DESTROY`), with the picture on or off. After it,
-  nothing more is read through that handle. If Windows will not let us listen, the take is not
-  split.
-- That news waits its turn on the message thread, so a read on the worker can come first and be of
-  the wrong window. No check made during the read can rule that out. So a reading only counts after
-  two later looks have found the window still open, with the message loop in between. If one finds
-  it gone, every reading still waiting is dropped. The cost is a piece without a URL or screenshot
-  when it ends within about half a second of being read.
+  window's handle to a new window of the same process, which owner and title cannot tell apart. So
+  the window is tagged when it is picked: a property with a name of its own is put on it
+  (`SetPropW`). Windows removes a window's properties with the window, and a new one starts with
+  none.
+- Every reading, of a title, an address or a screenshot, is followed by a look for the tag, and
+  counts only if it is there. Then the handle meant the same window from start to finish, on
+  whichever thread and however long it took. This needs no waiting and no message to arrive.
+- The tag is put on once and never again, since later the handle might be another window's. Right
+  after tagging, the title is compared with the row that was clicked. Once the tag is found gone, the
+  take is not split any further.
+- A window that will not take a tag is recorded without being split, and the switch says so. That is
+  what Windows does for an application running as administrator. If Quarry crashes, the tag stays
+  as a number nobody reads until that window closes.
 - The first piece follows the same rules. Only a take that is not being split may guess.
 
 ## The sound
@@ -84,6 +89,11 @@ The take is already held in memory as blocks. Each piece is trimmed, measured, n
 written as `SampleRecorder::stop` does now, but straight from those blocks. The cut is exact to
 the sample. Each piece's `capturedAt` is the take's start plus the piece's offset.
 
+- **No sound is lost.** Every sample at or above half a 16-bit step is in exactly one wav. What is
+  not filed and what is trimmed are judged by that one measure, at every edge. It applies whenever a
+  title change was accepted, even if one file is all that comes of it, because the end of that file
+  can be a quiet track too short for its own. Without a title change the trim is today's, 60 dB below
+  the loudest. The cost is that a lead-in or tail that is faint noise and not silence stays in.
 - **Memory.** Today `stop` holds the blocks, a flat copy, a trimmed copy, and a filtered copy
   in doubles inside `measureLoudness`: five times the take, about 13.8 GB for two hours of
   48 kHz stereo. Splitting makes long takes normal, and copying one piece at a time does not
