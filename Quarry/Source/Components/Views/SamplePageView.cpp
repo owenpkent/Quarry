@@ -1988,15 +1988,18 @@ void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, con
     // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
     // view has already shown the change, so there is nothing to wait for and nothing to hide. A
     // sidecar that cannot be written is refused at once, a swap that fails gives up within
-    // 60 ms (SampleLibrary::replaceText), and nothing here waits on a lock another process could
-    // be holding. What is left is a folder on a share that has stalled, which holds this up as
-    // it holds up delete and every other thing the page does with a file.
-    if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk))
+    // 60 ms (SampleLibrary::replaceText), and a take another Quarry is saving is refused at once
+    // rather than waited for. What is left is a folder on a share that has stalled, which holds
+    // this up as it holds up delete and every other thing the page does with a file.
+    bool busy = false;
+
+    if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk, &busy))
     {
         // The sidecar is untouched, so what is on disk is what the take had before. Put the view
         // back to it rather than leave a tag on screen that a rescan would take away.
         mLibraryView->setTags(inBefore.audioFile, inBefore.tags);
-        mStatusText = "Could not save the tags for " + inBefore.displayName() + ".";
+        mStatusText = busy ? "Another Quarry is saving tags for " + inBefore.displayName() + ". Click the tag again."
+                           : "Could not save the tags for " + inBefore.displayName() + ".";
         mStatusHeldUntil = Time::getCurrentTime() + RelativeTime::seconds(6.0);
         repaint();
         return;

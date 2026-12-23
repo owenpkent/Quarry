@@ -76,14 +76,17 @@ public:
     /** Puts one tag on a take or takes it off, in the take's sidecar, and changes nothing else
         in it. The change is made to the tags the file holds now, read afresh, so a caller whose
         entry is out of date cannot write away a tag it has not seen; `tagsAfter` is what the
-        file then holds. The read, the change and the swap happen one at a time within this
-        process, so two changes made at the same moment from two threads both land. Returns
-        false with the sidecar untouched if it is missing, unreadable, not a JSON object or
-        cannot be written. Never creates one.
+        file then holds. The read, the change and the swap happen one at a time, so two changes
+        made at the same moment both land or one is refused; neither is lost after reporting
+        success. Returns false with the sidecar untouched if it is missing, unreadable, not a
+        JSON object, cannot be written, or another writer is changing it. Never creates one.
 
-        Nothing keeps two processes apart: two of them changing one take within the same few
-        milliseconds can each report success and leave one change on disk. */
-    static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter);
+        Across processes and machines the change holds a file beside the sidecar
+        ("take.json.lock") that the file system lets one writer open at a time. A second writer
+        is refused at once, without waiting: false, with `busy` set when given, and the person
+        tries again. */
+    static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter,
+                       bool* busy = nullptr);
 
     /** Replaces `target` with `text`, or leaves `target` exactly as it was. The text is written
         to a file beside it, the write is checked, the file is read back, and only a copy that
