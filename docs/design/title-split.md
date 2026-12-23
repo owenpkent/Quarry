@@ -1,9 +1,10 @@
 # Split a recording when the window title changes
 
-Status: planned (2026-12-23); the mp4 cut is proven in `tools/split_spike`. Reviewed against the
-code the same day and revised each time. Part of the Sample page redesign, after the four pull requests in
-[library-browser.md](library-browser.md). The picture has to split too, so sound and picture
-ship together.
+Status: the mp4 cut is proven in `tools/split_spike`, the sound and the switch are built and in
+review, and the picture is not built (2026-12-23). Reviewed against the code the same day and revised
+each time. Part of the Sample page redesign, after the four pull requests in
+[library-browser.md](library-browser.md). The picture has to split too. Until it can, a take with
+the picture on stays whole, and the status line says so.
 
 ## What it does
 
@@ -12,11 +13,30 @@ the take is divided there. After Stop, each piece is an ordinary take: its own w
 screenshot, title and URL, and its own mp4 if the picture was on.
 
 The control is a switch, "Split when title changes", on the recorder strip beside the picture
-switch. It is off by default, because of the browser tab limit below.
+switch. It is off by default, because of the limits below.
 
 ## How a split is decided
 
 The recording itself is never interrupted. Splits are marks on it, applied after Stop.
+
+**What is watched: the song, or else the window's title.** A browser's title is the tab in front and
+not the tab playing, and the first try with a real browser split wherever a tab was changed. So the
+take goes by what the application tells Windows it is playing (the media session, which is what the
+media keys show), where there is one:
+
+- Until the application says something, the take goes by the window's title. From then on it goes by
+  the song alone, and never falls back, or a tab changed between two songs would divide it.
+- Only a session that is playing counts. Paused, or nothing said, is not a change.
+- What is heard within two seconds of starting is what the take started with, not a change.
+- A session names its application and not a process or a window. The executable's name has to be a
+  whole word of that name, and a near miss is no match.
+- A take is named by artist and song. The window's title, address and screenshot are kept only if
+  the window was showing that song, by its title. Otherwise they are of some other page.
+- The song is the application's, as the sound is. That is the one thing written down that need not
+  come from the picked window.
+
+"A title" below means either one. Deciding where to split knows nothing of Windows, so on Linux the
+same thing could be read from MPRIS.
 
 1. While recording, read the picked window's title on the page's existing timer. This is
    `GetWindowTextW` on one known window, which is cheap.
@@ -36,6 +56,7 @@ Then the pieces are tidied, in this order:
 - **A piece with no sound is not filed.** Some players change their title when paused, so a
   pause would otherwise leave a silent file behind. No sound means below what 16 bits can hold,
   and not merely quiet next to the rest of the recording: a quiet track beside a loud one is kept.
+  This is the one definition of silence for the whole split; see "The sound".
 - **The same title on both sides of a silent piece is one piece.** Pausing and resuming a song
   gives one file with the pause in it, as today. This only holds when the whole stretch is
   silent. A player that brings the title back some seconds after the sound leaves music under the
@@ -44,8 +65,8 @@ Then the pieces are tidied, in this order:
   lost either way.
 - **A piece under about five seconds joins the one before it**, or the one after if it is
   first. A title that flickers cannot fill the library.
-- **If only one piece is left, or nothing had sound**, the whole recording is filed as one take, as
-  today. Its trim then holds any silence before the sound, which is what lines up its picture.
+- **If only one piece is left, or nothing had sound**, the whole recording is filed as one take. Its
+  trim then holds any silence before the sound, which is what lines up its picture.
 
 The times are starting points, to be tuned on real recordings.
 
@@ -67,15 +88,19 @@ path:
   behind when the page closes. A piece can be filed without a URL or a screenshot. Its title
   is already known, so its name does not depend on this.
 - Once the picked window has closed, no more splits are made. Windows can give the closed
-  window's handle to a new window of the same process, which owner and title cannot tell apart, so
-  the window's end is listened for (`EVENT_OBJECT_DESTROY`), with the picture on or off. After it,
-  nothing more is read through that handle. If Windows will not let us listen, the take is not
-  split.
-- That news waits its turn on the message thread, so a read on the worker can come first and be of
-  the wrong window. No check made during the read can rule that out. So a reading only counts after
-  two later looks have found the window still open, with the message loop in between. If one finds
-  it gone, every reading still waiting is dropped. The cost is a piece without a URL or screenshot
-  when it ends within about half a second of being read.
+  window's handle to a new window of the same process, which owner and title cannot tell apart. So
+  the window is tagged when it is picked: a property with a name of its own is put on it
+  (`SetPropW`). Windows removes a window's properties with the window, and a new one starts with
+  none.
+- Every reading, of a title, an address or a screenshot, is followed by a look for the tag, and
+  counts only if it is there. Then the handle meant the same window from start to finish, on
+  whichever thread and however long it took. This needs no waiting and no message to arrive.
+- The tag is put on once and never again, since later the handle might be another window's. Right
+  after tagging, the title is compared with the row that was clicked. Once the tag is found gone, the
+  take is not split any further.
+- A window that will not take a tag is recorded without being split, and the switch says so. That is
+  what Windows does for an application running as administrator. If Quarry crashes, the tag stays
+  as a number nobody reads until that window closes.
 - The first piece follows the same rules. Only a take that is not being split may guess.
 
 ## The sound
@@ -84,6 +109,11 @@ The take is already held in memory as blocks. Each piece is trimmed, measured, n
 written as `SampleRecorder::stop` does now, but straight from those blocks. The cut is exact to
 the sample. Each piece's `capturedAt` is the take's start plus the piece's offset.
 
+- **No sound is lost.** Every sample at or above half a 16-bit step is in exactly one wav. What is
+  not filed and what is trimmed are judged by that one measure, at every edge. It applies whenever a
+  title change was accepted, even if one file is all that comes of it, because the end of that file
+  can be a quiet track too short for its own. Without a title change the trim is today's, 60 dB below
+  the loudest. The cost is that a lead-in or tail that is faint noise and not silence stays in.
 - **Memory.** Today `stop` holds the blocks, a flat copy, a trimmed copy, and a filtered copy
   in doubles inside `measureLoudness`: five times the take, about 13.8 GB for two hours of
   48 kHz stereo. Splitting makes long takes normal, and copying one piece at a time does not
@@ -98,8 +128,9 @@ the sample. Each piece's `capturedAt` is the take's start plus the piece's offse
 Every piece carries a recording id shared by the pieces, its number, how many there are, and
 its start and end in the original recording before trimming. When there is a picture, every
 piece is first filed with the name of the whole mp4 and where that starts in the original
-recording, before any cutting. Once a piece has its own mp4 it carries where that starts, and the
-whole's name goes when the whole does. All the pieces go in one month's folder, even if the month
+recording, before any cutting. Once a piece has its own mp4 it carries where that starts as well.
+The whole's name and start stay for good, as a record of where the piece came from, even after the
+whole itself is gone. So a sidecar can name an original that no longer exists. All the pieces go in one month's folder, even if the month
 turned while recording, because a sidecar only names files beside it. These are additions to the schema, as
 `video` was. They are there from the first version because they cannot be added to old takes
 later, and they are what grouping pieces, joining a wrong split, or lining a wav up with its
@@ -176,7 +207,7 @@ direction is:
 - let one step alone delete it, after reading everything again from disk;
 - do the work somewhere that outlives the page.
 
-What follows is the design as reviewed.
+What follows is the design as reviewed. Where it disagrees with the list above, the list wins.
 
 
 While it is being cut, the whole mp4 belongs to the recording and not to any one take. Deleting
@@ -257,11 +288,10 @@ other than NVIDIA's, a long recording, and a real captured window.
 
 ## Limits
 
-- **Browser tabs.** A browser window's title is the tab in front, not the tab playing. Changing
-  tabs while recording makes a wrong split. Music in its own window avoids it. The likely
-  remedy is the Windows media session, which reports the track being played.
-  `docs/SAMPLER.md` calls that blocked for want of C++/WinRT, but `ScreenRecorder.cpp` has used
-  C++/WinRT since, so it is worth looking at again. It is not part of this work.
+- **Applications that do not say what they play.** They are split by the window's title, and in a
+  browser that is the tab in front. Firefox is one for now: it signs its session with a number.
+- **Two players in one application.** With two tabs playing, the session can be either one's. Both
+  are in the sound already. A long advertisement can be a take of its own.
 - **"Everything" does not split.** That mode deliberately reads no window titles; see "Endpoint
   mode gathers no visual identity" in `docs/SAMPLER.md`.
 - **Titles that never change** give one file, as today.
@@ -278,7 +308,7 @@ other than NVIDIA's, a long recording, and a real captured window.
 2. Marks and the sound: title watching, tidying and quiet-point search as plain functions with
    unit tests, then filing several pieces from one take.
 3. The picture: keyframe spacing, the start offset and the cut, with progress shown.
-4. The switch on the recorder strip.
+4. The switch, for the sound first. It gains the picture when step 3 is done.
 
 The sound (step 2) is finished and reviewed first. The picture waits for the redesign under "After
 Stop".
