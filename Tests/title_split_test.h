@@ -11,6 +11,7 @@
 #include <random>
 #include <vector>
 
+#include "Sampler/HeldReadings.h"
 #include "Sampler/NewestJob.h"
 #include "Sampler/TakeAudio.h"
 #include "Sampler/TakeFiler.h"
@@ -522,6 +523,72 @@ inline bool title_split_test()
         check(jobs.waitUntilIdle(5000), "idle again after");
         const juce::ScopedLock l(lock);
         check(ran.joinIntoString(" ") == "first newest", "only the newest of those waiting ran");
+    }
+    {
+        // One that never answers, as far as anybody closing the page can wait for.
+        struct Shared { juce::WaitableEvent begun, release, ended; };
+        const auto shared = std::make_shared<Shared>();
+        auto abandoned = 0, late = 0;
+        const auto before = juce::Time::getMillisecondCounter();
+        {
+            NewestJob jobs([&abandoned] { ++abandoned; }, 50);
+            jobs.post([shared] { shared->begun.signal(); shared->release.wait(10000); shared->ended.signal(); });
+            check(shared->begun.wait(5000), "the stuck job starts");
+            jobs.post([&late] { ++late; });
+        }
+        check(juce::Time::getMillisecondCounter() - before < 3000 && abandoned == 1, "a job that is stuck is left behind");
+        check(! shared->ended.wait(0), "while it is still running");
+        shared->release.signal();
+        check(shared->ended.wait(5000), "and ends by itself when it can");
+        juce::Thread::sleep(20);
+        check(late == 0, "without starting what was waiting");
+    }
+    {
+        auto abandoned = 0;
+        {
+            NewestJob never([&abandoned] { ++abandoned; });
+            NewestJob quick([&abandoned] { ++abandoned; });
+            quick.post([] {});
+        }
+        check(abandoned == 0, "one that answers, or was never asked, is not left behind");
+    }
+
+    //==========================================================================
+    // Only the window that was picked. A reading is made on one thread, and that the window has
+    // closed is heard on another, later.
+    {
+        HeldReadings<juce::String> held;
+        held.look(true);
+        held.keep(0, "first");
+        check(! held.find(0), "a reading does not count when it comes in");
+        held.look(true);
+        check(! held.find(0), "nor after one look, which may have been on its way already");
+        held.look(true);
+        check(held.find(0) == juce::String("first"), "but after two that found the window open");
+
+        // The window closes, its handle goes to another with the same title, and the job reads that.
+        held.keep(1, "somebody else's");
+        held.look(true);
+        held.look(false);
+        check(! held.find(1), "one read just before the closing was heard of is dropped");
+        held.look(true);
+        held.look(true);
+        held.keep(2, "later still");
+        held.look(true);
+        held.look(true);
+        check(! held.find(1) && ! held.find(2), "and nothing is taken in after it, however open that handle looks");
+        check(held.find(0) == juce::String("first"), "what was certain before stays");
+    }
+    {
+        HeldReadings<juce::String> held;
+        held.keep(1, "a");
+        held.look(true);
+        check(! held.find(1), "a take that ends too soon goes without");
+        held.keep(1, "b");
+        held.look(true);
+        check(! held.find(1), "a new reading waits its own two looks");
+        held.look(true);
+        check(held.find(1) == juce::String("b"), "and then counts");
     }
 
     if (failures == 0)

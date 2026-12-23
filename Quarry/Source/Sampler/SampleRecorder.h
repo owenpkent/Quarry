@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HeldReadings.h"
 #include "NewestJob.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
@@ -227,19 +228,18 @@ private:
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
 
-    /** What each mark's window was showing, by mark, from 1. Shared with the jobs that fill it
-        in, so one that answers after its take is over writes to that take's map and not to the
-        next one's. */
-    struct Readings
-    {
-        juce::CriticalSection lock;
-        std::map<int, PinnedReading> byMark;
-    };
+    /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
+        that fill it in, so one that answers after its take is over writes to that take's and not to
+        the next one's. */
+    std::shared_ptr<HeldReadings<PinnedReading>> readings;
 
-    std::shared_ptr<Readings> readings;
+    /** Asks for the address and picture of what the window shows now, under `title`. */
+    void _readWindow(int index, const juce::String& title);
 
-    /** Last, so that it is the first to go: its jobs outlive nothing they use. */
-    NewestJob reader;
+    /** Puts what is certain about piece `index` into `about` and `picture`. */
+    void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
+
+    NewestJob reader { keepThisModuleLoaded };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleRecorder)
 };

@@ -309,16 +309,26 @@ int splitItself(const juce::File& root)
     const auto heldOn = titleOfPinned(life.window()) == "Paused" && titleOfPinned(reused) == "Private";
     DestroyWindow(window);
 
+    // Before this thread has heard of it, as when a job is reading at that moment. That does read
+    // the other window, title and all, and nothing in the reading can show it.
+    HeldReadings<PinnedReading> held;
+    held.keep(1, readPinned(reused, anything));
+    const auto fooled = isStillOpen(reused);
+    held.look(fooled);
+
     for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
         DispatchMessageW(&message);
 
-    const auto letGo = titleOfPinned(reused).isEmpty() && ! readPinned(reused, anything).image.isValid();
+    held.look(isStillOpen(reused));
+    held.look(isStillOpen(reused));
+    const auto letGo = titleOfPinned(reused).isEmpty() && ! readPinned(reused, anything).image.isValid() && ! held.find(1);
+    std::printf("read before the closing was heard of: %s, kept: %s\n", fooled ? "yes" : "no", held.find(1) ? "YES" : "no");
     std::printf("a handle given to another window is not read: %s\n", heldOn && letGo ? "yes" : "NO");
     const auto guessed = identifySource(GetCurrentProcessId(), pinned.handle).windowTitle;
     const auto closed = titleOfPinned(pinned).isNotEmpty() || readPinned(pinned, anything).image.isValid();
     DestroyWindow(other);
 
-    const auto strict = readable && ! movedOn && ! closed && heldOn && letGo;
+    const auto strict = readable && ! movedOn && ! closed && heldOn && fooled && letGo;
     std::printf("closed or changed windows are left alone: %s (a guess would have said \"%s\")\n",
                 strict ? "yes" : "NO", guessed.toRawUTF8());
 

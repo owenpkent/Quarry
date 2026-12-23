@@ -178,6 +178,9 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WindowLifetime)
 };
 
+/** Whether it is still open, as far as this thread has heard. */
+bool isStillOpen(const PinnedWindow& window);
+
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
 juce::String titleOfPinned(const PinnedWindow& window);
 
@@ -193,10 +196,17 @@ struct PinnedReading
  * they were read, and nothing otherwise: a title that moved on in between means there is no
  * telling which of the two the reading is of.
  *
- * May take a while, since it waits on the other application. Call it off the message thread, on
- * a thread that has COM; a window that is not responding is skipped.
+ * May take a while, since it waits on the other application, and there is no limit to that: a
+ * window can answer that it is there and then hang. Call it on a thread that has COM and that
+ * nobody waits for. A window that is not responding is skipped.
+ *
+ * What comes back can still be of another window that was given a closed one's handle a moment
+ * ago. HeldReadings is what settles that.
  */
 PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
+
+/** Keeps this code loaded until the process ends, for a thread that has to be left behind in it. */
+void keepThisModuleLoaded();
 
 } // namespace quarry::sampler
 

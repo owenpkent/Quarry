@@ -243,8 +243,18 @@ juce::String addressBarOf(HWND window)
 
     ComPtr<IUIAutomation> automation;
 
-    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(automation.put()))))
+    // The newer object can be told how long to wait for an application that does not answer, a
+    // second here and not its own twenty.
+    if (ComPtr<IUIAutomation2> patient; SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER,
+                                                                   IID_PPV_ARGS(patient.put()))))
+    {
+        patient->put_ConnectionTimeout(1000);
+        patient->put_TransactionTimeout(1000);
+        patient->QueryInterface(IID_PPV_ARGS(automation.put()));
+    }
+
+    if (! automation
+        && FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))))
         return {};
 
     ComPtr<IUIAutomationElement> root;
@@ -691,6 +701,18 @@ WindowLifetime::~WindowLifetime()
     // Nobody would hear of it closing from here on.
     if (pinned.ended != nullptr)
         pinned.ended->store(true);
+}
+
+bool isStillOpen(const PinnedWindow& pinned)
+{
+    return stillThere(pinned) != nullptr;
+}
+
+void keepThisModuleLoaded()
+{
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&keepThisModuleLoaded), &module);
 }
 
 juce::String titleOfPinned(const PinnedWindow& pinned)

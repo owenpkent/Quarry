@@ -74,19 +74,11 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
 
         if (const auto title = titleOfPinned(life->window()); title.isNotEmpty())
         {
-            const auto shown = tidyWindowTitle(title, source.processName);
-            const auto reading = readPinned(life->window(), [&](const juce::String& now)
-            {
-                return tidyWindowTitle(now, source.processName) == shown;
-            });
-
             pending.source.windowTitle = title;
-            pending.source.url = reading.url;
-            sourceImage = reading.image;
-
             watched = std::move(life);
             titleWatch.emplace(source.processName, title);
-            readings = std::make_shared<Readings>();
+            readings = std::make_shared<HeldReadings<PinnedReading>>();
+            _readWindow(0, title);
         }
     }
     else
@@ -364,6 +356,16 @@ void SampleRecorder::watchTitle()
 
     lastLookMs = now;
 
+    const auto open = isStillOpen(watched->window());
+    readings->look(open);
+
+    // For good. Whatever has its handle next is nobody's choice.
+    if (! open)
+    {
+        titleWatch.reset();
+        return;
+    }
+
     const auto mark = titleWatch->see(titleOfPinned(watched->window()), recordedSeconds());
 
     if (! mark)
@@ -371,24 +373,39 @@ void SampleRecorder::watchTitle()
 
     marks.push_back(*mark);
 
-    // Its address and picture, while it is still showing. Off this thread, because both wait on
-    // the other application, and only the newest question is worth asking.
-    reader.post([window = watched->window(), into = readings, index = (int) marks.size(),
-                 source = pending.source.processName, wanted = tidyWindowTitle(mark->title, pending.source.processName)]
+    _readWindow((int) marks.size(), mark->title);
+}
+
+void SampleRecorder::_readWindow(int index, const juce::String& title)
+{
+    // Off this thread, because it waits on the other application, and only the newest question is
+    // worth asking.
+    reader.post([window = watched->window(), into = readings, index, source = pending.source.processName,
+                 wanted = tidyWindowTitle(title, pending.source.processName)]
     {
         const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-        const auto reading = readPinned(window, [&](const juce::String& title)
+        auto reading = readPinned(window, [&](const juce::String& now)
         {
-            return tidyWindowTitle(title, source) == wanted;
+            return tidyWindowTitle(now, source) == wanted;
         });
 
         if (SUCCEEDED(com))
             CoUninitialize();
 
-        const juce::ScopedLock lock(into->lock);
-        into->byMark[index] = reading;
+        into->keep(index, std::move(reading));
     });
+}
+
+void SampleRecorder::_describe(int index, SampleMetadata& about, juce::Image& picture) const
+{
+    // A take that is not watched was described when it started.
+    if (readings == nullptr)
+        return;
+
+    const auto found = readings->find(index);
+    about.source.url = found ? found->url : juce::String();
+    picture = found ? found->image : juce::Image();
 }
 
 //==============================================================================
@@ -424,7 +441,10 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
     const auto rate = _finishCapture(result);
 
     if (rate > 0.0)
+    {
+        _describe(0, pending, sourceImage);
         result = fileTake(audio, 0, audio.frames(), rate, pending, sourceImage, root, video);
+    }
 
     reset();
     return result;
@@ -473,11 +493,6 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
 
     const auto pieces = planPieces(audio, marks, titles, rate);
 
-    // The last address and picture may still be on their way. Worth a moment, and no more: a
-    // piece is complete without them.
-    if (pieces.size() > 1)
-        reader.waitUntilIdle(500);
-
     const auto recordingId = juce::Uuid().toDashedString();
     std::vector<Written> filed;
 
@@ -488,19 +503,9 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
         auto picture = sourceImage;
 
         if (piece.titleIndex > 0)
-        {
             about.source.windowTitle = marks[(size_t) piece.titleIndex - 1].title;
-            about.source.url.clear();
-            picture = juce::Image();
 
-            const juce::ScopedLock lock(readings->lock);
-
-            if (const auto found = readings->byMark.find(piece.titleIndex); found != readings->byMark.end())
-            {
-                about.source.url = found->second.url;
-                picture = found->second.image;
-            }
-        }
+        _describe(piece.titleIndex, about, picture);
 
         if (pieces.size() > 1)
         {

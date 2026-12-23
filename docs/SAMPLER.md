@@ -554,6 +554,14 @@ picked window is recorded, and `stopPieces()` files one take for each thing it s
   never falls back to another window, unlike `identifySource`, and that goes for the first piece
   too. `WindowLifetime` listens for the window closing, because Windows can give its handle to
   another window of the same process.
+- Windows says that late, so a reading made on another thread can be of the wrong window with
+  nothing to show for it. `HeldReadings` keeps each one back until two later looks have found the
+  window still open, with the message loop in between, and drops what it holds if one finds it gone.
+  A piece that ends within about half a second of its reading goes without an address and
+  screenshot. Its title does not depend on this.
+- `NewestJob` asks for them on a thread nobody waits for. An application can answer that it is
+  there and then hang, so a job that does not end within a second of the recorder closing is left
+  behind to end by itself.
 - Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
   `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
   number stays at 1.
