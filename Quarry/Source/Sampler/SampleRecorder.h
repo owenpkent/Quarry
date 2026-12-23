@@ -6,6 +6,7 @@
 #include "TakeAudio.h"
 #include "TakeFiler.h"
 #include "TitleSplit.h"
+#include "VideoSplit.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -114,10 +115,24 @@ public:
      * or with setSplitOnTitle() off, that is the same one take stop() would have written.
      *
      * Every piece is filed on its own: one that cannot be written says so in its own result and
-     * does not stop the others. Never empty. The picture is not divided yet, so there is no
-     * video to pass.
+     * does not stop the others.
+     *
+     * With a `video` and more than one piece, the picture is put beside the first as a whole and
+     * `picture` says how it is to be divided, which takes a while and is for a VideoSplitter to
+     * do. With one piece the video is simply that take's, as with stop().
      */
-    std::vector<Written> stopPieces();
+    struct Pieces
+    {
+        std::vector<Written> takes;  // in order, never empty
+        juce::File wholeVideo;       // set when the picture is waiting to be divided
+        VideoSplitPlan picture;      // no pieces when it cannot be
+    };
+
+    Pieces stopPieces(const CompanionVideo* video = nullptr);
+
+    /** How many frames this take has kept, the block being delivered to the tap included. For
+        ScreenRecorder::Options::takeFrames. */
+    const std::atomic<juce::int64>& frameCounter() const noexcept { return totalFrames; }
 
     /** Sends a copy of every block to `tap` as well, for the picture's soundtrack. Only legal
         while not recording.

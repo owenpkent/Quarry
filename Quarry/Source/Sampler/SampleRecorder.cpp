@@ -404,22 +404,28 @@ void SampleRecorder::endCapture()
     captureEnded = true;
 }
 
+namespace
+{
+/** A picture's temp file belongs to the call it was handed to. Whatever way that returns, a file
+    still sitting at the temp path was not filed, and is deleted rather than left in the library
+    folder for someone to find. A successful move leaves nothing to delete. */
+struct TempVideoGuard
+{
+    const CompanionVideo* video;
+
+    ~TempVideoGuard()
+    {
+        if (video != nullptr)
+            video->tempFile.deleteFile();
+    }
+};
+} // namespace
+
 SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
 {
     Written result;
 
-    // The picture's temp file belongs to this call from here on. Whatever way it returns, a
-    // file still sitting at the temp path was not filed, and is deleted rather than left in
-    // the library folder for someone to find. A successful move leaves nothing to delete.
-    struct TempVideoGuard
-    {
-        const CompanionVideo* video;
-        ~TempVideoGuard()
-        {
-            if (video != nullptr)
-                video->tempFile.deleteFile();
-        }
-    } tempVideoGuard { video };
+    const TempVideoGuard tempVideoGuard { video };
 
     const auto rate = _finishCapture(result);
 
@@ -455,15 +461,19 @@ double SampleRecorder::_finishCapture(Written& result)
     return rate;
 }
 
-std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
+SampleRecorder::Pieces SampleRecorder::stopPieces(const CompanionVideo* video)
 {
+    const TempVideoGuard tempVideoGuard { video };
+
+    Pieces result;
     Written nothing;
     const auto rate = _finishCapture(nothing);
 
     if (rate <= 0.0)
     {
         reset();
-        return { nothing };
+        result.takes.push_back(nothing);
+        return result;
     }
 
     juce::StringArray titles { tidyWindowTitle(pending.source.windowTitle, pending.source.processName) };
@@ -475,17 +485,17 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
 
     // The last address and picture may still be on their way. Worth a moment, and no more: a
     // piece is complete without them.
-    if (pieces.size() > 1)
+    if (! marks.empty())
         reader.waitUntilIdle(500);
 
     const auto recordingId = juce::Uuid().toDashedString();
-    std::vector<Written> filed;
 
-    for (size_t i = 0; i < pieces.size(); ++i)
+    // What is known about one piece before any of its sound is looked at.
+    const auto describe = [&](size_t i, juce::Image& picture)
     {
         const auto& piece = pieces[i];
         auto about = pending;
-        auto picture = sourceImage;
+        picture = sourceImage;
 
         if (piece.titleIndex > 0)
         {
@@ -512,11 +522,91 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
             about.split.endSec = (double) piece.to / rate;
         }
 
-        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, picture, root));
+        return about;
+    };
+
+    juce::Image picture;
+
+    if (pieces.size() == 1)
+    {
+        const auto about = describe(0, picture);
+        result.takes.push_back(fileTake(audio, pieces[0].from, pieces[0].to, rate, about, picture, root, video));
+        reset();
+        return result;
+    }
+
+    //==========================================================================
+    // The whole picture gets a name of its own before anything refers to it. No take claims it as
+    // its video, so deleting one take cannot take the others' picture with it.
+    if (video != nullptr && video->tempFile.existsAsFile())
+    {
+        const auto first = describe(0, picture);
+        const auto folder = root.getChildFile(dateFolder(first.capturedAt));
+        folder.createDirectory();
+
+        const auto stem = uniqueStem(sampleStem(first.capturedAt, first.source.processName, first.source.windowTitle, first.source.url),
+                                     [&folder](const juce::String& candidate)
+                                     {
+                                         return folder.getChildFile(candidate + wholeVideoSuffix).exists();
+                                     });
+        const auto whole = folder.getChildFile(stem + wholeVideoSuffix);
+
+        if (video->tempFile.moveFileTo(whole) || video->tempFile.copyFileTo(whole))
+        {
+            result.wholeVideo = whole;
+            result.picture.whole = whole;
+            result.picture.wholeStartSec = video->startSec;
+            result.picture.width = video->width;
+            result.picture.height = video->height;
+            result.picture.fps = video->fps;
+        }
+    }
+
+    // All of the picture goes to somebody. Where a stretch with no sound was not filed, the piece
+    // before it takes its picture, or the one after if there is none before, and that piece's mp4
+    // is then longer than its wav.
+    std::vector<PictureRange> ranges(pieces.size());
+
+    if (result.wholeVideo != juce::File() && video->startSec >= 0.0)
+    {
+        std::vector<double> starts;
+
+        for (const auto& piece : pieces)
+            starts.push_back((double) piece.from / rate - video->startSec);
+
+        ranges = dividePicture(starts, video->durationSec);
+    }
+
+    // In one folder with the picture, even when the month turned while it was recording: a
+    // sidecar only ever names files beside it.
+    const auto together = root.getChildFile(dateFolder(describe(0, picture).capturedAt));
+
+    for (size_t i = 0; i < pieces.size(); ++i)
+    {
+        auto about = describe(i, picture);
+
+        // Written down before any cutting starts, so that whatever happens to it, or to the other
+        // pieces, each sidecar can still find the whole picture and line it up.
+        if (result.wholeVideo != juce::File() && (video->startSec < 0.0 || ! ranges[i].isEmpty()))
+        {
+            about.split.wholeVideo = result.wholeVideo.getFileName();
+            about.split.wholeVideoStartSec = video->startSec;
+        }
+
+        result.takes.push_back(fileTake(audio, pieces[i].from, pieces[i].to, rate, about, picture, root, nullptr, together));
+        const auto& take = result.takes.back();
+
+        // Not on disk is not the same as deleted. What could not be saved may survive nowhere but
+        // in the whole picture, so that stays.
+        if (! take.ok)
+            result.picture.keepWhole = true;
+
+        if (take.sidecarFile != juce::File() && ! ranges[i].isEmpty())
+            result.picture.pieces.push_back({ take.audioFile, take.sidecarFile, ranges[i].fromSec, ranges[i].toSec });
     }
 
     reset();
-    return filed;
+    return result;
 }
 
 } // namespace quarry::sampler

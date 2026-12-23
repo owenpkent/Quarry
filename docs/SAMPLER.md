@@ -346,7 +346,8 @@ analysis ever becomes automatic, worth nothing for Ableton.
   "trim": { "startSec": 0.31, "endSec": 12.75, "originalDurationSec": 13.02 },
   "video": {                          // only when the take was filmed, see "The picture"
     "file": "Never Gonna Give You Up 2026-08-16 143052.mp4",
-    "width": 1920, "height": 1080, "fps": 60, "durationSec": 13.05
+    "width": 1920, "height": 1080, "fps": 60, "durationSec": 13.05,
+    "startSec": 0.41                  // where it starts in the recording before trimming, when known
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request
   "classification": null,             // reserved, see below
@@ -541,7 +542,8 @@ Known limits:
 
 ## Dividing a recording by window title
 
-**Engine only: nothing in the app turns it on yet.** The design is `docs/design/title-split.md`.
+**Nothing on the page turns it on yet.** The page does all of it when the stored setting
+`SAMPLE_SPLIT_TITLE` is true, and nothing sets that. The design is `docs/design/title-split.md`.
 
 With `SampleRecorder::setSplitOnTitle(true)`, the page's timer calls `watchTitle()` while a
 picked window is recorded, and `stopPieces()` files one take for each thing it showed.
@@ -558,7 +560,35 @@ picked window is recorded, and `stopPieces()` files one take for each thing it s
   `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
   number stays at 1.
 
-`SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
+### Its picture
+
+The picture is recorded as one mp4 and divided afterwards, without decoding it.
+
+- `ScreenRecorder::Options::divisible` asks the encoder for a keyframe every half second and
+  frames stored in the order they are shown. It costs some quality at the same size, so an
+  ordinary take does not ask. An encoder that refuses is used without.
+- `Finished::startsAtSec` is where the mp4 starts in the take, measured from the first block of
+  sound both of them have. It is the `video.startSec` of the sidecar. A sample at `t` seconds into
+  the wav is at `t + split.startSec + trim.startSec - video.startSec` in the mp4 (without a `split`,
+  leave that term out). It is unknown when sound was dropped, or when the mp4 was given more than
+  40 ms of silence for a stall that the wav never had, and then the picture is not divided.
+- `stopPieces()` puts the whole beside the first take as `<name>-whole.mp4`. No take names it as
+  its video. Every piece names it as `split.wholeVideo`, with `split.wholeVideoStartSec`, for as
+  long as the whole is kept, so any one of them can find it and line it up. Deleting a take leaves
+  the whole for the others, and deleting the last one takes it along. All the pieces go in the
+  first one's folder.
+- `dividePicture()` gives all of the picture to somebody. A silent stretch that is not filed goes
+  to the piece before it, whose mp4 is then longer than its wav.
+- `Sampler/VideoSplit` does the dividing on a thread of its own. Every piece is cut to a hidden
+  part file first, then they are renamed into place and named in their sidecars, then the whole
+  is deleted. Whatever fails, or closing the page, leaves the takes and the whole. It also stays
+  when any wav or sidecar could not be saved, even if every cut worked. It is not tried again. The cutter is passed in, so `Tests/video_split_test.h` tests this without a video.
+- `Sampler/VideoCut` is the cutter. A piece starts at the last keyframe two sound packets or more
+  before the cut, so up to about 550 ms early, and ends on the frame asked for. The packet of sound
+  that crosses the end is kept. `tools/split_spike` says why both matter.
+
+`SamplerSmoke split` checks the whole path against a real playback device, by recording itself and
+a window kept off the screen.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.
 
 ---

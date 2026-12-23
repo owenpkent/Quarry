@@ -39,7 +39,7 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
 
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video)
+                   const CompanionVideo* video, const juce::File& chosenFolder)
 {
     FiledTake result;
 
@@ -63,7 +63,7 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
 
     //==========================================================================
     // Where it goes.
-    const auto folder = libraryRoot.getChildFile(dateFolder(metadata.capturedAt));
+    const auto folder = chosenFolder != juce::File() ? chosenFolder : libraryRoot.getChildFile(dateFolder(metadata.capturedAt));
 
     if (! folder.createDirectory())
     {
@@ -171,6 +171,7 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
             metadata.video.height = video->height;
             metadata.video.fps = video->fps;
             metadata.video.durationSec = video->durationSec;
+            metadata.video.startSec = video->startSec;
             result.videoFile = videoFile;
         }
     }

@@ -39,6 +39,7 @@ struct CompanionVideo
     int height = 0;
     double fps = 0.0;
     double durationSec = 0.0;
+    double startSec = -1.0; // where it starts in the take, or negative when not known
 };
 
 /** What a stream took of a wav. */
@@ -61,6 +62,7 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
  * that are there.
  *
  * `metadata` arrives with who and when filled in and everything about the sound still to do.
+ * `folder` is for a take that belongs with others; without it, it is the month of `capturedAt`.
  * `video`, if there is one, is moved to `<stem>.mp4`; its temp file is left alone when the take
  * is not written.
  *
@@ -68,6 +70,6 @@ WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio&
  */
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video = nullptr);
+                   const CompanionVideo* video = nullptr, const juce::File& folder = juce::File());
 
 } // namespace quarry::sampler

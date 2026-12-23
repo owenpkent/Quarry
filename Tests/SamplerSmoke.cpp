@@ -25,6 +25,8 @@
 
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/SampleRecorder.h"
+#include "Sampler/ScreenRecorder.h"
+#include "Sampler/VideoCut.h"
 
 #include <mmsystem.h>
 #include <psapi.h>
@@ -217,7 +219,8 @@ int record(juce::uint32 processId, double seconds, const juce::File& root, bool 
     return roundTripped ? 0 : 1;
 }
 
-/** 7 s of tone, half a second of nothing, 6.5 s of another tone, then nothing. */
+/** 7 s of rising tone, half a second of nothing, 6.5 s of another, then nothing. Rising, so that
+    any stretch of it can be found in only one place. */
 juce::MemoryBlock quietSong()
 {
     constexpr int rate = 48000, seconds = 20;
@@ -230,21 +233,50 @@ juce::MemoryBlock quietSong()
     for (int i = 0; i < rate * seconds; ++i)
     {
         const auto t = (double) i / rate;
-        const auto hz = t < 7.0 ? 330.0 : t >= 7.5 && t < 14.0 ? 440.0 : 0.0;
-        wav.writeShort((short) std::lround(33.0 * std::sin(2.0 * juce::MathConstants<double>::pi * hz * t)));
+        const auto turns = t < 7.0 ? 330.0 * t + 30.0 * t * t : t >= 7.5 && t < 14.0 ? 440.0 * t + 30.0 * t * t : 0.0;
+        wav.writeShort((short) std::lround(33.0 * std::sin(2.0 * juce::MathConstants<double>::pi * turns)));
     }
 
     return wav.getMemoryBlock();
 }
 
+/** Makes a layered window all black or all white. Its contents are handed over whole, because what
+    is drawn on a window that is off the screen in the usual way is clipped to nothing. */
+void showPlain(HWND window, bool white)
+{
+    SIZE size { 320, 200 };
+    POINT origin { 0, 0 };
+    const auto screenDc = GetDC(nullptr);
+    const auto dc = CreateCompatibleDC(screenDc);
+    const auto bitmap = CreateCompatibleBitmap(screenDc, size.cx, size.cy);
+    const auto previous = SelectObject(dc, bitmap);
+    const RECT all { 0, 0, size.cx, size.cy };
+    FillRect(dc, &all, (HBRUSH) GetStockObject(white ? WHITE_BRUSH : BLACK_BRUSH));
+    UpdateLayeredWindow(window, screenDc, nullptr, &size, dc, &origin, 0, nullptr, ULW_OPAQUE);
+    SelectObject(dc, previous);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screenDc);
+}
+
 int splitItself(const juce::File& root)
 {
+    using namespace quarry::sampler;
+
     // Where nobody will see it, and never active. It has to be a shown window all the same, or
     // there is no picture of it to take. The recorder is handed its handle, as the page hands
     // over the one picked.
     auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song", WS_POPUP,
                                    -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
+
+    // Filmed in its place, because no still can be taken of a window whose colour can be changed
+    // out here, and no colour changed on one that stills can be taken of.
+    auto* filmed = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"STATIC", L"Filmed", WS_POPUP,
+                                   -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
+    showPlain(filmed, false);
+    ShowWindow(filmed, SW_SHOWNOACTIVATE);
+    root.createDirectory();
     const auto song = quietSong();
 
     okstudio::capture::AudioSession self;
@@ -253,12 +285,23 @@ int splitItself(const juce::File& root)
 
     SampleRecorder recorder;
     recorder.setSplitOnTitle(true);
+    ScreenRecorder screen;
+    recorder.setTap(&screen);
 
     if (const auto started = recorder.start(self, root, (juce::uint64) (juce::pointer_sized_uint) window); started.failed())
     {
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
     }
+
+    ScreenRecorder::Target target;
+    target.windowHandle = (juce::uint64) (juce::pointer_sized_uint) filmed;
+    ScreenRecorder::Options options;
+    options.divisible = true;
+    options.takeFrames = &recorder.frameCounter();
+
+    if (const auto filming = screen.start(target, newPartFile(root), recorder.sampleRate(), options); filming.failed())
+        std::printf("no picture: %s\n", filming.getErrorMessage().toRawUTF8());
 
     PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 
@@ -268,14 +311,27 @@ int splitItself(const juce::File& root)
     };
     size_t next = 0;
 
+    // Black, then white from a moment that is written down, to find again in the mp4s.
+    const double whiteAt[] = { 4.0, 10.0 };
+    double wentWhite[] = { 0.0, 0.0 };
+
     while (recorder.recordedSeconds() < 17.5 && recorder.streamFailure().isEmpty())
     {
         if (next < script.size() && recorder.recordedSeconds() >= script[next].first)
             SetWindowTextW(window, script[next++].second);
 
+        const auto now = recorder.recordedSeconds();
+        const auto half = now < 7.5 ? 0 : 1;
+        const auto white = now >= whiteAt[half];
+
+        if (white && wentWhite[half] == 0.0)
+            wentWhite[half] = now;
+
         // The window has to answer when it is asked what it is showing.
         for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE);)
             DispatchMessageW(&message);
+
+        showPlain(filmed, white);
 
         recorder.watchTitle();
         juce::Thread::sleep(16);
@@ -283,7 +339,14 @@ int splitItself(const juce::File& root)
 
     const auto changes = recorder.titleChanges();
     const auto before = juce::Time::getMillisecondCounterHiRes();
-    const auto pieces = recorder.stopPieces();
+    screen.requestStop();
+    recorder.endCapture();
+    const auto picture = screen.finish();
+    DestroyWindow(filmed);
+    const CompanionVideo video { picture.file, picture.width, picture.height, picture.fps, picture.durationSec, picture.startsAtSec };
+    const auto filed = recorder.stopPieces(picture.ok ? &video : nullptr);
+    recorder.setTap(nullptr);
+    const auto& pieces = filed.takes;
     std::printf("%d changes, %d pieces, filed in %.0f ms\n", changes, (int) pieces.size(),
                 juce::Time::getMillisecondCounterHiRes() - before);
     PlaySoundW(nullptr, nullptr, 0);
@@ -291,7 +354,6 @@ int splitItself(const juce::File& root)
     // A window that has closed is described as nothing, even with another of the same
     // application's still open for a guess to land on, which is what the rest of the recorder
     // would do. So is one whose title has moved on.
-    using namespace quarry::sampler;
     const auto anything = [](const juce::String&) { return true; };
     const auto pinned = pinWindow((juce::uint64) (juce::pointer_sized_uint) window);
     auto* other = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Private", WS_POPUP, -30000, -30000,
@@ -322,13 +384,53 @@ int splitItself(const juce::File& root)
     std::printf("closed or changed windows are left alone: %s (a guess would have said \"%s\")\n",
                 strict ? "yes" : "NO", guessed.toRawUTF8());
 
+    // The whole is there until the pieces are, then gone.
+    const auto wholeWaited = filed.wholeVideo.existsAsFile();
+    std::printf("picture %s, %.2f s, starts %.3f s into the take, whole in %s\n", picture.ok ? "ok" : picture.message.toRawUTF8(),
+                picture.durationSec, picture.startsAtSec, filed.wholeVideo.getFileName().toRawUTF8());
+    std::printf("white at %.3f and %.3f s of the recording\n", wentWhite[0], wentWhite[1]);
+
+    // Stopped part way, or asked for what is not there, it leaves nothing behind.
+    const auto spare = newPartFile(root);
+    int asked = 0;
+    const auto stopped = cutVideo(filed.picture.whole, spare, 1.0, 9.0, [&asked] { return ++asked > 200; });
+    const auto stoppedClean = ! stopped.ok && asked > 200 && ! spare.exists();
+    const auto beyond = cutVideo(filed.picture.whole, spare, 500.0, 510.0, [] { return false; });
+    const auto cleanly = stoppedClean && ! beyond.ok && ! spare.exists();
+    std::printf("a cut that stops or fails leaves nothing: %s (%s; %s)\n", cleanly ? "yes" : "NO", stopped.message.toRawUTF8(),
+                beyond.message.toRawUTF8());
+
+    const auto cutting = juce::Time::getMillisecondCounterHiRes();
+    const auto divided = splitVideo(filed.picture, cutVideo, [] { return false; });
+    std::printf("%s, in %.0f ms\n", divided.message.toRawUTF8(), juce::Time::getMillisecondCounterHiRes() - cutting);
+    const auto listed = SampleLibrary::scan(root);
+    const auto hasVideo = [&listed](const FiledTake& take)
+    {
+        return std::any_of(listed.begin(), listed.end(), [&take](const LibraryEntry& entry)
+                           { return entry.audioFile == take.audioFile && entry.videoFile.existsAsFile(); });
+    };
+
+    // Every moment of the picture is in one of them, the silent end that was not filed included.
+    const auto reach = [](const FiledTake& take)
+    {
+        const auto about = juce::JSON::parse(take.sidecarFile)["video"];
+        return std::pair<double, double> { (double) about["startSec"], (double) about["startSec"] + (double) about["durationSec"] };
+    };
+    const auto one = reach(pieces.front()), two = reach(pieces.back());
+    const auto covered = std::abs(one.first - picture.startsAtSec) < 0.001 && two.first <= one.second
+                      && std::abs(two.second - picture.startsAtSec - picture.durationSec) < 0.03;
+    std::printf("all of the picture was given out: %s (%.2f to %.2f, %.2f to %.2f)\n", covered ? "yes" : "NO", one.first, one.second,
+                two.first, two.second);
+    const auto pictureGood = covered && wholeWaited && divided.ok && ! filed.wholeVideo.existsAsFile() && pieces.size() == 2
+                          && hasVideo(pieces[0]) && hasVideo(pieces[1]);
+
     for (const auto& piece : pieces)
         std::printf("  %s  %-40s %.2f s, from %.2f to %.2f of the recording, picture %s\n", piece.ok ? "ok" : "FAILED",
                     piece.audioFile.getFileName().toRawUTF8(), piece.metadata.audio.durationSec,
                     piece.metadata.split.startSec, piece.metadata.split.endSec,
                     piece.metadata.source.screenshotFile.isEmpty() ? "no" : "yes");
 
-    const auto good = strict && changes == 2 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok
+    const auto good = strict && cleanly && pictureGood && changes == 2 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok
                    && pieces[0].metadata.source.windowTitle.contains("First Song")
                    && pieces[1].metadata.source.windowTitle == "Second Song"
                    && pieces[0].metadata.source.screenshotFile.isNotEmpty()
@@ -336,7 +438,7 @@ int splitItself(const juce::File& root)
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 
-    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, each with its picture");
+    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, each with its picture and video");
     return good ? 0 : 1;
 }
 

@@ -24,6 +24,8 @@ namespace quarry::sampler
 {
 class SampleRecorder;
 class ScreenRecorder;
+class VideoSplitter;
+struct CompanionVideo;
 }
 
 /**
@@ -195,6 +197,19 @@ private:
 
     /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
     String mPictureStoppedNote;
+
+    /** True while the current take is being watched for changes of title, to be divided by them. */
+    bool mSplitting = false;
+
+    /** Divides the picture of a take that was divided. Runs on after the take is filed, and
+        closing the page stops it: the whole picture is then left as one file. */
+    std::unique_ptr<quarry::sampler::VideoSplitter> mVideoSplitter;
+
+    /** Set once the capture folder has been cleared of what a crash left there. */
+    std::atomic<bool> mStalePartsRemoved { false };
+
+    /** Files a take that was watched, as however many takes it turned out to be. */
+    String _finishPieces(const quarry::sampler::CompanionVideo* inVideo, bool& outWritten);
 
     /** Ends a take's picture without keeping it. Safe when there is none. */
     void _discardPicture();
