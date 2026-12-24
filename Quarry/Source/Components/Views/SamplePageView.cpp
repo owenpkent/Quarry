@@ -700,7 +700,7 @@ void SamplePageView::_paintSelection(Graphics& g)
     // A window two processes record into leads with the process, so a long title wrapping to
     // the panel's last line cannot push out the one part that tells the two apart.
     const auto title = everything ? _everythingLabel()
-                     : source->sharesWindow ? _titleOf(*source)
+                     : source->sharesWindow || source->saysProcessId ? _titleOf(*source)
                      : source->windowTitle.isNotEmpty() ? source->windowTitle
                                                         : appLabel(source->name);
 
@@ -719,7 +719,7 @@ void SamplePageView::_paintSelection(Graphics& g)
     // Only when it adds something. On an application showing one window the title above is
     // already the process name, and saying it twice reads as a bug.
     const auto beneath = everything ? String("every application at once")
-                       : source->sharesWindow ? String()
+                       : source->sharesWindow || source->saysProcessId ? String()
                        : appLabel(source->name) != title ? appLabel(source->name)
                                                          : String();
 
@@ -1327,6 +1327,15 @@ void SamplePageView::_refreshSources()
     for (size_t i = 0; i < ordered.size(); ++i)
         ordered[i].sharesWindow = SourceOrder::sharesWindow(orderedKeys, i);
 
+    std::vector<SourceOrder::Name> names;
+    names.reserve(ordered.size());
+
+    for (const auto& row : ordered)
+        names.push_back(_nameOf(row));
+
+    for (size_t i = 0; i < ordered.size(); ++i)
+        ordered[i].saysProcessId = SourceOrder::needsProcessId(names, i);
+
     mSources = std::move(ordered);
     _applySourceFilter(hold);
 }
@@ -1581,7 +1590,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
     if (! source.oneOfSeveral)
     {
         g.setColour(TEXT_MAIN.withMultipliedAlpha(textAlpha));
-        g.drawText(appLabel(source.name), text, Justification::centredLeft, true);
+        g.drawText(source.saysProcessId ? _titleOf(source) : appLabel(source.name), text, Justification::centredLeft, true);
         paintMeter(meter);
         return;
     }
@@ -1688,10 +1697,16 @@ const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
 
 String SamplePageView::_titleOf(const SourceRow& inRow)
 {
-    if (inRow.sharesWindow)
-        return appLabel(inRow.name) + ": " + (inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : String("window"));
+    if (inRow.sharesWindow || inRow.saysProcessId)
+        return SourceOrder::fullName(_nameOf(inRow), inRow.saysProcessId);
 
     return inRow.oneOfSeveral && inRow.windowTitle.isNotEmpty() ? inRow.windowTitle : inRow.name;
+}
+
+SourceOrder::Name SamplePageView::_nameOf(const SourceRow& inRow)
+{
+    return { appLabel(inRow.name), inRow.windowTitle, inRow.processId, inRow.sharesWindow,
+             inRow.sharesWindow || (inRow.oneOfSeveral && inRow.windowTitle.isNotEmpty()) };
 }
 
 SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
@@ -1972,7 +1987,9 @@ void SamplePageView::_fixSelectedVolume()
 
     if (! set)
         mStatusText = "Could not change that application's volume.";
-    else if (after != nullptr && after->hasAudioSession && after->volume < 0.999f)
+    else if (after == nullptr || ! after->hasAudioSession)
+        mStatusText = "Set " + name + " to full volume, but could not check it: its sound has stopped.";
+    else if (after->volume < 0.999f)
         mStatusText = name + " has another sound still at " + String(roundToInt(after->volume * 100.0f))
                     + "%. Raise it in the Windows Volume Mixer.";
     else
@@ -2086,7 +2103,9 @@ void SamplePageView::_rebuildChooser()
 
         // The window title is what tells two of one application apart, so it is what the item
         // leads with; the name follows it for the ones showing a single window.
-        auto label = source.oneOfSeveral && source.windowTitle.isNotEmpty()
+        // A row that needs more than that is called what the list calls it.
+        auto label = source.sharesWindow || source.saysProcessId ? _titleOf(source)
+                   : source.oneOfSeveral && source.windowTitle.isNotEmpty()
                        ? appLabel(source.name) + "  " + source.windowTitle
                        : appLabel(source.name);
 

@@ -151,6 +151,10 @@ private:
             title is not enough and the process has to be named too (SourceOrder::sharesWindow). */
         bool sharesWindow = false;
 
+        /** True when another row of a different process would read the same, so the process id has
+            to be said (SourceOrder::needsProcessId). */
+        bool saysProcessId = false;
+
         /** The process that owns the window, and its name; for a session with no window, the
             session's own. Rows are grouped, ranked and banded by this. Together with the window and
             `processId` it is the row's identity (SourceOrder::Key). */
@@ -183,6 +187,9 @@ private:
     /** The row currently selected, or nothing if the window it named has gone. Never a
         placeholder, and never another window of the same application. */
     const SourceRow* _selectedSource() const;
+
+    /** What tells the row from another in writing. */
+    static SourceOrder::Name _nameOf(const SourceRow& inRow);
 
     static SourceOrder::Key _keyOf(const SourceRow& inRow);
 

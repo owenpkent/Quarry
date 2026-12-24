@@ -389,6 +389,48 @@ inline bool sharesWindow(const std::vector<Key>& rowKeys, size_t index)
     });
 }
 
+/** What a row is called by, wherever it is written. */
+struct Name
+{
+    juce::String app;    // the process recorded, without ".exe"
+    juce::String title;  // the window's, or empty
+    juce::uint32 processId = 0;
+    bool sharesWindow = false;
+    bool titled = false; // the row shows its title and not only the application
+};
+
+/**
+ * True when another row records a different process and would read the same: two helpers of one
+ * executable in one window, or two copies of an application with one window each. Only the process
+ * id says which of them Record will capture, so the row has to say it.
+ */
+inline bool needsProcessId(const std::vector<Name>& rows, size_t index)
+{
+    const auto& mine = rows[index];
+
+    return std::any_of(rows.begin(), rows.end(), [&mine](const Name& other) {
+        return other.processId != mine.processId && other.app == mine.app && other.titled == mine.titled
+            && other.sharesWindow == mine.sharesWindow && (! mine.titled || other.title == mine.title);
+    });
+}
+
+/** The name of a row that its title or its application alone does not settle. The process comes
+    first, so that a long title cannot push it out of sight. */
+inline juce::String fullName(const Name& row, bool withProcessId)
+{
+    auto text = row.app;
+
+    if (withProcessId)
+        text << " (pid " << juce::String((juce::int64) row.processId) << ")";
+
+    if (row.title.isNotEmpty())
+        text << ": " << row.title;
+    else if (row.sharesWindow)
+        text << ": window";
+
+    return text;
+}
+
 inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& isGone, const Key& selected)
 {
     for (size_t i = 0; i < rowKeys.size(); ++i)
