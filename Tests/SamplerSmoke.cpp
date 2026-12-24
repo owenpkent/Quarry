@@ -605,6 +605,9 @@ int keepThePicture(const juce::File& root)
 
     if (const auto started = recorder.start(self, root); started.failed())
     {
+        // Or the next run in this folder would find them and stop.
+        month.deleteFile();
+        picture.tempFile.deleteFile();
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
     }
@@ -620,7 +623,7 @@ int keepThePicture(const juce::File& root)
     const auto twice = recorder.stop(&picture);
     recorder.discard();
 
-    std::printf("%.1f s recorded. %s\n", heard, quarry::sampler::filedStatus(take).toRawUTF8());
+    std::printf("%.1f s recorded. %s\n", heard, (quarry::sampler::filedStatus(take) + "\n" + quarry::sampler::filedDetails(take)).toRawUTF8());
     const auto good = heard > 0.5 && ! take.ok && ! twice.ok && twice.looseVideo == juce::File()
                    && take.looseVideo.loadFileAsString() == "a finished picture";
     std::printf("%s\n", good ? "PASSED" : "FAILED: the picture is gone");

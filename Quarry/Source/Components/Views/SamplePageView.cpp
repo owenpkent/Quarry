@@ -185,6 +185,12 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     };
     addChildComponent(*mSourceChooser);
 
+    mStatusTip.text = [this]() {
+        const auto said = mDownloadNote.resolve(mStatusText);
+        return mStatusDetails.isNotEmpty() && said == mStatusDetailsFor ? said + "\n" + mStatusDetails : said;
+    };
+    addAndMakeVisible(mStatusTip);
+
     mRecordButton = std::make_unique<TextButton>("RECORD");
     quarry::lnf::setRole(*mRecordButton, quarry::lnf::Role::primary);
     mRecordButton->onClick = [this]() { _toggleRecording(); };
@@ -438,7 +444,9 @@ String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecaus
     if (written.ok)
         mLastWrittenFile = written.audioFile;
 
-    return quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    mStatusDetails = quarry::sampler::filedDetails(written);
+    mStatusDetailsFor = quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    return mStatusDetailsFor;
 }
 
 void SamplePageView::_discardPicture()
@@ -489,6 +497,7 @@ void SamplePageView::resized()
         column.removeFromBottom(10);
 
         mStatusBounds = column.removeFromBottom(statusHeight);
+        mStatusTip.setBounds(mStatusBounds);
         column.removeFromBottom(4);
 
         mMeterBounds = column.removeFromBottom(meterHeight);
@@ -512,6 +521,7 @@ void SamplePageView::resized()
     rail.removeFromBottom(14);
 
     mStatusBounds = rail.removeFromBottom(statusHeight);
+    mStatusTip.setBounds(mStatusBounds);
     rail.removeFromBottom(4);
 
     // The record meter sits directly above the status line, so what is arriving and what is

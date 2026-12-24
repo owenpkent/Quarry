@@ -23,7 +23,8 @@ namespace quarry::sampler
 struct FiledTake
 {
     bool ok = false;        // the whole take is on disk
-    juce::String message;
+    juce::String message;   // short, because the status line has two lines for all of it
+    juce::String details;   // what went wrong, in full, when something did
     juce::File audioFile;   // set when any of the sound was saved, even if ok is false
     juce::File sidecarFile;
     juce::File videoFile;   // invalid unless a picture was recorded and filed beside the sound
@@ -59,11 +60,16 @@ void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time record
  * What the status line says once a take has been filed. `stoppedBecause` is empty when somebody
  * pressed Stop, and otherwise why the recording ended by itself.
  *
- * There is room for two lines, so whatever was not saved comes first, and the reason for stopping
- * after it.
+ * There is room for two lines, so whatever was not saved comes first, then where its picture is, then
+ * the reason for stopping. The take's own name can be any length and comes last, where it does no
+ * harm if it is cut off. What does not fit here is in filedDetails().
  */
 juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem = {},
                          const juce::String& stoppedBecause = {});
+
+/** The rest of it, for whoever points at the status line: what failed, and the whole path of
+    everything that was saved. Empty for a take that is all there. */
+juce::String filedDetails(const FiledTake& take);
 
 /** What a stream took of a wav. */
 struct WavWritten

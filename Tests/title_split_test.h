@@ -16,6 +16,7 @@
 #include "Sampler/TakeAudio.h"
 #include "Sampler/TakeFiler.h"
 #include "Sampler/TitleSplit.h"
+#include "UIDefines.h"
 
 namespace title_split_test_utils
 {
@@ -534,8 +535,9 @@ inline bool title_split_test()
         check(! third.ok && third.looseVideo.loadFileAsString() == "third" && third.looseVideo != second.looseVideo
                   && third.looseVideo.hasFileExtension("mp4") && second.looseVideo.loadFileAsString() == "second",
               "a take that cannot be written leaves its picture, under a name of its own");
-        check(filedStatus(third).startsWith("Could not ") && filedStatus(third).contains(third.looseVideo.getFileName()),
-              "and the status line says both");
+        check(filedStatus(third) == "Sound not saved. Picture saved in " + third.looseVideo.getFileName(), "and the status line says both");
+        check(filedDetails(third).contains(month.getFullPathName()) && filedDetails(third).contains(third.looseVideo.getFullPathName()),
+              "and the paths are there for whoever points at it");
 
         // Nothing was heard, so fileTake() was never asked.
         FiledTake silent;
@@ -570,14 +572,54 @@ inline bool title_split_test()
         whole.audioFile = root.getChildFile("a.wav");
         check(filedStatus(whole, {}, "The time limit was reached.") == "The time limit was reached. Kept 10.00 s  ->  a.wav",
               "all saved: why it stopped, then what was kept");
-        check(filedStatus(whole, "the window closed", {}).endsWith("(no picture: the window closed)"), "a missing picture is said");
+        check(filedStatus(whole, "the window closed", {}) == "Kept 10.00 s. No picture: the window closed  ->  a.wav", "a missing picture is said");
+        check(filedDetails(whole).isEmpty(), "a take that is all there needs no more words");
 
         auto partial = whole;
         partial.ok = false;
-        partial.message = "Only the first 4.1 s of 10.0 s could be saved, in a.wav. The disk may be full.";
-        check(filedStatus(partial) == partial.message, "a partial save says so when Stop was pressed");
-        check(filedStatus(partial, {}, "The time limit was reached.") == partial.message + " The time limit was reached.",
+        partial.message = "Only the first 4.1 s of 10.0 s saved";
+        partial.details = "The disk may be full.";
+        check(filedStatus(partial) == partial.message + "  ->  a.wav", "a partial save says so when Stop was pressed");
+        check(filedStatus(partial, {}, "The time limit was reached.") == partial.message + ". The time limit was reached  ->  a.wav",
               "and when the recording ended by itself, before why");
+        check(filedDetails(partial).contains("full") && filedDetails(partial).contains(partial.audioFile.getFullPathName()), "with where it is");
+
+        // Laid out as the page draws it: two lines, in the narrow window and in the rail. A long title
+        // may push its own name off the end, and nothing else.
+        const auto fits = [](const juce::String& text, const juce::String& part)
+        {
+            // The font draws "fi" as one glyph, which reports only the f.
+            const auto solid = [](const juce::String& s) { return s.removeCharacters(" ").replace("fi", "f"); };
+            auto everywhere = true;
+
+            for (const auto width : { 276.0f, 328.0f })
+            {
+                juce::GlyphArrangement glyphs;
+                glyphs.addFittedText(UIDefines::LABEL_FONT(), text, 0.0f, 0.0f, width, 34.0f, juce::Justification::bottomLeft, 2);
+                juce::String drawn;
+
+                for (int i = 0; i < glyphs.getNumGlyphs(); ++i)
+                    if (! glyphs.getGlyph(i).isWhitespace())
+                        drawn << glyphs.getGlyph(i).getCharacter();
+
+                everywhere = everywhere && drawn.contains(solid(part));
+            }
+
+            return everywhere;
+        };
+        const juce::String why = "Stopped: time limit reached";
+        auto longest = partial;
+        longest.audioFile = root.getChildFile("A live performance at the Royal Festival Hall in London 2026-12-23 100000.wav");
+        check(fits(filedStatus(longest, {}, why), partial.message + ". " + why), "what was saved and why it stopped can both be read");
+
+        FiledTake lost;
+        lost.message = "Sound not saved";
+        lost.looseVideo = root.getChildFile("Recovered picture 2026-12-23 100000.mp4");
+        check(fits(filedStatus(lost), lost.looseVideo.getFileName()), "so can the name of a picture that was kept");
+        check(fits(filedStatus(lost, {}, why), lost.looseVideo.getFileName() + ". " + why), "and why it stopped after it");
+
+        longest.looseVideo = lost.looseVideo;
+        check(fits(filedStatus(longest, {}, why), lost.looseVideo.getFileName()), "even when some of the sound was saved too");
     }
 
     // A quiet track between loud ones, one long enough for a file of its own and one that is not, and

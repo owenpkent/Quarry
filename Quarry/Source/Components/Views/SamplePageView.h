@@ -13,6 +13,7 @@
 #include "SampleLibraryView.h"
 #include "UIDefines.h"
 #include "QuarryLookAndFeel.h"
+#include "StatusTip.h"
 
 #if JUCE_WINDOWS
 
@@ -341,6 +342,12 @@ private:
     Rectangle<int> mMeterBounds;
 
     String mStatusText;
+
+    /** Over the status line: all of it, and mStatusDetails while it still says what they are about. */
+    StatusTip mStatusTip;
+    String mStatusDetails;
+    String mStatusDetailsFor;
+
     /** While recording the status line is rewritten every tick; until this time it is left
         alone, so a failure reported during a take can be read. */
     Time mStatusHeldUntil;

@@ -525,8 +525,10 @@ How it works (the method was proven in `tools/screen_spike`; the code is
   cannot be made, no sound at all. It has one owner at a time. `ScreenRecorder` has it until
   `finish()`, and `SampleRecorder::stop()` from then on, which files it or renames it to
   `Recovered picture <date> <time>.mp4` in the capture folder (`keepPicture`), and the status line
-  names it. Such a file has no sidecar, so it is not in the library. The page deletes nothing after
-  Stop.
+  names it. What was not saved, that name and why the recording stopped come before anything of any
+  length, because the line has room for two rows. Pointing at it shows all of it, with the paths
+  (`filedDetails`, `StatusTip`). Such a file has no sidecar, so it is not in the library. The page
+  deletes nothing after Stop.
 
 **The sound is the wav's own samples, and it is never edited.** `SampleRecorder` forwards each
 block to the picture recorder, which counts samples and nothing else:
