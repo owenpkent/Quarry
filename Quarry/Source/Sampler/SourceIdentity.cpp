@@ -581,7 +581,7 @@ WindowTag::WindowTag(juce::uint64 windowHandle)
     // A name of its own for every tag, so that no two can be taken for each other, whichever copy
     // of Quarry they came from. Never zero, which is what a window without one answers.
     const auto value = juce::Random::getSystemRandom().nextInt64() | 1;
-    const auto name = L"Quarry.Picked." + std::to_wstring(value);
+    const auto name = L"Quarry.Window." + std::to_wstring(value);
 
     if (SetPropW(window, name.c_str(), reinterpret_cast<HANDLE>((juce::pointer_sized_int) value)) == 0)
         return;
@@ -619,28 +619,58 @@ juce::String titleOfPinned(const PinnedWindow& pinned)
 }
 
 //==============================================================================
-ChosenWindow chooseWindow(juce::uint64 windowHandle, juce::uint32 ownerPid,
-                          const std::function<bool(const juce::String&)>& isTheOne)
+ListedWindows::Seen ListedWindows::see(juce::uint64 windowHandle)
 {
+    auto& tag = tags[windowHandle];
+
+    // The first sight of it, or the window that had the handle has closed and this is another.
+    if (tag == nullptr || ! isStillOpen(tag->window()))
+        tag = std::make_shared<const WindowTag>(windowHandle);
+
+    Seen seen;
+    seen.title = titleOf(asWindow(windowHandle));
+    seen.ownerPid = windowState(windowHandle).ownerPid;
+
+    if (! tag->window().isSet())
+        tags.erase(windowHandle);
+    else if (isStillOpen(tag->window())) // the tag last: it answers for what was read before it
+        seen.mark = tag->window().tagValue;
+    else
+        return {};
+
+    return seen;
+}
+
+bool ListedWindows::isOpen(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const
+{
+    if (mark == 0)
+        return isWindowOwnedBy(windowHandle, ownerPid);
+
+    const auto found = tags.find(windowHandle);
+    return found != tags.end() && found->second->window().tagValue == mark && isStillOpen(found->second->window());
+}
+
+std::optional<ChosenWindow> ListedWindows::choose(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const
+{
+    if (! isOpen(windowHandle, ownerPid, mark))
+        return std::nullopt;
+
     ChosenWindow chosen;
-
-    if (windowHandle == 0)
-        return chosen;
-
     chosen.handle = windowHandle;
     chosen.ownerPid = ownerPid;
 
-    // The tag first and the title after it: read through the tag, the title is this window's.
-    auto tag = std::make_shared<const WindowTag>(windowHandle);
-
-    if (! tag->window().isSet())
-        chosen.soundOnly = "Quarry cannot keep track of this window, usually because it runs as administrator";
-    else if (! isTheOne(titleOfPinned(tag->window())))
-        chosen.soundOnly = "its title changed as you picked it, so pick it again for the picture";
+    if (mark != 0)
+        chosen.tag = tags.at(windowHandle);
     else
-        chosen.tag = std::move(tag);
+        chosen.soundOnly = "Quarry cannot keep track of this window, usually because it runs as administrator";
 
     return chosen;
+}
+
+void ListedWindows::forgetClosed()
+{
+    for (auto it = tags.begin(); it != tags.end();)
+        it = isStillOpen(it->second->window()) ? std::next(it) : tags.erase(it);
 }
 
 PickedWindow checkPickedWindow(const ChosenWindow& window)

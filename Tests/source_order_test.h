@@ -759,12 +759,33 @@ inline bool source_order_test()
               "everything has no window to lose");
     }
 
-    // What the row said when it was offered is not part of what was picked: a song changing does not
-    // make it another pick.
+    // The window closes while the menu is open, and another of the same process gets its handle. Only
+    // the mark is different, and it was given when the item was made.
     {
-        const auto before = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100), "player.exe", "First Song");
-        const auto after = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100), "player.exe", "Second Song");
-        check(before == after, "the same window under a new title is the same pick");
+        using SourceOrder::MenuChoice;
+        using SourceOrder::PickState;
+        using SourceOrder::SourcePick;
+
+        const auto was = SourceOrder::key(100, 0xA, 100, 7), is = SourceOrder::key(100, 0xA, 100, 8);
+        const auto offered = SourcePick::onRow(was);
+        const auto openNow = [&](const Key& asked) { return asked == is; };
+
+        // Before the list has noticed, after it, and with the new one's sound coming from elsewhere.
+        for (const auto& listed : { was, is, SourceOrder::key(100, 0xA, 150, 8) })
+        {
+            const auto choice = SourceOrder::resolveMenuChoice({ offered }, 1, [&](const SourcePick& p) {
+                return SourceOrder::pickStillThere(p, { listed }, {false}, openNow);
+            });
+            check(choice.kind == MenuChoice::Kind::closed, "the item is not taken for the window that has the handle now");
+        }
+
+        check(was != is && ! was.sameWindow(is) && offered != SourcePick::onRow(is), "they are two windows");
+        check(SourceOrder::pickState(offered, { is }, {false}) != PickState::listed
+                  && SourceOrder::pickState(offered, { SourceOrder::key(100, 0xA, 150, 8) }, {false}) != PickState::soundMoved,
+              "and the pick is not found in the other's row");
+        check(SourceOrder::shown({ is }, {true}, { was }, true) == std::vector<size_t> { SourceOrder::gone },
+              "a held slot shows the one that closed as closed");
+        check(! SourceOrder::sharesWindow({ was, SourceOrder::key(100, 0xA, 150, 8) }, 0), "nor do they share a window");
     }
 
     // The closed dropdown, with a window that is hidden and comes back.

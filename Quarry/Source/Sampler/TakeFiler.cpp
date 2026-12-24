@@ -6,8 +6,30 @@
 
 #include "TakeFiler.h"
 
+#if JUCE_WINDOWS
+// After the JUCE headers, and only here: windows.h defines macros that collide with JUCE's names.
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
+ #include <unistd.h>
+#endif
+
 namespace quarry::sampler
 {
+
+bool moveWithoutReplacing(const juce::File& from, const juce::File& to)
+{
+   #if JUCE_WINDOWS
+    // With no flags it refuses a name that is taken, and a move that would have to be a copy.
+    return MoveFileExW(from.getFullPathName().toWideCharPointer(), to.getFullPathName().toWideCharPointer(), 0) != 0;
+   #else
+    // rename() replaces. A second name for the file does not.
+    return link(from.getFullPathName().toRawUTF8(), to.getFullPathName().toRawUTF8()) == 0
+        && unlink(from.getFullPathName().toRawUTF8()) == 0;
+   #endif
+}
 
 WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio& audio, std::int64_t from,
                     std::int64_t to, double sampleRate, const juce::StringPairArray& tags)
@@ -232,27 +254,14 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     }
 
     //==========================================================================
-    // The video, beside the wav and named for it. Moved rather than copied because it can
-    // be large; a copy and delete is the fallback for a temp file on another volume.
+    // The video, beside the wav and named for it. Moved, because it can be large, from the capture
+    // folder it was recorded into.
     if (video != nullptr && video->tempFile.existsAsFile())
     {
         const auto videoFile = folder.getChildFile(stem + ".mp4");
 
-        // Another take's picture can have the name, if its wav is gone. Moving would replace it.
-        auto filed = ! videoFile.exists() && video->tempFile.moveFileTo(videoFile);
-
-        if (! filed && ! videoFile.exists())
-        {
-            // The original goes only once there is another one, whole.
-            filed = video->tempFile.copyFileTo(videoFile) && videoFile.getSize() == video->tempFile.getSize();
-
-            if (filed)
-                video->tempFile.deleteFile();
-            else
-                videoFile.deleteFile();
-        }
-
-        if (filed)
+        // Another take's picture can have the name, if its wav is gone. Then keepPicture() has this one.
+        if (moveWithoutReplacing(video->tempFile, videoFile))
         {
             metadata.video.file = videoFile.getFileName();
             metadata.video.width = video->width;
@@ -302,10 +311,25 @@ void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time record
     if (video == nullptr || take.videoFile != juce::File() || ! video->tempFile.existsAsFile())
         return;
 
-    const auto found = video->tempFile.getParentDirectory()
-                           .getNonexistentChildFile("Recovered picture " + recordedAt.formatted("%Y-%m-%d %H%M%S"), ".mp4");
+    const auto folder = video->tempFile.getParentDirectory();
+    const auto name = "Recovered picture " + recordedAt.formatted("%Y-%m-%d %H%M%S");
 
-    take.looseVideo = video->tempFile.moveFileTo(found) ? found : video->tempFile;
+    // The next name only when this one is taken. Anything else that stops it stops them all.
+    for (int number = 1; number <= 1000; ++number)
+    {
+        const auto kept = folder.getChildFile(name + (number > 1 ? " (" + juce::String(number) + ")" : juce::String()) + ".mp4");
+
+        if (moveWithoutReplacing(video->tempFile, kept))
+        {
+            take.looseVideo = kept;
+            return;
+        }
+
+        if (! kept.exists())
+            break;
+    }
+
+    take.looseVideo = video->tempFile;
 }
 
 juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem, const juce::String& stoppedBecause)

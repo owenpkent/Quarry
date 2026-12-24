@@ -380,14 +380,19 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   fixes the *label*, not the audio: two windows of one process share one stream, and no
   per-window capture exists to be had.
 
-  **Only the window that was picked is ever described or filmed.** Picking one calls
-  `chooseWindow()`, which tags it (`WindowTag`, below) and checks that it still has the title the
-  list showed. The `ChosenWindow` that comes back is what the page, `SampleRecorder` and
+  **Only the window that was picked is ever described or filmed.** The page's
+  `ListedWindows` tags every window (`WindowTag`, below) the first time the list shows it, and keeps
+  that tag for as long as the window is open. The tag's number, its mark, is part of the key of the
+  row and of the dropdown's item, so an item in a menu that has been open for a while still means the
+  window it was made from. Picking asks for that mark (`ListedWindows::choose`): a window that has
+  taken over the handle has another one, and the pick is refused and the last one stays. Nothing is
+  tagged at the click. The cost is one small property on every window that is listed, taken off
+  when Quarry closes. The `ChosenWindow` that comes back is what the page, `SampleRecorder` and
   `ScreenRecorder` all use for the title, the address, the screenshot, both sides of
   `CreateForWindow`, and the titles a take is divided by. Nothing else is a source of any of them,
-  and there is no code left that looks for a likely window. A window that cannot be tagged, or whose
-  title had changed at the click, is recorded as sound only, and the status line says why; for the
-  second, picking it again is enough.
+  and there is no code left that looks for a likely window. A window that cannot be tagged is
+  recorded as sound only, and the status line says why. It has no mark, so its handle and its process
+  are all that can be checked of it.
 
   The application's name is printed once against the first of its windows rather than down
   every row, where it was a column of identical cells.
@@ -542,7 +547,10 @@ How it works (the method was proven in `tools/screen_spike`; the code is
   names it. What was not saved, that name and why the recording stopped come before anything of any
   length, because the line has room for two rows. Pointing at it shows all of it, with the paths
   (`filedDetails`, `StatusTip`). Such a file has no sidecar, so it is not in the library. The page
-  deletes nothing after Stop.
+  deletes nothing after Stop. Both moves go through `moveWithoutReplacing`, which the file system
+  refuses when the name is taken, so two pictures finished at one moment cannot replace each other.
+  It does not copy: if a month's folder is really on another drive, the picture stays in the
+  capture folder under its recovered name.
 
 **The sound is the wav's own samples, and it is never edited.** `SampleRecorder` forwards each
 block to the picture recorder, which counts samples and nothing else:
@@ -646,7 +654,7 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
 - Windows gives a closed window's handle to another, even of the same process with the same title.
   So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
   and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
-  there. The tag is put on once, when the window is picked, and never again. A window that refuses
+  there. The tag is put on once, when the list first shows the window, and never again. A window that refuses
   it, as one running as administrator does, is recorded as sound only and not divided.
 - `NewestJob` asks what is playing on a thread nobody waits for. One still running when its take ends
   is left behind to end by itself, after half a second's grace. Each take has its own.
@@ -658,8 +666,8 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
 `SamplerSmoke playing` does the same with Windows told what is playing, while the window's title is
 of something else.
 `SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
-another, and checks that nothing of that one is read, that the video would not take it, and that a
-new recording of it is refused. It takes about half a minute.
+another, and checks that nothing of that one is read, that the video would not take it, that a
+new recording of it is refused, and that a menu item made for the first does not pick the second. It takes about half a minute.
 `SamplerSmoke picture <empty folder>` stops a recording whose sound cannot be written, and checks that its
 finished picture is still there.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.

@@ -7,6 +7,8 @@
 #define QUARRY_TITLE_SPLIT_TEST_H
 
 #include <cmath>
+#include <atomic>
+#include <thread>
 #include <iostream>
 #include <random>
 #include <tuple>
@@ -682,6 +684,68 @@ inline bool title_split_test()
         }
         check(held.tempFile.loadFileAsString() == "fifth", "and is still there");
        #endif
+
+        // Several at the same moment, all wanting the one name. Each has to come out with its own.
+        {
+            constexpr int rounds = 40, together = 4;
+            const auto crowd = root.getChildFile("crowd");
+            crowd.createDirectory();
+            juce::StringArray wanted;
+            std::atomic<int> wrong { 0 };
+
+            for (int round = 0; round < rounds; ++round)
+            {
+                std::atomic<int> ready { 0 };
+                std::vector<std::thread> threads;
+
+                for (int i = 0; i < together; ++i)
+                {
+                    const auto content = juce::String(round) + "." + juce::String(i);
+                    wanted.add(content);
+
+                    threads.emplace_back([&, round, content]
+                    {
+                        CompanionVideo video;
+                        video.tempFile = crowd.getChildFile(content + ".part");
+                        video.tempFile.replaceWithText(content);
+
+                        for (++ready; ready < together;)
+                            std::this_thread::yield();
+
+                        FiledTake take;
+                        keepPicture(take, &video, juce::Time(2026, 11, 23, 12, 0, round % 60));
+
+                        if (take.looseVideo.loadFileAsString() != content || ! take.looseVideo.hasFileExtension("mp4"))
+                            ++wrong;
+                    });
+                }
+
+                for (auto& thread : threads)
+                    thread.join();
+            }
+
+            juce::StringArray there;
+
+            for (const auto& file : crowd.findChildFiles(juce::File::findFiles, false))
+                there.add(file.loadFileAsString());
+
+            there.sort(false);
+            wanted.sort(false);
+            check(there == wanted, "pictures kept at the same moment do not replace each other: " + std::to_string(there.size())
+                                       + " of " + std::to_string(wanted.size()) + " are left");
+            check(wrong == 0, "and each is where its take says");
+        }
+
+        // A name that is taken after it was looked at is the same as one that was taken before.
+        {
+            const auto mine = captures.getChildFile("mine.part"), taken = captures.getChildFile("taken.mp4");
+            mine.replaceWithText("mine");
+            taken.replaceWithText("theirs");
+            check(! moveWithoutReplacing(mine, taken) && mine.loadFileAsString() == "mine" && taken.loadFileAsString() == "theirs",
+                  "a move to a name that is taken leaves both files");
+            check(moveWithoutReplacing(mine, captures.getChildFile("free.mp4")) && ! mine.exists()
+                      && captures.getChildFile("free.mp4").loadFileAsString() == "mine", "and to a free one it moves");
+        }
 
         FiledTake none;
         keepPicture(none, nullptr, juce::Time());

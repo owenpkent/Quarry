@@ -30,6 +30,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "Sampler/ScreenMath.h" // before Windows, whose min and max it cannot live with
+#include "Components/Views/SourceOrder.h"
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/SampleRecorder.h"
 #include "smoke_player.h"
@@ -265,7 +266,8 @@ int splitItself(const juce::File& root)
     using namespace quarry::sampler;
     const auto anything = [](const juce::String&) { return true; };
     const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
-    auto picked = chooseWindow(handle, self.processId, anything);
+    auto list = std::make_unique<ListedWindows>();
+    auto picked = *list->choose(handle, self.processId, list->see(handle).mark);
 
     SampleRecorder recorder;
     recorder.setSplitting(true);
@@ -320,7 +322,11 @@ int splitItself(const juce::File& root)
         return ! isStillOpen(p) && titleOfPinned(p).isEmpty() && ! readPinned(p, anything).image.isValid();
     };
 
-    // The pick's own tag goes when it is let go, and two at once do not disturb each other.
+    // One tag however often the list sees the window. It stays with the pick when the list has gone,
+    // and goes with the pick. Two at once do not disturb each other.
+    const auto once = list->see(handle).mark != 0 && list->see(handle).mark == picked.tag->window().tagValue;
+    list.reset();
+    const auto outlives = once && isStillOpen(picked.tag->window());
     picked = {};
     const auto properties = [](HWND w)
     {
@@ -334,7 +340,7 @@ int splitItself(const juce::File& root)
         }, (LPARAM) &count);
         return count;
     };
-    auto tidy = properties(window) == 1;
+    auto tidy = outlives && properties(window) == 1;
     {
         const WindowTag second(handle);
         tidy = tidy && properties(window) == 2 && isStillOpen(second.window()) && isStillOpen(pinned);
@@ -349,16 +355,18 @@ int splitItself(const juce::File& root)
 
     std::printf("tags come off, and leave no names behind: %s\n", tidy ? "yes" : "NO");
 
-    // Taken hold of at the click, if it still says what the list said. Without that, or once it has
-    // closed, there is no recording or there is only its sound, though "Private" is there to be found.
-    const auto last = chooseWindow(handle, self.processId, [](const juce::String& title) { return title == "Paused"; });
-    const auto changed = chooseWindow(handle, self.processId, [](const juce::String& title) { return title == "Second Song"; });
+    // Picked from a list. One that could not be tagged, which has no mark, gives its sound and nothing
+    // else, and once it has closed neither can be recorded, though "Private" is there to be found.
+    ListedWindows again;
+    const auto seen = again.see(handle);
+    const auto last = *again.choose(handle, self.processId, seen.mark);
+    const auto untagged = *again.choose(handle, self.processId, 0);
     recorder.setSplitting(false);
 
     const auto soundOnly = [&]
     {
-        if (changed.tag != nullptr || changed.soundOnly.isEmpty() || canBeShown(changed)
-            || recorder.start(self, root, changed).failed())
+        if (untagged.tag != nullptr || untagged.soundOnly.isEmpty() || canBeShown(untagged)
+            || recorder.start(self, root, untagged).failed())
             return false;
 
         juce::Thread::sleep(700);
@@ -366,16 +374,17 @@ int splitItself(const juce::File& root)
         return about.windowTitle.isEmpty() && about.url.isEmpty() && about.screenshotFile.isEmpty();
     }();
 
-    const auto heldOn = last.tag != nullptr && titleOfPinned(last.tag->window()) == "Paused" && canBeShown(last);
+    const auto heldOn = seen.title == "Paused" && last.tag != nullptr && titleOfPinned(last.tag->window()) == "Paused" && canBeShown(last);
     DestroyWindow(window);
 
     const auto closed = heldOn && nothingFrom(last.tag->window()) && ! WindowTag(handle).window().isSet()
                      && checkPickedWindow(last) == PickedWindow::gone && recorder.start(self, root, last).failed()
-                     && checkPickedWindow(changed) == PickedWindow::gone && recorder.start(self, root, changed).failed();
+                     && checkPickedWindow(untagged) == PickedWindow::gone && recorder.start(self, root, untagged).failed()
+                     && ! again.choose(handle, self.processId, seen.mark) && again.see(handle).ownerPid == 0;
     DestroyWindow(other);
 
     const auto strict = readable && ! movedOn && heldOn && closed && tidy && soundOnly;
-    std::printf("closed or changed windows are left alone: %s (sound only: %s, closed: %s)\n",
+    std::printf("closed and untagged windows are left alone: %s (sound only: %s, closed: %s)\n",
                 strict ? "yes" : "NO", soundOnly ? "yes" : "NO", closed ? "yes" : "NO");
 
     for (const auto& piece : pieces)
@@ -423,7 +432,9 @@ int playSongs(const juce::File& root)
     SampleRecorder recorder;
     recorder.setSplitting(true);
 
-    if (const auto started = recorder.start(self, root, quarry::sampler::chooseWindow(handle, self.processId, [](const juce::String&) { return true; }));
+    quarry::sampler::ListedWindows list;
+
+    if (const auto started = recorder.start(self, root, *list.choose(handle, self.processId, list.see(handle).mark));
         started.failed())
     {
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
@@ -556,7 +567,12 @@ int reuseHandle(const juce::File& root)
     show(window);
     const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
     const auto anything = [](const juce::String&) { return true; };
-    const auto chosen = chooseWindow(handle, GetCurrentProcessId(), anything);
+
+    // As the page has it: seen by the list, put in the menu with the mark it got, and picked.
+    ListedWindows list;
+    const auto offered = SourceOrder::SourcePick::onRow(
+        SourceOrder::key(GetCurrentProcessId(), handle, GetCurrentProcessId(), list.see(handle).mark));
+    const auto chosen = list.choose(handle, GetCurrentProcessId(), offered.key.mark).value_or(ChosenWindow());
     const auto& picked = chosen.tag;
 
     if (picked == nullptr)
@@ -674,6 +690,25 @@ int reuseHandle(const juce::File& root)
         return 1;
     }
 
+    // The menu was open all that time, and now its item is clicked: before the list has seen the new
+    // window, and after. The new one is offered as itself and has no part in the old item.
+    const auto clicked = [&]
+    {
+        return SourceOrder::resolveMenuChoice({ offered }, 1, [&](const SourceOrder::SourcePick& pick)
+        {
+            return SourceOrder::pickStillThere(pick, { offered.key }, { false }, [&](const SourceOrder::Key& key)
+            {
+                return list.isOpen(key.windowHandle, key.ownerPid, key.mark);
+            });
+        }).kind == SourceOrder::MenuChoice::Kind::closed && ! list.choose(handle, offered.key.ownerPid, offered.key.mark);
+    };
+    auto menu = clicked();
+    menu = menu && GetPropW(other, picked->window().tag.c_str()) == nullptr;
+    const auto next = list.see(handle);
+    menu = menu && next.mark != 0 && next.mark != offered.key.mark && clicked()
+        && list.choose(handle, offered.key.ownerPid, next.mark).has_value();
+    std::printf("an item made for the first window does not pick the second: %s\n", menu ? "yes" : "NO");
+
     // A tag put on now says what a look at the handle alone would have let through.
     auto stranger = juce::Colour();
     {
@@ -716,7 +751,7 @@ int reuseHandle(const juce::File& root)
     std::printf("%d changes, %d pieces, first \"%s\"\n", changes, (int) pieces.size(),
                 pieces.front().metadata.source.windowTitle.toRawUTF8());
 
-    const auto good = reused && stopped && alike && refused && before == juce::Colours::red && stranger == juce::Colours::blue && ! during.image.isValid()
+    const auto good = reused && menu && stopped && alike && refused && before == juce::Colours::red && stranger == juce::Colours::blue && ! during.image.isValid()
                    && during.url.isEmpty() && changes == 0 && pieces.size() == 1 && pieces[0].ok && left && ! described
                    && pieces[0].metadata.source.windowTitle == "Song" && ! pieces[0].metadata.toJson().contains("Private");
     std::printf("%s\n", good ? "PASSED" : "FAILED: something of the new window was taken for the one that was picked");
