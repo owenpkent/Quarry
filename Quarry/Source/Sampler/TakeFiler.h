@@ -44,6 +44,14 @@ struct CompanionVideo
 };
 
 /**
+ * Gives a file another name on the same volume, or does nothing and returns false. Never replaces a
+ * file that is there, however late it came: the file system decides that in the one step, where a
+ * look beforehand could be out of date. (JUCE's own moveFileTo() and copyFileTo() delete whatever has
+ * the name first.) Every finished picture is moved with this and with nothing else.
+ */
+bool moveWithoutReplacing(const juce::File& from, const juce::File& to);
+
+/**
  * Holds on to a finished picture that was not filed with its take, and says where in `looseVideo`.
  *
  * A finished recording is never deleted because something else went wrong. It may be the only thing

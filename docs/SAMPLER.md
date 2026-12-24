@@ -540,7 +540,10 @@ How it works (the method was proven in `tools/screen_spike`; the code is
   names it. What was not saved, that name and why the recording stopped come before anything of any
   length, because the line has room for two rows. Pointing at it shows all of it, with the paths
   (`filedDetails`, `StatusTip`). Such a file has no sidecar, so it is not in the library. The page
-  deletes nothing after Stop.
+  deletes nothing after Stop. Both moves go through `moveWithoutReplacing`, which the file system
+  refuses when the name is taken, so two pictures finished at one moment cannot replace each other.
+  It does not copy: if a month's folder is really on another drive, the picture stays in the
+  capture folder under its recovered name.
 
 **The sound is the wav's own samples, and it is never edited.** `SampleRecorder` forwards each
 block to the picture recorder, which counts samples and nothing else:
