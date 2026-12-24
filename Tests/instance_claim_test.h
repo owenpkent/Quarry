@@ -197,6 +197,7 @@ inline bool instance_claim_test()
         juce::PropertiesFile::Options options;
         options.applicationName = "Quarry";
         options.filenameSuffix = ".settings";
+        options.osxLibrarySubFolder = "Application Support"; // JUCE asserts without one on macOS
         options.folderName = folder.getFullPathName();
         options.millisecondsBeforeSaving = -1;
 
@@ -213,11 +214,15 @@ inline bool instance_claim_test()
             expect(before->saveIfNeeded(), "the first settings save");
             file = before->getUserSettings()->getFile();
 
-            // The last change of the session, which cannot be written: the file is read-only.
+            // The last change of the session, which cannot be written: a folder is where the file
+            // goes, and JUCE will not save over one on any platform. Making the file read-only
+            // stops a save on Windows alone, since elsewhere JUCE renames a new file over it.
+            const auto aside = file.getSiblingFile("aside");
             before->getUserSettings()->setValue("windowX", 2);
-            file.setReadOnly(true);
+            expect(file.moveFileTo(aside) && file.createDirectory().wasOk(), "a folder takes the file's place");
+            expect(! before->saveIfNeeded(), "the last save fails");
             closeSettingsThenRelease(*before, closing);
-            file.setReadOnly(false);
+            expect(file.deleteFile() && aside.moveFileTo(file), "the file is back as it was");
 
             // The next copy starts the moment the claim is free.
             InstanceClaim next(name);
