@@ -78,6 +78,24 @@ private:
     ComClass* ptr = nullptr;
 };
 
+/**
+ * True for the windows Windows keeps but nobody is looking at.
+ *
+ * A suspended UWP app - Mail, Settings, anything from the Store that has been minimised long
+ * enough - keeps a visible, titled, unowned top-level window that draws nothing and cannot be
+ * switched to. IsWindowVisible says yes to all of them. DWM knows better, and this is the only
+ * way to ask it.
+ */
+bool isCloaked(HWND window)
+{
+    DWORD cloaked = 0;
+
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))))
+        return false;
+
+    return cloaked != 0;
+}
+
 struct WindowSearch
 {
     DWORD processId = 0;
@@ -93,7 +111,7 @@ BOOL CALLBACK collectWindows(HWND window, LPARAM userData)
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
 
-    if (owner != search->processId || ! IsWindowVisible(window))
+    if (owner != search->processId || ! IsWindowVisible(window) || isCloaked(window))
         return TRUE;
 
     // Owned windows are tooltips, popups and menus. The title is on the frame.
@@ -102,49 +120,6 @@ BOOL CALLBACK collectWindows(HWND window, LPARAM userData)
 
     search->candidates.push_back(window);
     return TRUE;
-}
-
-struct WindowChoice
-{
-    HWND window = nullptr;
-
-    /** The process owned more than one window that could have been the source. */
-    bool ambiguous = false;
-};
-
-/**
- * The window to speak for a process, and whether that choice was really a choice.
- *
- * This used to take the largest window, which is not a signal: a browser with two windows
- * open decided it on a few percent of area, so the capture got named after whichever one
- * happened to be dragged wider. Z-order is a real signal, weak but real, because activating
- * a window raises it: among one application's windows the topmost is the one most recently
- * used, and that is the likeliest one to have been playing.
- *
- * The foreground window would be a better answer still, and is deliberately not used: this
- * runs when a take starts, moments after the record button was clicked, so the window in
- * front is always Quarry's own.
- *
- * When there is more than one candidate none of this rises above a guess, which is what
- * `ambiguous` is for. Saying "possibly this" is worth much more than confidently saying the
- * wrong thing.
- */
-WindowChoice chooseWindowOwnedBy(DWORD processId)
-{
-    if (processId == 0)
-        return {};
-
-    WindowSearch search;
-    search.processId = processId;
-    EnumWindows(collectWindows, reinterpret_cast<LPARAM>(&search));
-
-    if (search.candidates.empty())
-        return {};
-
-    WindowChoice choice;
-    choice.window = search.candidates.front();
-    choice.ambiguous = search.candidates.size() > 1;
-    return choice;
 }
 
 DWORD parentOf(DWORD processId)
@@ -185,25 +160,18 @@ HWND asWindow(juce::uint64 handle)
     return (window != nullptr && IsWindow(window)) ? window : nullptr;
 }
 
-/** The window to describe a capture by: the one chosen, or the best guess at one. */
-WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen)
+/** What Windows says about a live window right now. */
+WindowState stateOf(HWND window)
 {
-    // A window somebody actually picked is not a guess, and stands as long as it is still
-    // open. Only when it has closed under us does this fall back to guessing.
-    if (auto* window = asWindow(chosen))
-        return { window, false };
+    WindowState state;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
 
-    auto current = (DWORD) processId;
-
-    for (int generation = 0; generation < 4 && current != 0; ++generation)
-    {
-        if (const auto choice = chooseWindowOwnedBy(current); choice.window != nullptr)
-            return choice;
-
-        current = parentOf(current);
-    }
-
-    return {};
+    state.exists = true;
+    state.ownerPid = (juce::uint32) owner;
+    state.visible = IsWindowVisible(window) != FALSE;
+    state.cloaked = isCloaked(window);
+    return state;
 }
 
 juce::String titleOf(HWND window)
@@ -322,24 +290,6 @@ juce::String addressBarOf(HWND window)
     }
 
     return {};
-}
-
-/**
- * True for the windows Windows keeps but nobody is looking at.
- *
- * A suspended UWP app - Mail, Settings, anything from the Store that has been minimised long
- * enough - keeps a visible, titled, unowned top-level window that draws nothing and cannot be
- * switched to. IsWindowVisible says yes to all of them. DWM knows better, and this is the only
- * way to ask it.
- */
-bool isCloaked(HWND window)
-{
-    DWORD cloaked = 0;
-
-    if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))))
-        return false;
-
-    return cloaked != 0;
 }
 
 struct DesktopWindowRow
@@ -500,20 +450,20 @@ std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
     return {};
 }
 
-SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle)
+WindowState windowState(juce::uint64 windowHandle)
 {
-    SourceIdentity identity;
+    WindowState state;
 
-    const auto choice = windowFor(processId, windowHandle);
+    if (auto* window = asWindow(windowHandle))
+        state = stateOf(window);
 
-    if (choice.window == nullptr)
-        return identity;
+    return state;
+}
 
-    identity.windowTitle = titleOf(choice.window);
-    identity.windowTitleIsAmbiguous = choice.ambiguous;
-    identity.url = addressBarOf(choice.window);
-
-    return identity;
+bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid)
+{
+    const auto state = windowState(windowHandle);
+    return isSamePickedWindow(state.exists, state.ownerPid, ownerPid);
 }
 
 static juce::Image pictureOf(HWND window)
@@ -607,11 +557,6 @@ static juce::Image pictureOf(HWND window)
     return result;
 }
 
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
-{
-    return pictureOf(windowFor(processId, windowHandle).window);
-}
-
 //==============================================================================
 /** The window itself, if it is still the one that was tagged. Asks Windows and not the window, so
     one that hangs does not hold it up. */
@@ -671,6 +616,68 @@ juce::String titleOfPinned(const PinnedWindow& pinned)
 
     // After reading, always: the handle can have gone to another window in between.
     return isStillOpen(pinned) ? title : juce::String();
+}
+
+//==============================================================================
+ChosenWindow chooseWindow(juce::uint64 windowHandle, juce::uint32 ownerPid,
+                          const std::function<bool(const juce::String&)>& isTheOne)
+{
+    ChosenWindow chosen;
+
+    if (windowHandle == 0)
+        return chosen;
+
+    chosen.handle = windowHandle;
+    chosen.ownerPid = ownerPid;
+
+    // The tag first and the title after it: read through the tag, the title is this window's.
+    auto tag = std::make_shared<const WindowTag>(windowHandle);
+
+    if (! tag->window().isSet())
+        chosen.soundOnly = "Quarry cannot keep track of this window, usually because it runs as administrator";
+    else if (! isTheOne(titleOfPinned(tag->window())))
+        chosen.soundOnly = "its title changed as you picked it, so pick it again for the picture";
+    else
+        chosen.tag = std::move(tag);
+
+    return chosen;
+}
+
+PickedWindow checkPickedWindow(const ChosenWindow& window)
+{
+    // The tag last: if it is there, what was read before it was of this window.
+    const auto state = windowState(window.handle);
+    return judgePickedWindow(state, window.ownerPid, window.tag != nullptr && ! isStillOpen(window.tag->window()));
+}
+
+bool canBeShown(const ChosenWindow& window)
+{
+    return window.tag != nullptr && checkPickedWindow(window) == PickedWindow::usable;
+}
+
+PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
+{
+    auto* window = stillThere(pinned);
+
+    if (window == nullptr || ! stillShowing(titleOf(window)))
+        return {};
+
+    // Both reads below wait for the window to answer. One that cannot answer this in a quarter
+    // of a second is left alone.
+    DWORD_PTR ignored = 0;
+
+    if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 250, &ignored) == 0)
+        return {};
+
+    PinnedReading reading;
+    reading.url = addressBarOf(window);
+    reading.image = pictureOf(window);
+
+    // The tag last. It answers for everything read above, the titles too.
+    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
+        return {};
+
+    return reading;
 }
 
 } // namespace quarry::sampler

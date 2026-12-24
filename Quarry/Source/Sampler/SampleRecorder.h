@@ -51,11 +51,12 @@ public:
     /** Opens `source` and begins recording into memory. `libraryRoot` is where the dated
         folders live; it is created if it is not there.
 
-        `windowHandle` is which of the application's windows this take is of, from
-        windowsOfSource(). Zero leaves it to be guessed, which is what it was before there was
-        anything to pass. */
+        `window` is the window this take is of, as chooseWindow() gave it. If it has closed, or is
+        hidden or cloaked, start fails before anything is opened. The title, address and
+        screenshot are that window's and never another's: with no window, or one that could not
+        be tagged, the take is its sound only. */
     juce::Result start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
-                       juce::uint64 windowHandle = 0);
+                       const ChosenWindow& window = {});
 
     /**
      * Records the whole playback endpoint instead of one application.
@@ -92,14 +93,14 @@ public:
         rather than throwing. Calls endCapture() first if that has not been done.
 
         With a `video`, the picture is moved to `<stem>.mp4` beside the wav and named in the
-        sidecar. If the take is not written, the video's temp file is deleted, so a caller
-        that hands one over never has to clean up after a failure. */
+        sidecar. The file belongs to this call from here on, and it is never deleted: if it
+        cannot be filed, the result's `looseVideo` says where it is. */
     Written stop(const CompanionVideo* video = nullptr);
 
-    /** The window whose title the next start() watches, so that stopPieces() can divide the take
-        where it changed, or null for a take that is not divided. It has to be the one start() is
-        given, tagged when it was picked. Recording everything reads no titles, on purpose. */
-    void setSplitWindow(std::shared_ptr<const WindowTag> picked) noexcept { splitWindow = std::move(picked); }
+    /** Whether the next start() watches the title of its window, so that stopPieces() can divide the
+        take where it changed. A window that could not be tagged is not watched. Recording everything
+        reads no titles, on purpose. */
+    void setSplitting(bool shouldSplit) noexcept { splitting = shouldSplit; }
 
     /** Looks at the title. Call it on the message thread, from a timer, while recording; it
         decides for itself how often to really look. */
@@ -118,7 +119,7 @@ public:
 
     /**
      * stop(), but one take for each thing the window showed, in order. With no title changes,
-     * or with no setSplitWindow(), that is the same one take stop() would have written.
+     * or without setSplitting(), that is the same one take stop() would have written.
      *
      * Every piece is filed on its own: one that cannot be written says so in its own result and
      * does not stop the others. Never empty. The picture is not divided yet, so there is no
@@ -228,12 +229,15 @@ private:
 
     //==========================================================================
     // Splitting on the title. Message thread only, except where it says otherwise.
-    std::shared_ptr<const WindowTag> splitWindow; // for the next take
-    std::shared_ptr<const WindowTag> watched;     // set only while a take is being watched
+    bool splitting = false;                   // for the next take
+    std::shared_ptr<const WindowTag> watched; // set only while a take is being watched
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
-    TitleMark opening;                            // what the first piece goes by
+    TitleMark opening;                        // what the first piece goes by
+
+    /** Makes `shown` what the take started with. */
+    void _openWith(const TitleMark& shown);
 
     /** What the application says it is playing. A take goes by the window's title until it says
         something, and never again after: a browser's title is the tab in front, and falling back to

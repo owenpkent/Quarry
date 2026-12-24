@@ -24,6 +24,23 @@
 
 namespace quarry::sampler::screenmath
 {
+/**
+ * Binds the picture to a picked window only while it is still the one picked: `stillPicked` is
+ * asked before `bind` and again after it, and false from either means the bound item, if any, must
+ * not be used. The window can change at any moment between start() and the worker binding it (it
+ * closes and its handle goes to another application, or it is hidden), and binding is what fixes
+ * which window is filmed.
+ */
+template <typename Check, typename Bind>
+bool bindWhilePicked(Check&& stillPicked, Bind&& bind)
+{
+    if (! stillPicked())
+        return false;
+
+    bind();
+    return stillPicked();
+}
+
 
 /** Frames per second of the picture. Fixed: a window that changes slowly gets its last frame
     repeated, so the file is constant frame rate and any editor takes it. */

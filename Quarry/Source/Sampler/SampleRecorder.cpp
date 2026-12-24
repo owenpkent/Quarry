@@ -46,10 +46,22 @@ void SampleRecorder::reset()
 }
 
 juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
-                                   juce::uint64 windowHandle)
+                                   const ChosenWindow& window)
 {
     if (recording.load())
         return juce::Result::fail("Already recording");
+
+    // Checked with Windows now, before anything is opened. Only a chosen window can fail here;
+    // a choice with no window (a session) is audio only and has nothing to check.
+    if (window.isSet())
+    {
+        switch (checkPickedWindow(window))
+        {
+            case PickedWindow::usable:     break;
+            case PickedWindow::notShowing: return juce::Result::fail("The window you picked is not showing. Record waits for it.");
+            case PickedWindow::gone:       return juce::Result::fail("The window you picked closed. Pick another.");
+        }
+    }
 
     reset();
     root = libraryRoot;
@@ -65,32 +77,32 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     // Asked once, at the start. The window may be showing something else by the time this
     // take ends, and what a sample records is what was playing.
     //
-    // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
-    // changed its mind would divide the take by something nobody was recording. A take that is to
-    // be divided never guesses, not for its first piece either.
+    // Only through the tag, whether the take is to be divided or not. Without one, nothing here
+    // knows which window is the one that was picked, and a guess would describe somebody else's.
     //
-    // Its address and picture are not read at all. They come from the page in front at that moment,
-    // and nothing Windows says shows that to be the page that was picked: two tabs can have the same
-    // title.
-    if (splitWindow != nullptr && splitWindow->window().isSet())
+    // Of a take that is to be divided, the address and picture are not read at all. They come from the
+    // page in front at that moment, and nothing Windows says shows that to be the page that was
+    // picked: two tabs can have the same title.
+    if (window.tag != nullptr)
     {
-        jassert(splitWindow->window().handle == windowHandle);
+        const auto& pinned = window.tag->window();
+        const auto title = titleOfPinned(pinned);
+        pending.source.windowTitle = title;
 
-        if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
+        if (! splitting)
         {
-            pending.source.windowTitle = opening.title = title;
+            auto reading = readPinned(pinned, [](const juce::String&) { return true; });
+            pending.source.url = reading.url;
+            sourceImage = reading.image;
+        }
+        else
+        {
+            // With no title yet as well: it can get one, or say what it is playing, at any moment.
+            opening.title = title;
             nowPlaying = std::make_unique<NowPlaying>(source.processName);
-            watched = splitWindow;
+            watched = window.tag;
             titleWatch.emplace(source.processName, opening);
         }
-    }
-    else
-    {
-        const auto identity = identifySource(source.processId, windowHandle);
-        pending.source.windowTitle = identity.windowTitle;
-        pending.source.url = identity.url;
-
-        sourceImage = captureWindowImage(source.processId, windowHandle);
     }
 
     usingEndpoint = false;
@@ -346,6 +358,13 @@ juce::String SampleRecorder::streamFailure() const
 }
 
 //==============================================================================
+void SampleRecorder::_openWith(const TitleMark& shown)
+{
+    opening = shown;
+    opening.atSeconds = 0.0;
+    titleWatch.emplace(pending.source.processName, opening);
+}
+
 void SampleRecorder::watchTitle()
 {
     if (! recording.load() || ! titleWatch || watched == nullptr)
@@ -375,12 +394,9 @@ void SampleRecorder::watchTitle()
         shown.title = {};
         shown.song = std::move(track);
 
-        // It takes a moment to hear this for the first time. Until then the take went by the window,
-        // which is not a change of anything.
-        if (! std::exchange(following, true) && marks.empty() && shown.atSeconds < 2.0)
+        if (namesOpening(opening, marks.empty(), ! std::exchange(following, true), shown, pending.source.processName))
         {
-            opening = { 0.0, {}, shown.song };
-            titleWatch.emplace(pending.source.processName, opening);
+            _openWith(shown);
             return;
         }
 
@@ -393,6 +409,11 @@ void SampleRecorder::watchTitle()
     else if (following)
     {
         // Paused, or between two songs.
+        return;
+    }
+    else if (namesOpening(opening, marks.empty(), false, shown, pending.source.processName))
+    {
+        _openWith(shown);
         return;
     }
 
@@ -417,25 +438,15 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
 {
     Written result;
 
-    // The picture's temp file belongs to this call from here on. Whatever way it returns, a
-    // file still sitting at the temp path was not filed, and is deleted rather than left in
-    // the library folder for someone to find. A successful move leaves nothing to delete.
-    struct TempVideoGuard
-    {
-        const CompanionVideo* video;
-        ~TempVideoGuard()
-        {
-            if (video != nullptr)
-                video->tempFile.deleteFile();
-        }
-    } tempVideoGuard { video };
-
     const auto rate = _finishCapture(result);
 
     if (rate > 0.0)
     {
         result = fileTake(audio, 0, audio.frames(), rate, pending, sourceImage, root, video);
     }
+
+    // However that went, and when there was no sound at all.
+    keepPicture(result, video, pending.capturedAt);
 
     reset();
     return result;

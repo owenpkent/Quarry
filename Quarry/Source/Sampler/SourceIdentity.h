@@ -4,6 +4,7 @@
 #include <juce_graphics/juce_graphics.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -19,25 +20,58 @@
 // one that describes itself not at all.
 //
 
+namespace quarry::sampler
+{
+
+/** What Windows says about a window handle right now. Plain data, so the rules below are testable
+    on every platform. */
+struct WindowState
+{
+    /** The handle is a window. */
+    bool exists = false;
+
+    /** The process that owns it. Zero when it does not exist. */
+    juce::uint32 ownerPid = 0;
+
+    /** IsWindowVisible: the visible style is set. */
+    bool visible = false;
+
+    /** DWM has cloaked it (a suspended app, another virtual desktop). It can still be "visible". */
+    bool cloaked = false;
+};
+
+/** The handle still names the window that was picked: it is a window, and its owner is the one it
+    had when picked. Windows reuses handles, so existing is not enough. */
+inline bool isSamePickedWindow(bool windowExists, juce::uint32 currentOwner, juce::uint32 pickedOwner)
+{
+    return windowExists && currentOwner != 0 && currentOwner == pickedOwner;
+}
+
+/** What a picked window is, as far as capturing it goes. Existence and eligibility are separate:
+    only `gone` ends the pick, `notShowing` keeps it until the window is back. */
+enum class PickedWindow
+{
+    usable,     // the window, owned by who it was, showing: it can be described and filmed
+    notShowing, // the same window, hidden or cloaked: keep the pick, refuse to start
+    gone        // destroyed, or the handle now belongs to another window: the pick is over
+};
+
+/** `tagLost` is that the window was tagged when it was picked and the tag is not there now. That
+    settles it whoever owns the handle: Windows gives handles out again within one process too. */
+inline PickedWindow judgePickedWindow(const WindowState& state, juce::uint32 pickedOwner, bool tagLost)
+{
+    if (tagLost || ! isSamePickedWindow(state.exists, state.ownerPid, pickedOwner))
+        return PickedWindow::gone;
+
+    return state.visible && ! state.cloaked ? PickedWindow::usable : PickedWindow::notShowing;
+}
+
+} // namespace quarry::sampler
+
 #if JUCE_WINDOWS
 
 namespace quarry::sampler
 {
-
-struct SourceIdentity
-{
-    /** The frontmost visible top-level window belonging to the process, or to whichever
-        ancestor of it has one. Empty if nothing owns a window. */
-    juce::String windowTitle;
-
-    /** True when that process owned more than one window it could have been, so the title is
-        one of several. A browser with two windows open is one process, and nothing about the
-        pid says which of them made the sound. */
-    bool windowTitleIsAmbiguous = false;
-
-    /** The address bar, for a browser that will say. Empty for everything else. */
-    juce::String url;
-};
 
 /** One window an application is showing, as offered to whoever is picking a source. */
 struct SourceWindow
@@ -51,12 +85,14 @@ struct SourceWindow
 /**
  * Every visible top-level window behind a pid, frontmost first.
  *
- * The same walk up the process tree that identifySource does, but returning all of what it
- * finds rather than one of it. Two browser windows are two entries here and one process
- * underneath, which is the whole reason this exists: the pid cannot say which of them is
- * making the sound, so the choice belongs to the person who can see them.
+ * The pid that owns a render session is not always the pid with the window: a browser renders
+ * audio from a child that has none, so this walks up the process tree until a window turns up. Two
+ * browser windows are two entries here and one process underneath, which is the whole reason this
+ * exists: the pid cannot say which of them is making the sound, so the choice belongs to the person
+ * who can see them.
  *
- * Empty when nothing in that line owns a window.
+ * Empty when nothing in that line owns a window. A cloaked window is not listed, as in
+ * desktopWindows(): it is not on any screen.
  */
 std::vector<SourceWindow> windowsOfSource(juce::uint32 processId);
 
@@ -101,41 +137,19 @@ std::vector<DesktopWindow> desktopWindows();
  */
 juce::String executablePathOf(juce::uint32 processId);
 
-/**
- * Title and, where there is one, the URL.
- *
- * The pid that owns a render session is not always the pid with the window: a browser
- * renders audio from a child that has none, so this walks up the process tree until a
- * window turns up, which is exactly the case the sampler exists to serve.
- *
- * `windowHandle` names which of the application's windows the take is of, as chosen from
- * windowsOfSource(). Pass 0 to let this pick, which is only ever a guess when the application
- * is showing more than one; `windowTitleIsAmbiguous` says when it was.
- *
- * Reading the URL uses UI Automation, and Chrome turns on renderer accessibility when a UIA
- * client appears. That is a real cost paid by the browser, not by us, and it is the reason
- * this is a deliberate call at the start of a take rather than something polled.
- */
-SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle = 0);
+WindowState windowState(juce::uint64 windowHandle);
 
-/**
- * A picture of the source's window, downscaled, or a null image.
- *
- * Taken when recording starts and written when it stops, because by then the window may
- * show something else entirely and the sample is a record of what was playing, not of what
- * happened to be on screen afterwards.
- */
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle = 0);
+/** The window exists and is owned by `ownerPid`, shown or not. Enough to say a click names a real
+    window; not enough to describe or film it, which takes a ChosenWindow. */
+bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid);
 
 //==============================================================================
 /**
  * One window, held on to by who it is as well as by its handle.
  *
- * Everything above falls back to guessing another of the application's windows when the one
- * asked about has closed. That is right when a take starts and somebody has just clicked.
- * During a recording it is not: the window may be long gone, and what the guess lands on is
- * something nobody chose, whose title would end up in the recording. What takes one of these
- * never guesses. If the window has closed, the answer is nothing.
+ * What takes one of these never looks for another. If the window has closed, the answer is
+ * nothing: anything else is a window nobody chose, whose title, address and picture would end up in
+ * the recording.
  *
  * Windows gives a closed window's handle out again, and it can go to another window of the same
  * process, title and all. So the window carries a tag, put there by a WindowTag. Windows takes that
@@ -155,11 +169,11 @@ struct PinnedWindow
  * Puts a tag on a window, so that it can be told from any other for as long as this lives.
  *
  * Make it when the window is picked, and keep it until another is. It is put on once and never
- * again: made later, or made afresh, it could go on whatever window has the handle by then. Whoever
- * makes it from a list should ask titleOfPinned() whether it is still the window the list showed.
+ * again: made later, or made afresh, it could go on whatever window has the handle by then. To make
+ * one from a list, use chooseWindow().
  *
  * window() is not set if there is no such window, or if it will not take a tag, as with an
- * application running as administrator. Such a window's recording cannot be divided.
+ * application running as administrator.
  *
  * The tag is a number under a name no other program looks for. If this process dies it stays, and
  * goes with the window.
@@ -183,6 +197,62 @@ bool isStillOpen(const PinnedWindow& window);
 
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
 juce::String titleOfPinned(const PinnedWindow& window);
+
+//==============================================================================
+/**
+ * The window somebody picked, as the page, the recorder and the video all have it.
+ *
+ * A take's title, address, screenshot and video, and the titles it is divided by, come from the
+ * window through `tag` and in no other way. Without a tag there is no telling this window from
+ * the next one with its handle, so the take is its sound and nothing else. Nothing looks for a
+ * window of its own accord.
+ */
+struct ChosenWindow
+{
+    juce::uint64 handle = 0;     // 0 when what was picked has no window
+    juce::uint32 ownerPid = 0;   // the process that owned it when it was picked
+    std::shared_ptr<const WindowTag> tag;
+
+    /** Why there is no tag, to be read out: "sound only: " and this. Empty when there is one. */
+    juce::String soundOnly;
+
+    bool isSet() const noexcept { return handle != 0; }
+};
+
+/**
+ * Takes hold of a window at the moment it is picked. `isTheOne` is given the title it has now, and
+ * says whether that is what the list showed: a list is a little behind, and if the two differ there
+ * is no knowing that this is the window that was clicked, so it gets no tag.
+ */
+ChosenWindow chooseWindow(juce::uint64 windowHandle, juce::uint32 ownerPid,
+                          const std::function<bool(const juce::String&)>& isTheOne);
+
+/** judgePickedWindow() of the window as it is now. */
+PickedWindow checkPickedWindow(const ChosenWindow& window);
+
+/** It can be described and filmed: it is certainly the window that was picked, and it is showing. */
+bool canBeShown(const ChosenWindow& window);
+
+/** What a window is showing, for one piece of a recording. */
+struct PinnedReading
+{
+    juce::String url;
+    juce::Image image;
+};
+
+/**
+ * The address and picture of a window, if `stillShowing(title)` agrees both before and after
+ * they were read, and nothing otherwise: a title that moved on in between means there is no
+ * telling which of the two the reading is of.
+ *
+ * The address comes from UI Automation, and Chrome turns on renderer accessibility when a client of
+ * that appears. The browser pays for it, so this is asked when a take starts and not polled.
+ *
+ * May take a while, since it waits on the other application, and there is no limit to that: a
+ * window can answer that it is there and then hang. Call it on a thread that has COM and that
+ * nobody waits for. A window that is not responding is skipped.
+ */
+PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
 
 /** Keeps this code loaded until the process ends, for a thread that has to be left behind in it. */
 void keepThisModuleLoaded();

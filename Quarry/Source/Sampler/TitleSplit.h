@@ -312,15 +312,20 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
 }
 
 /**
- * Whether the window somebody picked has gone by the time they press Record.
+ * Whether `now` says what the take started with, and is not a change.
  *
- * `rowHandle` is of the row the page would record now, which once a window has closed is another of
- * the same application's. A handle that is still listed can be a new window's, and then only the tag
- * tells: `tagged` is whether the window took one, `tagThere` whether it has it now.
+ *  - The window had no title when Record was pressed. The first thing it is seen to show, or to play,
+ *    is what the sound until then goes by, however long that took.
+ *  - The application is heard of for the first time (`firstSong`) in the first two seconds. It takes a
+ *    moment to be told what is playing, and until then the take went by the window.
  */
-inline bool pickHasGone(juce::uint64 pickedHandle, juce::uint64 rowHandle, bool tagged, bool tagThere)
+inline bool namesOpening(const TitleMark& opening, bool noMarksYet, bool firstSong, const TitleMark& now,
+                         const juce::String& sourceName)
 {
-    return pickedHandle != 0 && (rowHandle != pickedHandle || (tagged && ! tagThere));
+    if (! noMarksYet || identityOf(now, sourceName).isEmpty())
+        return false;
+
+    return identityOf(opening, sourceName).isEmpty() || (firstSong && now.atSeconds < 2.0);
 }
 
 /** What is known about a take that is about to start, for whyOneTake(). */

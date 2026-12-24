@@ -341,6 +341,21 @@ inline bool title_split_test()
         check(! watch.see("", 20.0), "nothing said is not a change after a song either");
     }
 
+    {
+        // What the take started with, when that is only known after it started.
+        const auto title = [](double at, const char* text) { return TitleMark { at, text, {} }; };
+        const TitleMark song { 1.0, {}, PlayingTrack { "First Song", "North", {} } };
+        const TitleMark lateSong { 40.0, {}, PlayingTrack { "First Song", "North", {} } };
+
+        check(namesOpening(title(0.0, ""), true, false, title(0.3, "First"), "a.exe"), "a blank title that is filled in is no change");
+        check(namesOpening(title(0.0, ""), true, true, lateSong, "a.exe"), "nor is the first song under a blank one, however late");
+        check(! namesOpening(title(0.0, ""), true, false, title(0.3, ""), "a.exe"), "still blank says nothing");
+        check(namesOpening(title(0.0, "Page"), true, true, song, "a.exe"), "the first song, told at once, names the start");
+        check(! namesOpening(title(0.0, "Page"), true, true, lateSong, "a.exe"), "told late, it is a change");
+        check(! namesOpening(title(0.0, "Page"), true, false, title(0.3, "Other"), "a.exe"), "and so is another title");
+        check(! namesOpening(title(0.0, ""), false, false, title(9.0, "Other"), "a.exe"), "nothing is renamed once it has changed");
+    }
+
     //==========================================================================
     // What becomes a file.
     checkPlan(planned(makeTake({ { 20, 0.5f } }), {}, "a"), "a 0-20", "no change is one piece");
@@ -485,13 +500,6 @@ inline bool title_split_test()
         without.tagged = false;
         check(whyOneTake(without).contains("followed"), "nor a window that took no tag");
 
-        check(! pickHasGone(10, 10, true, true), "the picked window is still there");
-        check(! pickHasGone(10, 10, false, false), "and is not given up for taking no tag");
-        check(pickHasGone(10, 11, true, false) && pickHasGone(10, 11, false, false) && pickHasGone(10, 0, true, false),
-              "another window of the same application is not the one that was picked");
-        check(pickHasGone(10, 10, true, false), "nor is a new window with its handle");
-        check(! pickHasGone(0, 0, false, false), "a source that never had a window has lost none");
-
         check(splitProgress(true, true, 1) == ", song 2 (now playing)", "the status line counts songs");
         check(splitProgress(true, false, 0) == ", title 1 (window title)", "or titles");
         check(splitProgress(false, true, 1).contains("closed") && ! splitProgress(false, true, 1).contains("now playing"),
@@ -572,6 +580,101 @@ inline bool title_split_test()
 
         const auto again = fileTake(audio, from, audio.frames(), rate, about, {}, root);
         check(again.ok && again.audioFile != filed.audioFile, "the same name twice does not overwrite");
+    }
+
+    // A finished picture outlives whatever goes wrong with the take it belongs to.
+    {
+        const auto audio = makeTake({ { 2, 0.5f } });
+        const auto captures = root.getChildFile("pictures");
+        captures.createDirectory();
+
+        const auto finished = [&](const juce::String& content)
+        {
+            CompanionVideo video;
+            video.tempFile = captures.getChildFile(".quarry-picture-test.mp4.part");
+            video.tempFile.replaceWithText(content);
+            return video;
+        };
+        const auto stop = [&](const CompanionVideo& video)
+        {
+            const auto about = describe("Film");
+            auto take = fileTake(audio, 0, audio.frames(), rate, about, {}, captures, &video);
+            keepPicture(take, &video, about.capturedAt);
+            return take;
+        };
+
+        const auto first = finished("first");
+        const auto good = stop(first);
+        check(good.ok && good.videoFile.loadFileAsString() == "first" && good.looseVideo == juce::File() && ! first.tempFile.exists(),
+              "a picture is filed beside its sound, and nothing is left over");
+        check(filedStatus(good).startsWith("Kept 2.00 s  ->  Film"), "and the status line says what was kept");
+
+        // The wav is deleted and its picture is not: the next take gets the name.
+        good.audioFile.deleteFile();
+        const auto second = stop(finished("second"));
+        check(second.ok && good.videoFile.loadFileAsString() == "first" && second.looseVideo.loadFileAsString() == "second",
+              "a take does not replace another's picture, and keeps its own");
+        check(filedStatus(second).contains(second.looseVideo.getFileName()), "and says where it is");
+
+        // Nothing of the sound can be written.
+        const auto month = captures.getChildFile(dateFolder(describe("Film").capturedAt));
+        check(month.deleteRecursively() && month.replaceWithText("not a folder"), "the month's folder cannot be made");
+        const auto third = stop(finished("third"));
+        check(! third.ok && third.looseVideo.loadFileAsString() == "third" && third.looseVideo != second.looseVideo
+                  && third.looseVideo.hasFileExtension("mp4") && second.looseVideo.loadFileAsString() == "second",
+              "a take that cannot be written leaves its picture, under a name of its own");
+        check(filedStatus(third).startsWith("Could not ") && filedStatus(third).contains(third.looseVideo.getFileName()),
+              "and the status line says both");
+
+        // Nothing was heard, so fileTake() was never asked.
+        FiledTake silent;
+        silent.message = "Nothing was captured.";
+        const auto fourth = finished("fourth");
+        keepPicture(silent, &fourth, juce::Time(2026, 11, 23, 12, 30, 15));
+        check(silent.looseVideo.loadFileAsString() == "fourth", "so does a recording with no sound at all");
+
+       #if JUCE_WINDOWS
+        // Another program has it open, and it cannot even be renamed. JUCE's own output stream lets
+        // others read and nothing else.
+        const auto held = finished("fifth");
+        {
+            juce::FileOutputStream holder(held.tempFile);
+            FiledTake stuck;
+            keepPicture(stuck, &held, juce::Time(2026, 11, 23, 12, 30, 15));
+            check(stuck.looseVideo == held.tempFile, "one that cannot be renamed is reported where it is");
+        }
+        check(held.tempFile.loadFileAsString() == "fifth", "and is still there");
+       #endif
+
+        FiledTake none;
+        keepPicture(none, nullptr, juce::Time());
+        check(none.looseVideo == juce::File(), "a take without a picture has none to keep");
+    }
+
+    // What the status line says of a recording that ended by itself.
+    {
+        FiledTake whole;
+        whole.ok = true;
+        whole.message = "Kept 10.00 s";
+        whole.audioFile = root.getChildFile("a.wav");
+        check(filedStatus(whole, {}, "The time limit was reached.") == "The time limit was reached. Kept 10.00 s  ->  a.wav",
+              "all saved: why it stopped, then what was kept");
+        check(filedStatus(whole, "the window closed", {}).endsWith("(no picture: the window closed)"), "a missing picture is said");
+
+        auto partial = whole;
+        partial.ok = false;
+        partial.message = "Only the first 4.1 s of 10.0 s could be saved, in a.wav. The disk may be full.";
+        check(filedStatus(partial) == partial.message, "a partial save says so when Stop was pressed");
+        check(filedStatus(partial, {}, "The time limit was reached.") == partial.message + " The time limit was reached.",
+              "and when the recording ended by itself, before why");
+
+        check(filedStatus(std::vector<FiledTake> { whole }, "The time limit was reached.") == filedStatus(whole, {}, "The time limit was reached."),
+              "a divided take of one piece reads like any other");
+        check(filedStatus(std::vector<FiledTake> { whole, whole, whole }, "The time limit was reached.") == "The time limit was reached. Kept 3 takes",
+              "one of several is counted");
+        const auto some = filedStatus(std::vector<FiledTake> { whole, partial }, "The time limit was reached.");
+        check(some.startsWith("Only the first 4.1 s") && some.contains("1 of 2 takes kept") && some.endsWith("The time limit was reached."),
+              "and a piece that was not saved is said first, whatever ended it");
     }
 
     // A quiet track between loud ones, one long enough for a file of its own and one that is not, and

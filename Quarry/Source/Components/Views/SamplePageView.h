@@ -13,9 +13,15 @@
 #include "SampleLibraryView.h"
 #include "UIDefines.h"
 #include "QuarryLookAndFeel.h"
+#include "SourceOrder.h"
+#include "PickChooser.h"
 
 #if JUCE_WINDOWS
 
+#include "Sampler/SourceIdentity.h"
+
+#include <functional>
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -24,8 +30,8 @@ namespace quarry::sampler
 {
 class SampleRecorder;
 class ScreenRecorder;
-class WindowTag;
 }
+
 
 /**
  * Quarry's second page.
@@ -109,12 +115,22 @@ public:
 
 private:
     /** One thing you can record: an application, or one window of an application showing
-        several. Two browser windows are two rows and one process. */
+        several. Two browser windows are two rows and one process. What a row is, and what keeps
+        it in place from one refresh to the next, is described in SourceOrder.h. */
     struct SourceRow
     {
+        /** The process Record captures: the audio session's pid, or for a window with no session
+            its owner. */
         uint32 processId = 0;
+
+        /** Describes `processId`. */
         String name;
+
+        /** The session's volume (the lowest, if one process reports the window twice), which is
+            what is baked into the take. */
         float volume = 1.0f;
+
+        /** The loudest of the row's sessions. */
         float peak = 0.0f;
         bool isPlaying = false;
 
@@ -135,22 +151,92 @@ private:
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
+
+        /** True when another row records a different process into this same window, so the
+            title is not enough and the process has to be named too (SourceOrder::sharesWindow). */
+        bool sharesWindow = false;
+
+        /** True when another row of a different process would read the same, so the process id has
+            to be said (SourceOrder::needsProcessId). */
+        bool saysProcessId = false;
+
+        /** The process that owns the window, and its name; for a session with no window, the
+            session's own. Rows are grouped, ranked and banded by this. Together with the window and
+            `processId` it is the row's identity (SourceOrder::Key). */
+        uint32 ownerPid = 0;
+        String ownerName;
+
+        /** A stand-in for a row that closed while the pointer was on the list. It keeps the
+            slot, so the rows below it do not move, and it is drawn dimmed and cannot be picked.
+            It has no level and no session. */
+        bool gone = false;
     };
 
     void _refreshSources();
 
-    /** Fills mSources from mAllSources, keeping what the filter box matches. Split from the
-        enumeration so typing in the box costs a string compare rather than a round of COM. */
-    void _applySourceFilter();
+    /** Works out which rows of mSources are showing. Split from the enumeration so typing in the
+        box costs a string compare rather than a round of COM.
 
-    void _toggleRecording();
+        Not held, that is the rows the filter box matches. Held, which is the pointer on the
+        list, it is the rows it showed before, in their places, with the filter ignored: a row
+        that closed stays as a dimmed placeholder, and a row with no place waits for the pointer
+        to leave. See SourceOrder::shown. */
+    void _applySourceFilter(bool hold);
+
+    /** `stoppedBecause` is why a recording ends by itself, and empty when somebody pressed Stop. */
+    void _toggleRecording(const String& stoppedBecause = {});
 
     void _fixSelectedVolume();
 
     void _chooseFolder();
 
-    /** The row currently selected, or nothing if the app it named has gone away. */
+    /** The row currently selected, or nothing if the window it named has gone. Never a
+        placeholder, and never another window of the same application. */
     const SourceRow* _selectedSource() const;
+
+    /** What tells the row from another in writing. */
+    static SourceOrder::Name _nameOf(const SourceRow& inRow);
+
+    static SourceOrder::Key _keyOf(const SourceRow& inRow);
+
+    /** What a row is called wherever it is named on its own: the row, the status line, the
+        panel. The window title for one of several windows; the process before it as well when
+        another process records into the same window; otherwise the application. */
+    static String _titleOf(const SourceRow& inRow);
+
+    /** This row is the chosen one: the same key, which is the same window under the same owner
+        recorded from the same process. */
+    bool _isSelected(const SourceRow& inRow) const;
+
+    /** What clicking this row, or its item in the dropdown, picks. */
+    static SourceOrder::SourcePick _pickOf(const SourceRow& inRow);
+
+    /** Makes this the choice, takes hold of its window (mChosen) and takes down the notice that the
+        last one closed. False, with the choice left as it was, if its window has closed. */
+    bool _pick(const SourceOrder::SourcePick& inPick);
+
+    /** Lets go of the choice and of its window. */
+    void _unpick();
+
+    /** " Sound only: why." for a chosen window that could not be tagged, else empty. */
+    String _soundOnlyNote() const;
+
+    /** Clears a status line about the pick that is no longer so: that it closed, once another is
+        picked, or that it is not showing, once it is. Any other message is left alone. */
+    void _clearNotice(const String& inNotice);
+
+    /** A window or session was picked and no row has it any more. */
+    bool _selectionLost() const;
+
+    /** What to say when the pick has no row: depends on whether it is a window or a session. */
+    String _lostPickText() const;
+
+    /** Drops a window pick whose window has closed, whoever has its handle now (asked of
+        Windows), and says so once. A window that still exists but has no row (hidden, minimised
+        to the tray, another virtual desktop) keeps its pick. */
+    void _dropPickIfWindowGone();
+
+    void _syncChooserSelection();
 
     /** The row at a list position, counting from zero past the "everything" row. */
     const SourceRow& _shownSource(int inListRow) const;
@@ -194,16 +280,9 @@ private:
     bool mTakeHasPicture = false;
     File mPictureTempFile;
 
-    /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
+    /** What to add to the status line of a take that has no picture, or no longer: that it stopped
+        midway, or that the window could not be held on to. Empty otherwise. */
     String mPictureStoppedNote;
-
-    /** Holds on to the window that was picked, for a take that is to be divided. Made when the row
-        is picked, whether the switch is on or not, and never later: by then its handle may be another
-        window's. Null when there is none, or it could not be tagged. */
-    std::shared_ptr<const quarry::sampler::WindowTag> mPickedWindow;
-
-    /** Makes mPickedWindow for the row that is selected now, or lets go of it. */
-    void _tagPickedWindow();
 
     /** True while the current take is divided at each change of title. */
     bool mSplitting = false;
@@ -212,7 +291,7 @@ private:
     String mOneTakeNote;
 
     /** _finishTake() for a take that is divided: files every piece. */
-    String _finishPieces(bool& outWritten);
+    String _finishPieces(bool& outWritten, const String& stoppedBecause);
 
     /** Ends a take's picture without keeping it. Safe when there is none. */
     void _discardPicture();
@@ -220,11 +299,18 @@ private:
     /** Ends the running take and keeps it, picture included: the picture is finished first,
         then the recorder files both. Returns the line for the status text, and whether the
         take was written. The record button and the page's destructor both end a take here. */
-    String _finishTake(bool& outWritten);
+    String _finishTake(bool& outWritten, const String& stoppedBecause = {});
 
     /** Rebuilds the dropdown from mSources. Only when the list changes shape: doing it every
         refresh would shut a menu under the pointer four times a second. */
     void _rebuildChooser();
+
+    /** A dropdown menu's result, already resolved from the items it was built with. */
+    void _chooserChoice(const SourceOrder::MenuChoice& inChoice);
+
+    /** A pick of a row still names something that can be picked: a window that exists under its
+        owner (asked of Windows, not of the list), or a session some row still has. */
+    bool _pickIsLive(const SourceOrder::SourcePick& inPick) const;
 
     std::unique_ptr<ListBox> mSourceList;
 
@@ -234,7 +320,11 @@ private:
 
     /** The same choice as the list, for the narrow window, where a list of one visible row
         and a great deal of nothing was most of what the window was. */
-    std::unique_ptr<ComboBox> mSourceChooser;
+    std::unique_ptr<PickChooser> mSourceChooser;
+
+    /** The list changed while the menu was open, so its items were left alone. Rebuilt when the
+        menu's result has been consumed, or at the first refresh after. */
+    bool mChooserStale = false;
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
@@ -335,23 +425,41 @@ private:
     std::unique_ptr<ThreadPool> mScanPool;
     std::atomic<bool> mScanRunning { false };
 
-    /** Every window and session the last enumeration found, before the filter box. The rows
-        live here and nowhere else, so the meter ballistics have one place to write to. */
+    /** Every window and session the last enumeration found, before the filter box, in rank
+        order, followed by a placeholder for each slot whose row closed while the pointer was on
+        the list. The rows live here and nowhere else, so the meter ballistics have one place to
+        write to. Anything that wants real sources skips `gone` rows. */
     std::vector<SourceRow> mSources;
 
     /** Indices into mSources, in list order: what the filter box left showing. Indices rather
         than copies, because the level on a copy would stop moving the moment it was taken. */
     std::vector<size_t> mShownSources;
 
-    /** The same rows named by what they are rather than by where they sit, so a refresh can
-        tell a list that changed from one that only moved. An index cannot: it outlives the
-        vector it points into. */
-    std::vector<std::pair<uint32, uint64>> mShownIdentities;
+    /** The same rows named by what they are rather than by where they sit (SourceOrder::key), so
+        a refresh can tell a list that changed from one that only moved. An index cannot: it
+        outlives the vector it points into. While the pointer is on the list this is the list of
+        slots, and it does not change. */
+    std::vector<SourceOrder::Key> mShownIdentities;
 
-    // A pid alone no longer names a row: one application can be several of them. The window
-    // is what separates two rows that share a process.
-    uint32 mSelectedPid = 0xfffffffeu; // nothingPid; zero is a real pid and cannot mean "none"
-    uint64 mSelectedWindow = 0;
+    /** A copy of the row at each slot of mShownSources, parallel to mShownIdentities, as of the
+        last refresh: what a slot is drawn as if its row closes while the pointer is on the list.
+        One per slot, replaced each refresh, so it cannot grow. */
+    std::vector<SourceRow> mShownRows;
+
+    /** What the person picked: one value (a row's key, everything, or nothing), made only by a
+        click, matched against the live rows every time it is read. The owner is in the key: a
+        window handle can be reused by another application, so the handle alone does not name the
+        window that was picked. See SourceOrder::SourcePick. */
+    SourceOrder::SourcePick mPick;
+
+    /** The window of mPick, tagged as it was picked. Everything that describes or films a window is
+        given this and nothing else. Changed only together with mPick. */
+    quarry::sampler::ChosenWindow mChosen;
+
+    /** Each application's sound history, by owner pid, carried across refreshes and dropped when
+        the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
+        disappears for a refresh does not make its application silent. */
+    std::map<uint32, SourceOrder::Hearing> mApplicationHearing;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     Rectangle<int> mHeaderBounds;
@@ -381,6 +489,11 @@ private:
     // timer and the meter is what paid for it. Sixteen ticks lands on the 250 ms this was. If
     // the enumeration ever shows up in a profile, the fix is a cached enumerator in the kit.
     static constexpr int ticksPerSourceRefresh = 16;
+
+    // How long an application counts as audible once it goes quiet, for the list order. Long
+    // enough that the gaps in music do not move its rows; short enough that something that has
+    // stopped gives up the top of the list soon after.
+    static constexpr uint32 audibleHoldMs = 3000;
 
     // Meter ballistics, as time constants rather than per-tick factors, so a late frame moves
     // the bar exactly as far as the two early frames it replaced. Rise almost at once, because

@@ -234,8 +234,21 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     {
         const auto videoFile = folder.getChildFile(stem + ".mp4");
 
-        if (video->tempFile.moveFileTo(videoFile)
-            || (video->tempFile.copyFileTo(videoFile) && video->tempFile.deleteFile()))
+        // Another take's picture can have the name, if its wav is gone. Moving would replace it.
+        auto filed = ! videoFile.exists() && video->tempFile.moveFileTo(videoFile);
+
+        if (! filed && ! videoFile.exists())
+        {
+            // The original goes only once there is another one, whole.
+            filed = video->tempFile.copyFileTo(videoFile) && videoFile.getSize() == video->tempFile.getSize();
+
+            if (filed)
+                video->tempFile.deleteFile();
+            else
+                videoFile.deleteFile();
+        }
+
+        if (filed)
         {
             metadata.video.file = videoFile.getFileName();
             metadata.video.width = video->width;
@@ -273,6 +286,61 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     }
 
     return result;
+}
+
+void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time recordedAt)
+{
+    if (video == nullptr || take.videoFile != juce::File() || ! video->tempFile.existsAsFile())
+        return;
+
+    const auto found = video->tempFile.getParentDirectory()
+                           .getNonexistentChildFile("Recovered picture " + recordedAt.formatted("%Y-%m-%d %H%M%S"), ".mp4");
+
+    take.looseVideo = video->tempFile.moveFileTo(found) ? found : video->tempFile;
+}
+
+/** `saved` and why the recording ended, if it ended by itself, the one that matters more first. */
+static juce::String withReason(const juce::String& saved, bool allSaved, const juce::String& stoppedBecause)
+{
+    if (stoppedBecause.isEmpty())
+        return saved;
+
+    return allSaved ? stoppedBecause.trimCharactersAtEnd(".") + ". " + saved
+                    : saved.trimCharactersAtEnd(".") + ". " + stoppedBecause;
+}
+
+juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem, const juce::String& stoppedBecause)
+{
+    auto saved = take.ok ? take.message + "  ->  " + take.audioFile.getFileName() : take.message;
+
+    if (take.looseVideo != juce::File())
+        saved << " (the picture is safe, in " << take.looseVideo.getFileName() << ")";
+    else if (take.ok && pictureProblem.isNotEmpty())
+        saved << " (no picture: " << pictureProblem << ")";
+
+    return withReason(saved, take.ok && take.looseVideo == juce::File() && pictureProblem.isEmpty(), stoppedBecause);
+}
+
+juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::String& stoppedBecause)
+{
+    if (pieces.size() == 1)
+        return filedStatus(pieces.front(), {}, stoppedBecause);
+
+    juce::String problem;
+    int kept = 0;
+
+    for (const auto& piece : pieces)
+    {
+        if (piece.ok)
+            ++kept;
+        else if (problem.isEmpty())
+            problem = piece.message;
+    }
+
+    const auto saved = problem.isEmpty() ? "Kept " + juce::String(kept) + " takes"
+                                         : problem + " (" + juce::String(kept) + " of " + juce::String((int) pieces.size()) + " takes kept)";
+
+    return withReason(saved, problem.isEmpty(), stoppedBecause);
 }
 
 } // namespace quarry::sampler

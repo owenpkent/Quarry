@@ -4,6 +4,8 @@
 #include "TakeAudio.h"
 
 #include <juce_core/juce_core.h>
+
+#include <vector>
 #include <juce_graphics/juce_graphics.h>
 
 #include <memory>
@@ -26,7 +28,8 @@ struct FiledTake
     juce::String message;
     juce::File audioFile;   // set when any of the sound was saved, even if ok is false
     juce::File sidecarFile;
-    juce::File videoFile;   // invalid unless a picture was recorded and kept
+    juce::File videoFile;   // invalid unless a picture was recorded and filed beside the sound
+    juce::File looseVideo;  // where a picture is that could not be: see keepPicture()
     SampleMetadata metadata;
 };
 
@@ -40,6 +43,33 @@ struct CompanionVideo
     double fps = 0.0;
     double durationSec = 0.0;
 };
+
+/**
+ * Holds on to a finished picture that was not filed with its take, and says where in `looseVideo`.
+ *
+ * A finished recording is never deleted because something else went wrong. It may be the only thing
+ * left of what was recorded, sound and all. So whoever has a finished picture calls this after
+ * fileTake(), however that went, or without it when there was no sound to file, and nobody else
+ * touches the file. It gets a name a person can find, in the folder it is already in. If even that
+ * fails it stays under the name it has.
+ *
+ * Does nothing when the picture was filed, or there is none.
+ */
+void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time recordedAt);
+
+/**
+ * What the status line says once a take has been filed. `stoppedBecause` is empty when somebody
+ * pressed Stop, and otherwise why the recording ended by itself.
+ *
+ * There is room for two lines, so whatever was not saved comes first, and the reason for stopping
+ * after it.
+ */
+juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem = {},
+                         const juce::String& stoppedBecause = {});
+
+/** The same of a take that was divided: how many pieces were kept, or what became of one that was
+    not. */
+juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::String& stoppedBecause = {});
 
 /** What a stream took of a wav. */
 struct WavWritten
@@ -83,8 +113,8 @@ TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
  * that are there.
  *
  * `metadata` arrives with who and when filled in and everything about the sound still to do.
- * `video`, if there is one, is moved to `<stem>.mp4`; its temp file is left alone when the take
- * is not written.
+ * `video`, if there is one, is moved to `<stem>.mp4`. When it is not, its temp file is left alone:
+ * see keepPicture().
  *
  * Reads the sound in place. Nothing here copies the range, however long it is.
  */

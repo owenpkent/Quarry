@@ -29,6 +29,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "Sampler/ScreenMath.h" // before Windows, whose min and max it cannot live with
 #include "Sampler/SampleLibrary.h"
 #include "Sampler/SampleRecorder.h"
 #include "smoke_player.h"
@@ -249,9 +250,10 @@ juce::MemoryBlock quietSong()
 int splitItself(const juce::File& root)
 {
     // Where nobody will see it, and never active. It is a shown window all the same, so that there
-    // is a picture to take of it, and it can be seen that none was. The recorder is handed its
-    // handle, as the page hands over the one picked.
-    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song", WS_POPUP,
+    // is a picture to take of it, and it can be seen that none was. The recorder is handed it as the
+    // page hands over the one picked. Its title is blank as the recording starts, as it can be while
+    // something loads.
+    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
                                    -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
     const auto song = quietSong();
@@ -260,10 +262,15 @@ int splitItself(const juce::File& root)
     self.processId = GetCurrentProcessId();
     self.processName = "SamplerSmoke.exe";
 
-    SampleRecorder recorder;
-    recorder.setSplitWindow(std::make_shared<WindowTag>((juce::uint64) (juce::pointer_sized_uint) window));
+    using namespace quarry::sampler;
+    const auto anything = [](const juce::String&) { return true; };
+    const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
+    auto picked = chooseWindow(handle, self.processId, anything);
 
-    if (const auto started = recorder.start(self, root, (juce::uint64) (juce::pointer_sized_uint) window); started.failed())
+    SampleRecorder recorder;
+    recorder.setSplitting(true);
+
+    if (const auto started = recorder.start(self, root, picked); started.failed())
     {
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
@@ -273,7 +280,7 @@ int splitItself(const juce::File& root)
 
     // The title is a little late for the first change, and flickers, as real ones do.
     const std::vector<std::pair<double, const wchar_t*>> script {
-        { 3.0, L"(4) First Song" }, { 5.0, L"Loading" }, { 5.8, L"(4) First Song" }, { 7.9, L"Second Song" }, { 14.2, L"Paused" }
+        { 0.6, L"(3) First Song" }, { 3.0, L"(4) First Song" }, { 5.0, L"Loading" }, { 5.8, L"(4) First Song" }, { 7.9, L"Second Song" }, { 14.2, L"Paused" }
     };
     size_t next = 0;
 
@@ -298,21 +305,23 @@ int splitItself(const juce::File& root)
     PlaySoundW(nullptr, nullptr, 0);
 
     // A window that has closed is described as nothing, even with another of the same
-    // application's still open for a guess to land on, which is what the rest of the recorder
-    // would do. So is one whose tag has been taken off.
-    using namespace quarry::sampler;
-    const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
+    // application's still open. So is one whose title has moved on, and one whose tag has been taken
+    // off.
     auto tag = std::make_unique<WindowTag>(handle);
     const auto pinned = tag->window();
     auto* other = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Private", WS_POPUP, -30000, -30000,
                                   320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(other, SW_SHOWNOACTIVATE);
 
-    const auto readable = titleOfPinned(pinned) == "Paused" && captureWindowImage(GetCurrentProcessId(), handle).isValid();
-    const auto nothingFrom = [&](const PinnedWindow& p) { return ! isStillOpen(p) && titleOfPinned(p).isEmpty(); };
+    const auto readable = readPinned(pinned, anything).image.isValid();
+    const auto movedOn = readPinned(pinned, [](const juce::String& title) { return title == "Second Song"; }).image.isValid();
+    const auto nothingFrom = [&](const PinnedWindow& p)
+    {
+        return ! isStillOpen(p) && titleOfPinned(p).isEmpty() && ! readPinned(p, anything).image.isValid();
+    };
 
-    // The recorder's own tag went when it was let go, and two at once do not disturb each other.
-    recorder.setSplitWindow(nullptr);
+    // The pick's own tag goes when it is let go, and two at once do not disturb each other.
+    picked = {};
     const auto properties = [](HWND w)
     {
         int count = 0;
@@ -340,17 +349,34 @@ int splitItself(const juce::File& root)
 
     std::printf("tags come off, and leave no names behind: %s\n", tidy ? "yes" : "NO");
 
-    const WindowTag last(handle);
-    const auto heldOn = titleOfPinned(last.window()) == "Paused";
+    // Taken hold of at the click, if it still says what the list said. Without that, or once it has
+    // closed, there is no recording or there is only its sound, though "Private" is there to be found.
+    const auto last = chooseWindow(handle, self.processId, [](const juce::String& title) { return title == "Paused"; });
+    const auto changed = chooseWindow(handle, self.processId, [](const juce::String& title) { return title == "Second Song"; });
+    recorder.setSplitting(false);
+
+    const auto soundOnly = [&]
+    {
+        if (changed.tag != nullptr || changed.soundOnly.isEmpty() || canBeShown(changed)
+            || recorder.start(self, root, changed).failed())
+            return false;
+
+        juce::Thread::sleep(700);
+        const auto about = recorder.stop().metadata.source;
+        return about.windowTitle.isEmpty() && about.url.isEmpty() && about.screenshotFile.isEmpty();
+    }();
+
+    const auto heldOn = last.tag != nullptr && titleOfPinned(last.tag->window()) == "Paused" && canBeShown(last);
     DestroyWindow(window);
 
-    const auto guessed = identifySource(GetCurrentProcessId(), handle).windowTitle;
-    const auto closed = nothingFrom(last.window()) && ! WindowTag(handle).window().isSet();
+    const auto closed = heldOn && nothingFrom(last.tag->window()) && ! WindowTag(handle).window().isSet()
+                     && checkPickedWindow(last) == PickedWindow::gone && recorder.start(self, root, last).failed()
+                     && checkPickedWindow(changed) == PickedWindow::gone && recorder.start(self, root, changed).failed();
     DestroyWindow(other);
 
-    const auto strict = readable && heldOn && closed && tidy;
-    std::printf("closed windows are left alone: %s (a guess would have said \"%s\")\n",
-                strict ? "yes" : "NO", guessed.toRawUTF8());
+    const auto strict = readable && ! movedOn && heldOn && closed && tidy && soundOnly;
+    std::printf("closed or changed windows are left alone: %s (sound only: %s, closed: %s)\n",
+                strict ? "yes" : "NO", soundOnly ? "yes" : "NO", closed ? "yes" : "NO");
 
     for (const auto& piece : pieces)
         std::printf("  %s  %-40s %.2f s, from %.2f to %.2f of the recording, picture %s\n", piece.ok ? "ok" : "FAILED",
@@ -395,9 +421,10 @@ int playSongs(const juce::File& root)
     SmokePlayer player(window);
 
     SampleRecorder recorder;
-    recorder.setSplitWindow(std::make_shared<WindowTag>(handle));
+    recorder.setSplitting(true);
 
-    if (const auto started = recorder.start(self, root, handle); started.failed())
+    if (const auto started = recorder.start(self, root, quarry::sampler::chooseWindow(handle, self.processId, [](const juce::String&) { return true; }));
+        started.failed())
     {
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
@@ -470,6 +497,28 @@ int playSongs(const juce::File& root)
     return good ? 0 : 1;
 }
 
+/** Paints a window one colour, so that a picture of it says which it was. */
+LRESULT CALLBACK plainWindow(HWND window, UINT message, WPARAM w, LPARAM l)
+{
+    if (message == WM_PAINT || message == WM_PRINTCLIENT || message == WM_ERASEBKGND)
+    {
+        RECT area {};
+        GetClientRect(window, &area);
+        PAINTSTRUCT paint {};
+        auto* dc = message == WM_PAINT ? BeginPaint(window, &paint) : (HDC) w;
+        auto* brush = CreateSolidBrush((COLORREF) GetWindowLongPtrW(window, GWLP_USERDATA));
+        FillRect(dc, &area, brush);
+        DeleteObject(brush);
+
+        if (message == WM_PAINT)
+            EndPaint(window, &paint);
+
+        return 1;
+    }
+
+    return DefWindowProcW(window, message, w, l);
+}
+
 /**
  * The one thing that could put a stranger's window into a recording: the picked window closes, and
  * Windows gives its handle to another of the same process with the same title. Done for real.
@@ -479,90 +528,143 @@ int reuseHandle(const juce::File& root)
     using namespace quarry::sampler;
 
     WNDCLASSW kind {};
-    kind.lpfnWndProc = DefWindowProcW;
+    kind.lpfnWndProc = plainWindow;
     kind.lpszClassName = L"QuarrySmoke";
     kind.hInstance = GetModuleHandleW(nullptr);
     RegisterClassW(&kind);
 
-    const auto make = [&]
+    const auto make = [&](COLORREF colour)
     {
-        return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kind.lpszClassName, L"Song", WS_POPUP, -30000, -30000,
-                               320, 200, nullptr, nullptr, kind.hInstance, nullptr);
+        auto* made = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kind.lpszClassName, L"Song", WS_POPUP, -30000, -30000,
+                                     320, 200, nullptr, nullptr, kind.hInstance, nullptr);
+        SetWindowLongPtrW(made, GWLP_USERDATA, (LONG_PTR) colour);
+        return made;
+    };
+    // Painted there and then, without a message being dispatched.
+    const auto show = [](HWND shown)
+    {
+        ShowWindow(shown, SW_SHOWNOACTIVATE);
+        UpdateWindow(shown);
+    };
+    const auto colourOf = [](const juce::Image& image)
+    {
+        return image.isValid() ? image.getPixelAt(image.getWidth() / 2, image.getHeight() / 2) : juce::Colour();
     };
 
-    auto* window = make();
-    ShowWindow(window, SW_SHOWNOACTIVATE);
+    auto* window = make(RGB(255, 0, 0));
+    show(window);
     const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
-    const auto picked = std::make_shared<WindowTag>(handle);
+    const auto anything = [](const juce::String&) { return true; };
+    const auto chosen = chooseWindow(handle, GetCurrentProcessId(), anything);
+    const auto& picked = chosen.tag;
+
+    if (picked == nullptr)
+    {
+        std::printf("FAILED: could not tag a window of its own\n");
+        return 1;
+    }
 
     okstudio::capture::AudioSession self;
     self.processId = GetCurrentProcessId();
     self.processName = "SamplerSmoke.exe";
     SampleRecorder recorder;
-    recorder.setSplitWindow(picked);
+    recorder.setSplitting(true);
 
-    if (const auto started = recorder.start(self, root, handle); started.failed())
+    if (const auto started = recorder.start(self, root, chosen); started.failed())
     {
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
     }
 
-    const auto before = titleOfPinned(picked->window());
-
-    // No message is dispatched from here on, so nothing that is told of a window closing could have
-    // heard.
-    DestroyWindow(window);
-
-    // A closed window's place in Windows' list is used again at once, with a number that goes up by
-    // one, until it comes round. Windows that are never shown are quicker to go through, and a real
-    // one takes over just before. One that lands in another place is kept for a while, so that the
-    // next has to go somewhere else.
-    const auto numberOf = [](HWND w) { return (juce::uint32) (juce::pointer_sized_uint) w; };
-    const auto wanted = numberOf(window);
-    const auto began = juce::Time::getMillisecondCounter();
-    const auto elapsed = [&] { return juce::Time::getMillisecondCounter() - began; };
-    std::vector<HWND> inTheWay;
-    long windows = 0, inPlace = 0;
-    auto close = false, reused = false;
-    HWND other = nullptr;
-
-    while (! reused && elapsed() < 240000 && (elapsed() < 15000 || inPlace > 1000))
+    // How long a new window takes to reach the screen is up to Windows.
+    const auto colourOnceDrawn = [&](const PinnedWindow& drawn, juce::Colour expected)
     {
-        ++windows;
-        other = close ? make()
-                      : CreateWindowExW(0, kind.lpszClassName, L"Song", 0, 0, 0, 10, 10, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
-        reused = close && other == window;
+        auto seen = juce::Colour();
 
-        if (reused)
-            break;
-
-        // With a tag of its own that nobody takes off: Windows has to do that.
-        SetPropW(other, (L"Quarry.Smoke." + std::to_wstring(windows)).c_str(), (HANDLE) 1);
-
-        if ((numberOf(other) & 0xffff) != (wanted & 0xffff))
+        for (int tries = 0; tries < 50 && seen != expected; ++tries)
         {
-            inTheWay.push_back(other);
-
-            if (inTheWay.size() > 200)
-            {
-                for (auto* w : inTheWay)
-                    DestroyWindow(w);
-                inTheWay.clear();
-            }
-
-            continue;
+            juce::Thread::sleep(100);
+            seen = colourOf(readPinned(drawn, anything).image);
         }
 
-        ++inPlace;
-        close = (((wanted >> 16) - (numberOf(other) >> 16)) & 0xffff) < 20;
-        DestroyWindow(other);
-    }
+        return seen;
+    };
+    const auto before = colourOnceDrawn(picked->window(), juce::Colours::red);
 
-    for (auto* w : inTheWay)
-        DestroyWindow(w);
+    // Everything happens inside one reading: it has found the window there, and then the window
+    // closes and another takes its handle before the address and the picture are read. No message
+    // is dispatched from here on, so nothing that is told of a window closing could have heard.
+    long windows = 0, inPlace = 0;
+    auto reused = false;
+    HWND other = nullptr;
+    const auto began = juce::Time::getMillisecondCounter();
+    PinnedReading during;
+
+    // And all of that inside what the video does to take hold of the window, which has to notice.
+    const auto filmed = screenmath::bindWhilePicked([&] { return canBeShown(chosen); }, [&] {
+    during = readPinned(picked->window(), [&](const juce::String& title)
+    {
+        if (windows == 0)
+        {
+            DestroyWindow(window);
+
+            // A closed window's place in Windows' list is used again at once, with a number that
+            // goes up by one, until it comes round. Windows that are never shown are quicker to go
+            // through, and a real one takes over just before. One that lands in another place is
+            // kept for a while, so that the next has to go somewhere else.
+            const auto numberOf = [](HWND w) { return (juce::uint32) (juce::pointer_sized_uint) w; };
+            const auto wanted = numberOf(window);
+            std::vector<HWND> inTheWay;
+            auto close = false;
+            const auto elapsed = [&] { return juce::Time::getMillisecondCounter() - began; };
+
+            while (! reused && elapsed() < 240000 && (elapsed() < 15000 || inPlace > 1000))
+            {
+                ++windows;
+                other = close ? make(RGB(0, 0, 255))
+                              : CreateWindowExW(0, kind.lpszClassName, L"Song", 0, 0, 0, 10, 10, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
+                reused = close && other == window;
+
+                if (reused)
+                    break;
+
+                // With a tag of its own that nobody takes off: Windows has to do that.
+                SetPropW(other, (L"Quarry.Smoke." + std::to_wstring(windows)).c_str(), (HANDLE) 1);
+
+                if ((numberOf(other) & 0xffff) != (wanted & 0xffff))
+                {
+                    inTheWay.push_back(other);
+
+                    if (inTheWay.size() > 200)
+                    {
+                        for (auto* w : inTheWay)
+                            DestroyWindow(w);
+                        inTheWay.clear();
+                    }
+
+                    continue;
+                }
+
+                ++inPlace;
+                close = (((wanted >> 16) - (numberOf(other) >> 16)) & 0xffff) < 20;
+                DestroyWindow(other);
+            }
+
+            for (auto* w : inTheWay)
+                DestroyWindow(w);
+
+            if (! reused)
+                return false;
+
+            show(other);
+        }
+
+        return title == "Song";
+    });
+    });
 
     std::printf("the handle came round again: %s, after %ld windows, %ld of them in its place, %.0f s\n", reused ? "yes" : "NO",
-                windows, inPlace, elapsed() / 1000.0);
+                windows, inPlace, (juce::Time::getMillisecondCounter() - began) / 1000.0);
 
     if (! reused)
     {
@@ -571,12 +673,19 @@ int reuseHandle(const juce::File& root)
         return 1;
     }
 
-    ShowWindow(other, SW_SHOWNOACTIVATE);
+    // A tag put on now says what a look at the handle alone would have let through.
+    auto stranger = juce::Colour();
+    {
+        const WindowTag fresh(handle);
+        stranger = colourOnceDrawn(fresh.window(), juce::Colours::blue);
+    }
 
-    // The same handle, title and process. Only the tag tells them apart, and a tag put on now says
-    // what a look at the handle alone would have let through.
-    const auto left = ! isStillOpen(picked->window()) && titleOfPinned(picked->window()).isEmpty();
-    const auto stranger = titleOfPinned(WindowTag(handle).window());
+    // Everything but the tag says it is the window that was picked.
+    SampleRecorder late;
+    const auto alike = isWindowOwnedBy(handle, chosen.ownerPid) && windowState(handle).visible;
+    const auto refused = ! filmed && checkPickedWindow(chosen) == PickedWindow::gone && late.start(self, root, chosen).failed();
+    std::printf("same process, handle and showing: %s, refused by the recorder and the video: %s\n",
+                alike ? "yes" : "NO", refused ? "yes" : "NO");
 
     // A new title on it is not a change either.
     SetWindowTextW(other, L"Private");
@@ -591,18 +700,75 @@ int reuseHandle(const juce::File& root)
     const auto changes = recorder.titleChanges();
     const auto stopped = ! recorder.isWatching();
     const auto pieces = recorder.stopPieces();
+    const auto left = ! isStillOpen(picked->window()) && titleOfPinned(picked->window()).isEmpty();
     DestroyWindow(other);
 
-    std::printf("the picked window: \"%s\", the new one: \"%s\", no longer watched: %s\n", before.toRawUTF8(),
-                stranger.toRawUTF8(), stopped ? "yes" : "NO");
+    // A recording that is being divided reads no picture, of either.
+    auto described = false;
+
+    for (const auto& piece : pieces)
+        if (const auto file = piece.audioFile.withFileExtension("png"); file.existsAsFile())
+            described = described || colourOf(juce::ImageFileFormat::loadFrom(file)) == juce::Colours::blue;
+
+    std::printf("before: %s, the new window's own: %s, read across the change: %s\n", before.toString().toRawUTF8(),
+                stranger.toString().toRawUTF8(), during.image.isValid() ? "SOMETHING" : "nothing");
     std::printf("%d changes, %d pieces, first \"%s\"\n", changes, (int) pieces.size(),
                 pieces.front().metadata.source.windowTitle.toRawUTF8());
 
-    const auto good = before == "Song" && stranger == "Song" && left && stopped && changes == 0 && pieces.size() == 1
-                   && pieces[0].ok && pieces[0].metadata.source.windowTitle == "Song"
-                   && pieces[0].metadata.source.url.isEmpty() && pieces[0].metadata.source.screenshotFile.isEmpty()
-                   && ! pieces[0].metadata.toJson().contains("Private");
+    const auto good = reused && stopped && alike && refused && before == juce::Colours::red && stranger == juce::Colours::blue && ! during.image.isValid()
+                   && during.url.isEmpty() && changes == 0 && pieces.size() == 1 && pieces[0].ok && left && ! described
+                   && pieces[0].metadata.source.windowTitle == "Song" && ! pieces[0].metadata.toJson().contains("Private");
     std::printf("%s\n", good ? "PASSED" : "FAILED: something of the new window was taken for the one that was picked");
+    return good ? 0 : 1;
+}
+
+/** Stop, with a finished picture in hand and nowhere to write the sound. The picture has to be left. */
+int keepThePicture(const juce::File& root)
+{
+    const auto song = quietSong();
+    okstudio::capture::AudioSession self;
+    self.processId = GetCurrentProcessId();
+    self.processName = "SamplerSmoke.exe";
+
+    // A file is where the month's folder goes.
+    root.createDirectory();
+    const auto month = root.getChildFile(quarry::sampler::dateFolder(juce::Time::getCurrentTime()));
+
+    if (month.exists())
+    {
+        std::printf("FAILED: give this an empty folder\n");
+        return 1;
+    }
+
+    month.replaceWithText("not a folder");
+
+    SampleRecorder::CompanionVideo picture;
+    picture.tempFile = root.getChildFile(".quarry-picture-smoke.mp4.part");
+    picture.tempFile.replaceWithText("a finished picture");
+
+    SampleRecorder recorder;
+
+    if (const auto started = recorder.start(self, root); started.failed())
+    {
+        std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
+        return 1;
+    }
+
+    PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    juce::Thread::sleep(1500);
+    const auto heard = recorder.recordedSeconds();
+    const auto take = recorder.stop(&picture);
+    PlaySoundW(nullptr, nullptr, 0);
+    month.deleteFile();
+
+    // A second Stop, and a discard, have nothing to throw away.
+    const auto twice = recorder.stop(&picture);
+    recorder.discard();
+
+    std::printf("%.1f s recorded. %s\n", heard, quarry::sampler::filedStatus(take).toRawUTF8());
+    const auto good = heard > 0.5 && ! take.ok && ! twice.ok && twice.looseVideo == juce::File()
+                   && take.looseVideo.loadFileAsString() == "a finished picture";
+    std::printf("%s\n", good ? "PASSED" : "FAILED: the picture is gone");
     return good ? 0 : 1;
 }
 
@@ -670,6 +836,9 @@ int main(int argc, char** argv)
 
     if (juce::String(argv[1]) == "reuse")
         return reuseHandle(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
+
+    if (juce::String(argv[1]) == "picture")
+        return keepThePicture(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
 
     if (juce::String(argv[1]) == "split")
         return splitItself(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);

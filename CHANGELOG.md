@@ -43,15 +43,60 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A take's window title, address, screenshot and picture now come from the window you picked,
+  or the take has none of them. Quarry marks the window when you pick it, and Windows takes the
+  mark away when the window closes, so no other window can be mistaken for it. Before, closing the
+  picked window and pressing Record within a quarter of a second could name the take after, and
+  film, another window of the same application, and save that window's screenshot even with the
+  picture off.
+- A picked window that has closed is dropped with a message. One that is hidden (minimised to the
+  tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
+  compact dropdown says so instead of going blank.
+- A window that cannot be marked, usually because its application runs as administrator, is
+  recorded as sound only, without a title, address, screenshot or picture. The status line says so
+  when you pick it and while it records. An application with no window is sound only as well.
+- The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
+  not change under an open menu. Picking a window that has just closed, or one whose recorded
+  process changed while the menu was open, leaves the previous pick as it was. The arrow keys on
+  the closed dropdown open its menu instead of changing what it shows without choosing it. Its
+  items follow the windows' titles as they change.
 - A capture that cannot be saved whole, because the disk filled up or the drive went away, no
   longer says "Kept". It says how much was saved and in which file, and that part still opens. If
-  even that cannot be arranged, it says so and leaves the unfinished file where it is.
+  even that cannot be arranged, it says so and leaves the unfinished file where it is. This also
+  holds when the recording ended by itself, where the reason for stopping used to cover it.
+- A finished picture is never deleted because its sound could not be saved. It stays in the capture
+  folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
+  names it.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
   ONNX Runtime's build draws on, and reproduces the MIT and BSD-3-Clause texts, which those
   licences ask to travel with a binary. The installer already ships `NOTICE`, so nothing else
   changes.
+- The Sample page's window list no longer reshuffles while you scroll it. It was re-sorted four
+  times a second by live level and window stacking order, so rows moved under the pointer
+  whenever two applications played, music paused between notes, or another window was clicked.
+  Applications now rank by whether they have been quiet for less than three seconds, then,
+  among the quiet ones, those holding an audio session ahead of those only showing a window,
+  then by name, and the three seconds are kept per application, so a helper process that drops out for
+  a moment does not move its application. Windows keep their rows inside an application, also
+  when the process behind one of them changes. An application is the process that owns the
+  window, so a browser does not change places when the audio process behind one of its tabs
+  comes and goes. While the pointer is on the list the visible rows are frozen: a window that
+  opens waits until the pointer leaves, and one that closes stays as a dimmed row that cannot
+  be picked. The list re-ranks once, when the pointer leaves it. Closing the window you picked
+  disables Record once the list has refreshed, instead of moving the recording to another
+  window of the same application; pick again, or the window comes back. When two processes
+  play into one window (a launcher and its game), each row names its process, so the two no
+  longer look the same. Two processes of the same name say their process ids as well, in the
+  list, the dropdown and the status line.
+- The Sample page's volume fix says so when it could not raise everything. An application can
+  play through several sounds; the fix raised one and said "back to full volume" while another
+  stayed low. It now reads the volume back, and when one is still low it says so and points to
+  the Windows Volume Mixer. When there is nothing left to read, it says it could not check.
+- The Sample page's window list scrolls about one row per mouse wheel notch, as the library
+  already does. JUCE's default step jumped more than three rows a notch, which made it hard to
+  stop on the row you wanted.
 
 ### Changed
 
