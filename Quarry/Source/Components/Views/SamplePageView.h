@@ -15,6 +15,7 @@
 #include "QuarryLookAndFeel.h"
 #include "SourceOrder.h"
 #include "PickChooser.h"
+#include "StatusTip.h"
 
 #if JUCE_WINDOWS
 
@@ -221,15 +222,17 @@ private:
     /** " Sound only: why." for a chosen window that could not be tagged, else empty. */
     String _soundOnlyNote() const;
 
-    /** Clears a status line about the pick that is no longer so: that it closed, once another is
-        picked, or that it is not showing, once it is. Any other message is left alone. */
+    /** Clears a status line about the pick that is no longer so. Any other message is left alone. */
     void _clearNotice(const String& inNotice);
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
 
-    /** What to say when the pick has no row: depends on whether it is a window or a session. */
-    String _lostPickText() const;
+    /** Where the pick stands against the rows, which is also what is said of it. */
+    SourceOrder::PickState _pickState() const;
+
+    /** Clears what was said of a lost pick, once it is no longer so. */
+    void _clearLostNotice();
 
     /** Drops a window pick whose window has closed, whoever has its handle now (asked of
         Windows), and says so once. A window that still exists but has no row (hidden, minimised
@@ -401,6 +404,7 @@ private:
     void _openSelectedInTranscribe();
     void _revealSelected();
     void _deleteSelected();
+    void _saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn);
     const quarry::sampler::LibraryEntry* _selectedEntry() const;
 
     std::unique_ptr<TextButton> mCapturesButton;
@@ -456,6 +460,19 @@ private:
     Rectangle<int> mMeterBounds;
 
     String mStatusText;
+
+    /** Over the status line: all of it, and mStatusDetails while it still says what they are about. */
+    StatusTip mStatusTip;
+    String mStatusDetails;
+    String mStatusDetailsFor;
+
+    /** While recording the status line is rewritten every tick; until this time it is left
+        alone, so a failure reported during a take can be read. */
+    Time mStatusHeldUntil;
+
+    /** The message a failed tag save put on the status line, so a save that then succeeds can
+        take it back: "click the tag again", left up after the click worked, invites undoing it. */
+    String mTagFailureText;
 
     /** What the meter is showing, per side. Not the raw peak: it decays towards it. */
     float mRecordLevel[2] { 0.0f, 0.0f };

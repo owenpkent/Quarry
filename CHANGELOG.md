@@ -11,6 +11,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Saving a long capture needs far less memory. It used to take about five times the size of the
   recording, near 14 GB for two hours, and now takes little more than the recording itself.
+- Sample takes can be tagged. Keeper, Loop, Vocal, Drums and Idea are ticked with pills under
+  the picked take (or a TAGS button when the window is narrow) and show as coloured dots on each
+  row. A TAGS tab lists them with counts, and a TAGS chip narrows the list to takes that have
+  every ticked tag. Tags are kept in the take's own sidecar file. Two Quarrys tagging one
+  take at the same moment (the app and a DAW, two DAWs, two machines on a shared folder) can no
+  longer lose a tag: the second is refused at once and asked to click again.
 - Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
   (title, date, time to the second) in one folder per month, `2026-11`, in place of
   `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count
@@ -40,6 +46,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A picked window that has closed is dropped with a message. One that is hidden (minimised to the
   tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
   compact dropdown says so instead of going blank.
+- When another process starts making a picked window's sound, as when a silent browser window
+  starts to play, the page says so and asks you to pick it again. It used to say that the window
+  was not showing, which it was.
 - A window that cannot be marked, usually because its application runs as administrator, is
   recorded as sound only, without a title, address, screenshot or picture. The status line says so
   when you pick it and while it records. An application with no window is sound only as well.
@@ -55,6 +64,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A finished picture is never deleted because its sound could not be saved. It stays in the capture
   folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
   names it.
+- The Sample page's status line puts what was not saved, where the picture went and why the
+  recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
+  it, with the folders.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
@@ -88,6 +100,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Only one Quarry runs at a time. Starting it again brings the window that is already open to
+  the front, restored if it was minimised, and does not open a second; if that Quarry has
+  stopped responding, a message says to close it from Task Manager. On macOS and Linux the
+  second launch says Quarry is already open and leaves switching to you. Two windows were two
+  views of one captures folder and one settings file with no knowledge of each other, and the
+  second to close wrote its settings over the first's. The plugin inside a DAW is not counted:
+  it can be open alongside the app, and a host can load it more than once.
 - build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
   comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
   opened by right-click may be the only path to what it holds, while a right-click that acts

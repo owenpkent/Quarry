@@ -769,16 +769,45 @@ inline bool source_order_test()
 
     // The closed dropdown, with a window that is hidden and comes back.
     {
+        using SourceOrder::PickState;
         using SourceOrder::chooserPrompt;
+        using SourceOrder::lostPickText;
+        using SourceOrder::pickState;
+
+        // Picked while silent, so the row is the window's own process. A tab that plays moves it to a child.
         const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
-        const auto unpicked = chooserPrompt({}, false, {});
+        const std::vector<Key> silent { SourceOrder::key(100, 0xB, 100), SourceOrder::key(100, 0xA, 100) };
+        const std::vector<Key> playing { SourceOrder::key(100, 0xB, 100), SourceOrder::key(100, 0xA, 150) };
+        const std::vector<Key> away { SourceOrder::key(100, 0xB, 100) };
+        const std::vector<bool> here { false, false };
 
-        const auto hidden = chooserPrompt(pick, false, {});
-        check(hidden.isNotEmpty() && hidden != unpicked, "a hidden pick does not read as if nothing were picked");
-        check(chooserPrompt(pick, true, "Player") == "Player", "and showing again it is named");
+        check(pickState({}, silent, here) == PickState::none, "nothing picked");
+        check(pickState(pick, silent, here) == PickState::listed, "picked and there");
+        check(pickState(pick, playing, here) == PickState::soundMoved, "silent to playing: it is the sound that moved");
+        check(pickState(pick, away, {false}) == PickState::notShowing, "hidden");
+        check(pickState(pick, playing, here) == PickState::soundMoved, "and back while it plays");
+        check(pickState(pick, silent, here) == PickState::listed, "and back when it is silent again");
+        check(pickState(pick, playing, {false, true}) == PickState::notShowing, "a row held for a closed window is no window");
+        check(pickState(pick, { SourceOrder::key(400, 0xA, 400) }, {false}) == PickState::notShowing,
+              "nor is another owner's window with the handle");
 
-        const auto stopped = chooserPrompt(SourceOrder::SourcePick::onRow(SourceOrder::windowlessKey(77)), false, {});
-        check(stopped.isNotEmpty() && stopped != unpicked && stopped != hidden, "a session that stopped says that instead");
+        const auto session = SourceOrder::SourcePick::onRow(SourceOrder::windowlessKey(77));
+        check(pickState(session, silent, here) == PickState::stopped, "a session has no window to hide");
+
+        check(chooserPrompt(PickState::listed, "Player") == "Player", "a pick that is there is named");
+        check(lostPickText(PickState::listed).isEmpty() && lostPickText(PickState::none).isEmpty(), "and has nothing to explain");
+
+        juce::StringArray prompts { chooserPrompt(PickState::none) }, texts;
+
+        for (const auto state : { PickState::soundMoved, PickState::notShowing, PickState::stopped })
+        {
+            prompts.addIfNotAlreadyThere(chooserPrompt(state));
+            texts.addIfNotAlreadyThere(lostPickText(state));
+        }
+
+        check(prompts.size() == 4 && texts.size() == 3, "each way of losing a pick has its own words, in both places");
+        check(chooserPrompt(PickState::soundMoved).contains("pick again") && lostPickText(PickState::soundMoved).contains("Pick it again"),
+              "and the moved one says what to do");
     }
 
     // A held slot whose handle comes back under a new owner shows as gone.
