@@ -4,7 +4,10 @@
 
 #include "SampleLibrary.h"
 
+#include "TakeTags.h"
+
 #include <algorithm>
+#include <cstring>
 
 namespace quarry::sampler
 {
@@ -93,19 +96,29 @@ LibraryEntry SampleLibrary::parse(const juce::File& sidecar)
     }
 
     if (const auto tags = parsed.getProperty("tags", juce::var()); tags.isArray())
+    {
         for (const auto& tag : *tags.getArray())
             entry.tags.add(tag.toString());
+
+        // Written the way the page writes them, so a hand-edited "drums" is the Drums tag.
+        entry.tags = taketags::normalise(entry.tags);
+    }
 
     // The timestamp is the one field worth falling back for: without it the browser cannot
     // order itself, and the file's own modification time is close enough to be useful.
     const auto stamped = juce::Time::fromISO8601(textOf(parsed, "capturedAt"));
     entry.capturedAt = stamped.toMilliseconds() > 0 ? stamped : sidecar.getLastModificationTime();
 
-    entry.searchText = (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " "
-                        + entry.url + " " + entry.tags.joinIntoString(" "))
-                           .toLowerCase();
+    entry.searchText = searchTextFor(entry);
 
     return entry;
+}
+
+juce::String SampleLibrary::searchTextFor(const LibraryEntry& entry)
+{
+    return (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " " + entry.url + " "
+            + entry.tags.joinIntoString(" "))
+        .toLowerCase();
 }
 
 std::vector<LibraryEntry> SampleLibrary::scan(const juce::File& root)
@@ -166,6 +179,108 @@ std::vector<LibraryEntry> SampleLibrary::filter(const std::vector<LibraryEntry>&
     }
 
     return kept;
+}
+
+bool SampleLibrary::setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter)
+{
+    // Never creates one: a take without a sidecar has nowhere to keep tags, and a file made here
+    // would be a sidecar describing nothing else about the take.
+    if (! entry.sidecarFile.existsAsFile())
+        return false;
+
+    // One change at a time in this process. Two writers that both read before either wrote would
+    // each put back the other's tag as absent, and both would report success. The application
+    // only ever calls this on the message thread, where two calls cannot overlap anyway; this
+    // makes the same true for any other caller. It is held for one small read and write, so
+    // nobody waits on it for long.
+    //
+    // There is no lock across processes, on purpose. One was tried, named for the sidecar's
+    // path, and it was wrong twice: a second spelling of the same path (a short name, a mapped
+    // drive) was a second lock, and waiting for it held the message thread for up to two
+    // seconds. Two Quarry processes changing one take's tags within the same few milliseconds
+    // are therefore not kept apart; docs/SAMPLER.md says so.
+    static juce::CriticalSection oneAtATime;
+    const juce::ScopedLock inProcess(oneAtATime);
+
+    // Read fresh, not taken from the entry: the entry is what the last scan saw, and the file may
+    // have gained properties since (a transcript, a picture finishing, another tag) that must
+    // survive this.
+    juce::StringArray after;
+    const auto rewritten = taketags::withTag(entry.sidecarFile.loadFileAsString(), name, on, after);
+
+    if (rewritten.isEmpty())
+        return false;
+
+    if (! replaceText(entry.sidecarFile, rewritten))
+        return false;
+
+    tagsAfter = after;
+    return true;
+}
+
+bool SampleLibrary::replaceText(const juce::File& target, const juce::String& text)
+{
+    // Refused before any work when the answer is already known: a read-only file would fail at
+    // the swap, after the retries below.
+    if (target.existsAsFile() && ! target.hasWriteAccess())
+        return false;
+
+    // A file in the same folder, so the swap is one rename on one volume and a scan running at
+    // that moment reads the old file or the new one, never half of either. Deleted on the way out
+    // if it was not swapped in.
+    const juce::TemporaryFile staged(target);
+
+    {
+        juce::FileOutputStream out(staged.getFile());
+
+        if (! out.openedOk())
+            return false;
+
+        out.setPosition(0);
+        out.truncate();
+
+        const auto* utf8 = text.toRawUTF8();
+
+        // JUCE's own replaceWithText throws this answer away and swaps the file in regardless.
+        if (! out.write(utf8, text.getNumBytesAsUTF8()))
+            return false;
+
+        out.flush();
+
+        if (out.getStatus().failed())
+            return false;
+    }
+
+    return publishIfIntact(staged.getFile(), target, text);
+}
+
+bool SampleLibrary::publishIfIntact(const juce::File& staged, const juce::File& target, const juce::String& text)
+{
+    // Read back from disk, not trusted from the write: a write can report success and still
+    // have left less than it was given.
+    juce::MemoryBlock onDisk;
+
+    if (! staged.loadFileAsData(onDisk))
+        return false;
+
+    const auto wanted = text.getNumBytesAsUTF8();
+
+    if (onDisk.getSize() != wanted || std::memcmp(onDisk.getData(), text.toRawUTF8(), wanted) != 0)
+        return false;
+
+    // A scan reading the sidecar at this instant makes the swap fail on Windows, so it gets a few
+    // quick goes: 60 ms at most, on the message thread, in place of the half second JUCE's own
+    // helper sleeps through.
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        if (attempt > 0)
+            juce::Thread::sleep(20);
+
+        if (staged.replaceFileIn(target))
+            return true;
+    }
+
+    return false;
 }
 
 bool SampleLibrary::remove(const LibraryEntry& entry)

@@ -69,6 +69,32 @@ public:
     static std::vector<LibraryEntry> filter(const std::vector<LibraryEntry>& entries,
                                             const juce::String& query);
 
+    /** The text a search runs over, from an entry's other fields. Public so a view that changes
+        an entry's tags can rebuild it, rather than keeping its own idea of what is searched. */
+    static juce::String searchTextFor(const LibraryEntry& entry);
+
+    /** Puts one tag on a take or takes it off, in the take's sidecar, and changes nothing else
+        in it. The change is made to the tags the file holds now, read afresh, so a caller whose
+        entry is out of date cannot write away a tag it has not seen; `tagsAfter` is what the
+        file then holds. The read, the change and the swap happen one at a time within this
+        process, so two changes made at the same moment from two threads both land. Returns
+        false with the sidecar untouched if it is missing, unreadable, not a JSON object or
+        cannot be written. Never creates one.
+
+        Nothing keeps two processes apart: two of them changing one take within the same few
+        milliseconds can each report success and leave one change on disk. */
+    static bool setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter);
+
+    /** Replaces `target` with `text`, or leaves `target` exactly as it was. The text is written
+        to a file beside it, the write is checked, the file is read back, and only a copy that
+        holds exactly `text` is swapped in. The sidecar is the only record of a take, so a short
+        or empty write (a full disk, a quota) must not be able to take its place. */
+    static bool replaceText(const juce::File& target, const juce::String& text);
+
+    /** The second half of replaceText, on its own so the check can be tested: swaps `staged` in
+        for `target` if and only if `staged` holds exactly `text`. */
+    static bool publishIfIntact(const juce::File& staged, const juce::File& target, const juce::String& text);
+
     /** Removes a capture and everything written beside it. */
     static bool remove(const LibraryEntry& entry);
 

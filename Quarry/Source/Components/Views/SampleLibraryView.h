@@ -10,6 +10,7 @@
 
 #include "Sampler/LibraryBrowse.h"
 #include "Sampler/SampleLibrary.h"
+#include "Sampler/TakeTags.h"
 
 #include <atomic>
 #include <deque>
@@ -23,7 +24,7 @@
  * The library half of the Sample page.
  *
  * It is given the scanned takes and tells the page what was asked for (transcribe, reveal,
- * delete); it never scans the disk for takes and never deletes anything. Every decision that is
+ * delete, tag); it never scans the disk for takes and never deletes or writes anything. Every decision that is
  * not drawing (what a navigation row holds, what a search matches, how the list is ordered)
  * lives in Sampler/LibraryBrowse.h, where it is tested; this class only draws it and wires it up.
  *
@@ -58,17 +59,31 @@ public:
         page's shouldDropFilesWhenDraggedExternally asks. */
     bool isTakeDragSource(const Component* source) const;
 
+    /** Message thread. Sets the tags the view shows for a take, without reporting it. The page
+        calls it to put a take's tags back when it could not write them. Does nothing if no
+        such take is loaded. */
+    void setTags(const File& audioFile, const StringArray& tags);
+
     void resized() override;
     void paint(Graphics& g) override;
 
     std::function<void()> onSelectionChanged;
     std::function<void(const quarry::sampler::LibraryEntry&)> onTranscribe, onReveal, onDelete;
 
+    /** A tag was ticked or unticked on the picked take: which tag, and whether it is now on. The
+        view has already changed its own copy and the screen. The entry is the take as it was
+        before the change (its `tags` are the old ones, which is what the page puts back if it
+        cannot save). What is reported is the one change and not the new list, because the list
+        the view holds can be older than the file. */
+    std::function<void(const quarry::sampler::LibraryEntry&, const String&, bool)> onTagToggled;
+
 private:
     using Entry = quarry::sampler::LibraryEntry;
     using Scope = quarry::sampler::browse::Scope;
 
-    enum class Tab { date, name, from };
+    enum class Tab { date, name, from, tags };
+
+    static constexpr int numTabs = 4;
 
     /** What a rebuild does with the list's scroll position: a new place to look starts at the
         top, a rescan keeps where the person was, and a take asked for by name is scrolled to. */
@@ -101,6 +116,24 @@ private:
         int count = 0;
         int indent = 0;
         bool foldable = false, open = false;
+
+        /** A tag row leads with a dot in the tag's colour; the untagged row's is a ring. */
+        bool tagDot = false, hollowDot = false;
+        Colour dotColour;
+    };
+
+    /** One pill on the picked take: a real button, filled in the tag's colour when the take has
+        the tag and outlined when it does not. The component is the full 34 px hit height; the
+        pill drawn inside it is shorter, so the target stays large and the picture stays small. */
+    struct TagPill : public Button
+    {
+        TagPill(const String& inName, Colour inColour);
+
+        void paintButton(Graphics& g, bool inOver, bool inDown) override;
+
+        String tagName;
+        Colour colour;
+        bool on = false;
     };
 
     struct PeakEntry
@@ -198,6 +231,22 @@ private:
     void _showWordsMenu();
     void _showLengthMenu();
     void _showSortMenu();
+    void _showTagFilterMenu();
+    void _showTakeTagsMenu();
+
+    /** Ticks or unticks a tag on the picked take: changes the view's copy now, then tells the page. */
+    void _toggleTag(const String& inName);
+
+    /** Replaces one take's tags in the view. The picked take is held in the list even if it no
+        longer belongs there (see mPinnedFile). */
+    void _applyTags(int inIndex, const StringArray& inTags);
+
+    void _rebuildPills();
+    /** Rebuilds the list once no mouse button is held, so a take whose hold was just let go
+        leaves it. `inTriesLeft` bounds the wait for the button. */
+    void _dropReleasedTakeSoon(int inTriesLeft);
+    void _layoutPills();
+    bool _canTag() const;
 
     //==========================================================================
     // Derived state and layout.
@@ -259,12 +308,18 @@ private:
         and not each time a rebuild reaches the same answer. */
     File mReportedFile;
     int mSelectedIndex = -1;
+
+    /** The take whose tag change moved it out of the current scope or filter. It stays in the
+        list, picked, until the selection or the query changes, so it does not vanish from under
+        the pointer that just ticked it. */
+    File mPinnedFile;
+
     bool mRebuilding = false;
     bool mTranscribeAllowed = true;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     juce::Rectangle<int> mNavBounds, mCentreBounds, mListBounds, mHeadingRow, mHeadingTextBounds, mDetailBounds;
-    juce::Rectangle<int> mDetailPicture, mDetailTitle, mDetailWhen, mDetailFrom, mDetailWave;
+    juce::Rectangle<int> mDetailPicture, mDetailTitle, mDetailWhen, mDetailFrom, mDetailWave, mDetailTags;
     juce::Rectangle<int> mPickedBounds; // the narrow layout's line naming the picked take
     String mHeadingName, mHeadingCount;
     bool mWide = true;
@@ -275,10 +330,11 @@ private:
 
     TextEditor mSearch { "Search" };
     TextButton mWordsButton { "WORDS" };
+    TextButton mTagsButton { "TAGS" };
     TextButton mVideoButton { "VIDEO" };
     TextButton mLengthButton { "LENGTH" };
 
-    TextButton mTabButtons[3];
+    TextButton mTabButtons[numTabs];
     StepList mNavList { "Navigation", nullptr };
 
     TextButton mOlderButton { "<" };
@@ -294,6 +350,12 @@ private:
     TextButton mTranscribeButton { "TRANSCRIBE" };
     TextButton mRevealButton { "SHOW IN FOLDER" };
     TextButton mDeleteButton { "DELETE" };
+
+    /** Only without the pane: the pills are the way to tag when it is there. */
+    TextButton mTakeTagsButton { "TAGS" };
+
+    /** The pills for the picked take, rebuilt when the take or its tags change. */
+    std::vector<std::unique_ptr<TagPill>> mPills;
 
     ImageCache mThumbs, mLarge;
     std::deque<PeakEntry> mPeaks;

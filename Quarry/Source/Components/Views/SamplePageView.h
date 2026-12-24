@@ -302,6 +302,7 @@ private:
     void _openSelectedInTranscribe();
     void _revealSelected();
     void _deleteSelected();
+    void _saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn);
     const quarry::sampler::LibraryEntry* _selectedEntry() const;
 
     std::unique_ptr<TextButton> mCapturesButton;
@@ -339,6 +340,9 @@ private:
     Rectangle<int> mMeterBounds;
 
     String mStatusText;
+    /** While recording the status line is rewritten every tick; until this time it is left
+        alone, so a failure reported during a take can be read. */
+    Time mStatusHeldUntil;
 
     /** What the meter is showing, per side. Not the raw peak: it decays towards it. */
     float mRecordLevel[2] { 0.0f, 0.0f };

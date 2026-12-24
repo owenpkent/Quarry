@@ -350,7 +350,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request
   "classification": null,             // reserved, see below
-  "tags": []                          // user tags from the browser
+  "tags": []                          // Keeper, Loop, Vocal, Drums, Idea; any other name is kept
 }
 ```
 
@@ -396,7 +396,7 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   background thread and published back to the message thread. The design and the reasons are
   in [design/library-browser.md](design/library-browser.md); in short:
 
-  - **A navigation panel** on the left with three tabs. DATE lists All takes, Today,
+  - **A navigation panel** on the left with four tabs. DATE lists All takes, Today,
     Yesterday and Last 7 days, then a tree of year, month and day that folds (only places that
     hold takes are listed). NAME lists every distinct title, A to Z. FROM lists every site or
     application, busiest first, then With video and Sound only. Each row has its count.
@@ -414,7 +414,31 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     waveform of the whole take (peaks read off the message thread), ALL N TAKES OF THIS when
     several share a title, and TRANSCRIBE, SHOW IN FOLDER and DELETE (to the recycle bin).
     TRANSCRIBE hands the file to the other page and is the entire reason for living inside
-    Quarry. Below 700 px the pane goes and the three buttons sit under the list.
+    Quarry. Below 700 px the pane goes and the buttons sit under the list.
+  - **Tags.** Five coloured tags, Keeper, Loop, Vocal, Drums and Idea, ticked with pills under
+    the picked take's waveform (or the TAGS button under the list when the pane is gone), shown
+    as a dot per tag in each row. They are written straight into the sidecar's `tags` array,
+    replacing only that property through a temporary file in the same folder, so everything
+    else in the sidecar survives and a scan never reads half a file. A tick is applied to the
+    tags the file holds at that moment, not to the list on screen, so a view that is out of
+    date cannot write away a tag it has not seen. Inside one Quarry the saves happen one at
+    a time, so two cannot overlap. Nothing keeps two Quarry processes apart (the app and the
+    plugin in a host, or two machines on one shared folder): if both tick the same take within
+    the same few milliseconds, both report success and one tick is lost. A lock across
+    processes was tried and taken out again, because it could hold the page for two seconds
+    and a second spelling of the folder's path got round it. The new file is read back
+    before it replaces the old one,
+    and anything but an exact copy is refused, so a full disk cannot leave an empty sidecar
+    where the record was. A save that fails puts the pill back and says so in the status line,
+    which holds the message for six seconds while a take is being recorded. The write is on
+    the message thread: a read-only sidecar is refused at once and a failed swap gives up
+    within 60 ms, but a captures folder on a stalled network share holds the page up, as it
+    does for delete. A name in a sidecar that is not one of the five is kept and shown in a
+    neutral colour; a take can carry any number of them, and controls are built for the first
+    few only (12 pills, 40 menu items). A take whose tag was just unticked stays in the list
+    it no longer matches while it is selected, so the tick can be put back, and leaves when
+    another take is picked. A fourth tab, TAGS, lists them with counts, and the TAGS chip
+    filters to takes that have every tag ticked.
   - **A new take** lands selected and tagged NEW, with the search, filters and sort reset and
     the list showing Today, so it cannot arrive hidden.
 
