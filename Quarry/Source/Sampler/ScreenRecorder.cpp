@@ -902,23 +902,22 @@ struct ScreenRecorder::Impl
         wgc::GraphicsCaptureItem item{ nullptr };
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
 
-        if (target.windowHandle != 0)
+        if (target.window.isSet())
         {
             // start() checked the window, but this runs later, after Direct3D is up, and
             // CreateForWindow films whatever the handle names when it is called. Checked again on
             // either side of it, so an item made for a window that changed is never used.
-            const auto stillPicked = [this] {
-                return isPickableWindow(target.windowHandle, target.ownerPid);
-            };
-
-            const auto bound = screenmath::bindWhilePicked(stillPicked, [&] {
-                mfCheck(interop->CreateForWindow(reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.windowHandle)),
+            const auto bound = screenmath::bindWhilePicked([this] { return canBeShown(target.window); }, [&] {
+                mfCheck(interop->CreateForWindow(reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.window.handle)),
                                                  winrt::guid_of<wgc::IGraphicsCaptureItem>(), winrt::put_abi(item)),
                         "CreateForWindow");
             });
 
+            // The item is of that window from here on. Nothing goes by the handle again.
+            target.window = {};
+
             if (! bound)
-                throw std::runtime_error("the window changed before the picture started");
+                throw std::runtime_error("the window closed before the picture started");
         }
         else
             mfCheck(interop->CreateForMonitor(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY),
@@ -1119,14 +1118,15 @@ juce::Result ScreenRecorder::start(const Target& target, const juce::File& tempF
     if (audioSampleRate < 8000.0)
         return juce::Result::fail("No sound to go with the picture");
 
-    if (target.windowHandle != 0)
+    if (target.window.isSet())
     {
-        const auto window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.windowHandle));
+        if (target.window.tag == nullptr)
+            return juce::Result::fail(target.window.soundOnly);
 
-        if (! IsWindow(window))
-            return juce::Result::fail("That window has closed");
+        if (! canBeShown(target.window))
+            return juce::Result::fail("the window closed or is not showing");
 
-        if (IsIconic(window))
+        if (IsIconic(reinterpret_cast<HWND>(static_cast<UINT_PTR>(target.window.handle))))
             return juce::Result::fail("That window is minimized");
     }
 

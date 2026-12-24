@@ -543,12 +543,12 @@ inline bool source_order_test()
         check(windowA != SourcePick::onRow(SourceOrder::key(100, 0xA, 150)), "picks differ by recorded process");
 
         // What to do when a window pick resolves to no row, given what Windows says.
-        check(SourceOrder::shouldClearPick(windowA, false, false, 0), "destroyed window: clear");
-        check(SourceOrder::shouldClearPick(windowA, false, true, 400), "handle now owned by another process: clear");
-        check(! SourceOrder::shouldClearPick(windowA, false, true, 100), "hidden but alive under its owner: keep");
-        check(! SourceOrder::shouldClearPick(windowA, true, false, 0), "a row is present: keep");
-        check(! SourceOrder::shouldClearPick(session, false, false, 0), "a session pick is not decided by a window");
-        check(! SourceOrder::shouldClearPick(SourcePick::everythingPick(), false, false, 0), "everything is never cleared");
+        check(SourceOrder::shouldClearPick(windowA, false, false, 0, false), "destroyed window: clear");
+        check(SourceOrder::shouldClearPick(windowA, false, true, 400, false), "handle now owned by another process: clear");
+        check(! SourceOrder::shouldClearPick(windowA, false, true, 100, false), "hidden but alive under its owner: keep");
+        check(! SourceOrder::shouldClearPick(windowA, true, false, 0, false), "a row is present: keep");
+        check(! SourceOrder::shouldClearPick(session, false, false, 0, false), "a session pick is not decided by a window");
+        check(! SourceOrder::shouldClearPick(SourcePick::everythingPick(), false, false, 0, false), "everything is never cleared");
 
         // The identity lookup's rule, which is the one the recorder and the screenshot use.
         check(quarry::sampler::isSamePickedWindow(true, 100, 100), "owned by the expected process: the window");
@@ -663,6 +663,17 @@ inline bool source_order_test()
         const SourcePick session = SourcePick::onRow(SourceOrder::windowlessKey(77));
         check(! SourceOrder::pickStillThere(session, same, {false}, windowsSaysThere),
               "a windowless session must still be a row");
+
+        // The list is a little behind: a row it still has can be of a window that just closed.
+        const auto windowsSaysGone = [](const Key&) { return false; };
+        check(! SourceOrder::pickStillThere(offered, same, {false}, windowsSaysGone),
+              "a window still listed with the same key, and closed, is not still there");
+        check(SourceOrder::resolveMenuChoice({SourcePick::everythingPick(), offered}, 2,
+                                             [&](const SourcePick& p) {
+                                                 return SourceOrder::pickStillThere(p, same, {false}, windowsSaysGone);
+                                             })
+                      .kind == MenuChoice::Kind::closed,
+              "and choosing it is refused, which leaves the pick as it was");
         check(SourceOrder::pickStillThere(SourcePick::everythingPick(), {}, {}, nullptr), "everything is always there");
     }
 
@@ -706,7 +717,7 @@ inline bool source_order_test()
             state.ownerPid = owner;
             state.visible = visible;
             state.cloaked = cloaked;
-            return judgePickedWindow(state, 100);
+            return judgePickedWindow(state, 100, false);
         };
 
         check(judge(true, 100, true, false) == PickedWindow::usable, "showing under its owner: capturable");
@@ -724,21 +735,50 @@ inline bool source_order_test()
                     for (const auto cloaked : {false, true})
                     {
                         const auto gone = judge(exists, owner, visible, cloaked) == PickedWindow::gone;
-                        check(SourceOrder::shouldClearPick(pick, false, exists, owner) == gone,
+                        check(SourceOrder::shouldClearPick(pick, false, exists, owner, false) == gone,
                               "the pick clears when, and only when, the window is gone");
                     }
 
-        check(! SourceOrder::shouldClearPick(pick, false, true, 100), "hidden or cloaked under its owner: kept");
+        check(! SourceOrder::shouldClearPick(pick, false, true, 100, false), "hidden or cloaked under its owner: kept");
     }
 
-    // A pick with no window describes none: audio only.
+    // The handle went to another window of the same process, title and all. Only the tag can tell.
     {
-        check(! quarry::sampler::describesWindow(0), "a session pick (no window) takes no title, address or screenshot");
-        check(quarry::sampler::describesWindow(0xA), "a window pick is described by that window");
-        check(! quarry::sampler::describesWindow(SourceOrder::windowlessKey(77).windowHandle),
-              "a session key has no window to describe");
-        check(quarry::sampler::describesWindow(SourceOrder::key(100, 0xA, 100).windowHandle),
-              "a window key has one");
+        using namespace quarry::sampler;
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+
+        WindowState state;
+        state.exists = true;
+        state.ownerPid = 100;
+        state.visible = true;
+
+        check(judgePickedWindow(state, 100, true) == PickedWindow::gone, "same handle and owner, no tag: not the window");
+        check(SourceOrder::shouldClearPick(pick, true, true, 100, true), "and the pick clears, though a row matches it");
+        check(! SourceOrder::shouldClearPick(pick, true, true, 100, false), "a pick whose tag is there is kept");
+        check(! SourceOrder::shouldClearPick(SourceOrder::SourcePick::everythingPick(), false, false, 0, true),
+              "everything has no window to lose");
+    }
+
+    // What the row said when it was offered is not part of what was picked: a song changing does not
+    // make it another pick.
+    {
+        const auto before = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100), "player.exe", "First Song");
+        const auto after = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100), "player.exe", "Second Song");
+        check(before == after, "the same window under a new title is the same pick");
+    }
+
+    // The closed dropdown, with a window that is hidden and comes back.
+    {
+        using SourceOrder::chooserPrompt;
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const auto unpicked = chooserPrompt({}, false, {});
+
+        const auto hidden = chooserPrompt(pick, false, {});
+        check(hidden.isNotEmpty() && hidden != unpicked, "a hidden pick does not read as if nothing were picked");
+        check(chooserPrompt(pick, true, "Player") == "Player", "and showing again it is named");
+
+        const auto stopped = chooserPrompt(SourceOrder::SourcePick::onRow(SourceOrder::windowlessKey(77)), false, {});
+        check(stopped.isNotEmpty() && stopped != unpicked && stopped != hidden, "a session that stopped says that instead");
     }
 
     // A held slot whose handle comes back under a new owner shows as gone.

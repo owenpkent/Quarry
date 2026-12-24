@@ -51,16 +51,16 @@ void SampleRecorder::reset()
 }
 
 juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
-                                   juce::uint64 windowHandle, juce::uint32 ownerPid)
+                                   const ChosenWindow& window)
 {
     if (recording.load())
         return juce::Result::fail("Already recording");
 
     // Checked with Windows now, before anything is opened. Only a chosen window can fail here;
     // a choice with no window (a session) is audio only and has nothing to check.
-    if (describesWindow(windowHandle))
+    if (window.isSet())
     {
-        switch (checkPickedWindow(windowHandle, ownerPid))
+        switch (checkPickedWindow(window))
         {
             case PickedWindow::usable:     break;
             case PickedWindow::notShowing: return juce::Result::fail("The window you picked is not showing. Record waits for it.");
@@ -82,30 +82,28 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     // Asked once, at the start. The window may be showing something else by the time this
     // take ends, and what a sample records is what was playing.
     //
-    // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
-    // changed its mind would divide the take by something nobody was recording. A take that is to
-    // be divided never guesses, not for its first piece either.
-    if (splitWindow != nullptr && splitWindow->window().isSet())
+    // Only through the tag, whether the take is to be divided or not. Without one, nothing here
+    // knows which window is the one that was picked, and a guess would describe somebody else's.
+    if (window.tag != nullptr)
     {
-        jassert(splitWindow->window().handle == windowHandle);
+        const auto& pinned = window.tag->window();
+        const auto title = titleOfPinned(pinned);
+        pending.source.windowTitle = title;
 
-        if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
+        if (! splitting)
         {
-            pending.source.windowTitle = title;
-            watched = splitWindow;
+            auto reading = readPinned(pinned, [](const juce::String&) { return true; });
+            pending.source.url = reading.url;
+            sourceImage = reading.image;
+        }
+        else if (title.isNotEmpty())
+        {
+            watched = window.tag;
             titleWatch.emplace(source.processName, title);
             readings = std::make_shared<Readings>();
             reader = std::make_unique<NewestJob>(keepThisModuleLoaded, 0);
             _readWindow(0, title);
         }
-    }
-    else if (describesWindow(windowHandle))
-    {
-        const auto identity = identifySource(source.processId, windowHandle, ownerPid);
-        pending.source.windowTitle = identity.windowTitle;
-        pending.source.url = identity.url;
-
-        sourceImage = captureWindowImage(source.processId, windowHandle, ownerPid);
     }
 
     usingEndpoint = false;

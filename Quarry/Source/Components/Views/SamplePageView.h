@@ -18,6 +18,8 @@
 
 #if JUCE_WINDOWS
 
+#include "Sampler/SourceIdentity.h"
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -206,11 +208,22 @@ private:
         recorded from the same process. */
     bool _isSelected(const SourceRow& inRow) const;
 
-    /** Makes this row the choice, and takes down the notice that the last pick closed. */
-    void _pick(const SourceRow& inRow);
+    /** What clicking this row, or its item in the dropdown, picks. */
+    static SourceOrder::SourcePick _pickOf(const SourceRow& inRow);
 
-    /** Clears "The window you picked closed" if it is still what the status says. */
-    void _clearClosedNotice();
+    /** Makes this the choice, takes hold of its window (mChosen) and takes down the notice that the
+        last one closed. False, with the choice left as it was, if its window has closed. */
+    bool _pick(const SourceOrder::SourcePick& inPick);
+
+    /** Lets go of the choice and of its window. */
+    void _unpick();
+
+    /** " Sound only: why." for a chosen window that could not be tagged, else empty. */
+    String _soundOnlyNote() const;
+
+    /** Clears a status line about the pick that is no longer so: that it closed, once another is
+        picked, or that it is not showing, once it is. Any other message is left alone. */
+    void _clearNotice(const String& inNotice);
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
@@ -218,7 +231,7 @@ private:
     /** What to say when the pick has no row: depends on whether it is a window or a session. */
     String _lostPickText() const;
 
-    /** Drops a window pick whose window was destroyed or taken over by another process (asked of
+    /** Drops a window pick whose window has closed, whoever has its handle now (asked of
         Windows), and says so once. A window that still exists but has no row (hidden, minimised
         to the tray, another virtual desktop) keeps its pick. */
     void _dropPickIfWindowGone();
@@ -267,7 +280,8 @@ private:
     bool mTakeHasPicture = false;
     File mPictureTempFile;
 
-    /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
+    /** What to add to the status line of a take that has no picture, or no longer: that it stopped
+        midway, or that the window could not be held on to. Empty otherwise. */
     String mPictureStoppedNote;
 
     /** Ends a take's picture without keeping it. Safe when there is none. */
@@ -424,6 +438,10 @@ private:
         window handle can be reused by another application, so the handle alone does not name the
         window that was picked. See SourceOrder::SourcePick. */
     SourceOrder::SourcePick mPick;
+
+    /** The window of mPick, tagged as it was picked. Everything that describes or films a window is
+        given this and nothing else. Changed only together with mPick. */
+    quarry::sampler::ChosenWindow mChosen;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that

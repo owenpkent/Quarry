@@ -18,6 +18,8 @@
 
 #if JUCE_WINDOWS
 
+#include "SourceIdentity.h"
+
 #include <okstudio/WasapiProcessLoopback.h>
 
 #include <atomic>
@@ -41,17 +43,12 @@ namespace quarry::sampler
 class ScreenRecorder : public okstudio::capture::LoopbackSink
 {
 public:
-    /** What to film. A window handle is an HWND as an integer, the form the Sample page
-        already carries. */
+    /** What to film: the window that was picked, or the main screen. A window without a tag is
+        refused. Its handle can go to another window before the worker binds it, so the tag is held,
+        and looked for on both sides of that (screenmath::bindWhilePicked). */
     struct Target
     {
-        juce::uint64 windowHandle = 0;
-
-        /** The process that owned the window when it was picked. A handle can close and be given
-            to another application before the worker binds it, so the window is checked against
-            this on the worker as well (screenmath::bindWhilePicked). */
-        juce::uint32 ownerPid = 0;
-
+        ChosenWindow window;
         bool primaryMonitor = false;
     };
 

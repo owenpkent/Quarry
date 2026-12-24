@@ -32,23 +32,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,
-  or Record refuses to start. What you picked is one row key (owner, window, process recorded), so
-  a window handle Windows gives to another application can never be picked by mistake. Before,
-  closing the picked window and pressing Record within a quarter of a second could name the take
-  after, and film, another window of the same application, and save that window's screenshot even
-  with the picture off. Record now asks Windows whether the window is still there: a picked window
-  that was destroyed is dropped with a message. One that is hidden or cloaked (minimised to the
-  tray, on another desktop, suspended) is kept, and cannot be recorded until it is showing again.
-  The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
-  not change under an open menu; picking a window that has just closed leaves the previous pick
-  as it was, and so does picking a window whose recorded process changed while the menu was
-  open (a tab started playing). The arrow keys on the closed dropdown open its menu instead of
-  changing what it shows without choosing it, which left the box naming one source while
-  Record took another. The picture checks the window again when it starts filming, after
-  Record, so a window that closed and whose handle went to another application in between is
-  never filmed: the take goes on as sound only and says why. A pick of an application with no
-  window records its sound only, with no title or screenshot, instead of describing a window
-  that opened since.
+  or the take has none of them. Quarry marks the window when you pick it, and Windows takes the
+  mark away when the window closes, so no other window can be mistaken for it. Before, closing the
+  picked window and pressing Record within a quarter of a second could name the take after, and
+  film, another window of the same application, and save that window's screenshot even with the
+  picture off.
+- A picked window that has closed is dropped with a message. One that is hidden (minimised to the
+  tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
+  compact dropdown says so instead of going blank.
+- A window that cannot be marked, usually because its application runs as administrator, is
+  recorded as sound only, without a title, address, screenshot or picture. The status line says so
+  when you pick it and while it records. An application with no window is sound only as well.
+- The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
+  not change under an open menu. Picking a window that has just closed, or one whose recorded
+  process changed while the menu was open, leaves the previous pick as it was. The arrow keys on
+  the closed dropdown open its menu instead of changing what it shows without choosing it. Its
+  items follow the windows' titles as they change.
 - A capture that cannot be saved whole, because the disk filled up or the drive went away, no
   longer says "Kept". It says how much was saved and in which file, and that part still opens. If
   even that cannot be arranged, it says so and leaves the unfinished file where it is. This also

@@ -378,6 +378,15 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   fixes the *label*, not the audio: two windows of one process share one stream, and no
   per-window capture exists to be had.
 
+  **Only the window that was picked is ever described or filmed.** Picking one calls
+  `chooseWindow()`, which tags it (`WindowTag`, below) and checks that it still has the title the
+  list showed. The `ChosenWindow` that comes back is what the page, `SampleRecorder` and
+  `ScreenRecorder` all use for the title, the address, the screenshot, both sides of
+  `CreateForWindow`, and the titles a take is divided by. Nothing else is a source of any of them,
+  and there is no code left that looks for a likely window. A window that cannot be tagged, or whose
+  title had changed at the click, is recorded as sound only, and the status line says why; for the
+  second, picking it again is enough.
+
   The application's name is printed once against the first of its windows rather than down
   every row, where it was a column of identical cells.
 - **Record / stop**, plus a stereo level and elapsed time. Space and `r` are the same click
@@ -552,7 +561,7 @@ Known limits:
 
 **Engine only: nothing in the app turns it on yet.** The design is `docs/design/title-split.md`.
 
-With `SampleRecorder::setSplitWindow()` given the picked window's `WindowTag`, the page's timer
+After `SampleRecorder::setSplitting(true)`, and with a window that could be tagged, the page's timer
 calls `watchTitle()` while that window is recorded, and `stopPieces()` files one take for each thing it showed.
 
 - `Sampler/TitleSplit.h` decides: `TitleWatch` turns titles into marks, `planPieces` turns marks
@@ -563,14 +572,13 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
   one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
   The cost is that faint noise at the edge of a piece stays in it.
-- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its title, address and screenshot.
-  It never falls back to another window, unlike `identifySource`, and that goes for the first piece
-  too.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how a piece gets its title, address and screenshot,
+  as an undivided take does. It never falls back to another window.
 - Windows gives a closed window's handle to another, even of the same process with the same title.
   So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
   and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
   there. The tag is put on once, when the window is picked, and never again. A window that refuses
-  it, as one running as administrator does, is recorded without being divided.
+  it, as one running as administrator does, is recorded as sound only and not divided.
 - `NewestJob` asks for them on a thread nobody waits for. An application can answer that it is
   there and then hang, so a job still running when its take ends is left behind to end by itself,
   after a second's grace when the recorder closes. Each take has its own, so one that hangs costs
@@ -581,7 +589,8 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
 
 `SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
 `SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
-another, and checks that nothing of that one is read. It takes about half a minute.
+another, and checks that nothing of that one is read, that the video would not take it, and that a
+new recording of it is refused. It takes about half a minute.
 `SamplerSmoke picture <empty folder>` stops a recording whose sound cannot be written, and checks that its
 finished picture is still there.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.

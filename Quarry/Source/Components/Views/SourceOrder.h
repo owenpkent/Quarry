@@ -460,6 +460,10 @@ struct SourcePick
     Kind kind = Kind::nothing;
     Key key;
 
+    /** What the row or item said when it was offered: the process recorded, and the window's title.
+        Not part of what the pick is, only what the window is checked against as it is picked. */
+    juce::String app, title;
+
     static SourcePick everythingPick()
     {
         SourcePick pick;
@@ -468,11 +472,13 @@ struct SourcePick
     }
 
     /** What clicking a row picks. */
-    static SourcePick onRow(const Key& rowKey)
+    static SourcePick onRow(const Key& rowKey, const juce::String& app = {}, const juce::String& title = {})
     {
         SourcePick pick;
         pick.kind = Kind::row;
         pick.key = rowKey;
+        pick.app = app;
+        pick.title = title;
         return pick;
     }
 
@@ -495,18 +501,43 @@ inline size_t resolvePick(const SourcePick& pick, const std::vector<Key>& rowKey
 }
 
 /**
- * Whether a window pick has to be dropped. Only a window pick that no row matches is in question,
- * and then Windows decides: if the handle is no longer a window, or is now owned by another
- * process, the window the person picked is gone (and the handle is free for reuse), so the pick
- * clears. If it still exists under its owner (hidden, minimised to the tray, on another virtual
+ * Whether a window pick has to be dropped. If the window was tagged when it was picked and the tag is
+ * not there now (`tagLost`), it closed, whatever the list says: a row that matches is another window
+ * of the same process with the same handle. Otherwise only a pick that no row matches is in
+ * question, and then Windows decides: if the handle is no longer a window, or is now owned by
+ * another process, the window the person picked is gone (and the handle is free for reuse), so the
+ * pick clears. If it still exists under its owner (hidden, minimised to the tray, on another virtual
  * desktop) it is kept, and resolves again when the window comes back.
  */
-inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowExists, juce::uint32 currentOwner)
+inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowExists, juce::uint32 currentOwner,
+                            bool tagLost)
 {
-    if (! pick.isWindow() || rowFound)
+    if (! pick.isWindow())
+        return false;
+
+    if (tagLost)
+        return true;
+
+    if (rowFound)
         return false;
 
     return ! windowExists || currentOwner != pick.key.ownerPid;
+}
+
+/**
+ * What the closed dropdown says when none of its items is selected. A pick that has no row for the
+ * moment is still the pick, so the box says what became of it and does not read as if nothing had
+ * been picked. Asked at every refresh, so it goes by itself when the window is back.
+ */
+inline juce::String chooserPrompt(const SourcePick& pick, bool rowFound, const juce::String& rowName)
+{
+    if (! pick.isRow())
+        return "Pick what to record";
+
+    if (rowFound)
+        return rowName;
+
+    return pick.isWindow() ? "Your window is not showing" : "No longer playing";
 }
 
 /**
@@ -524,18 +555,12 @@ inline std::optional<SourcePick> pickForItem(const std::vector<SourcePick>& item
 }
 
 /**
- * What a dropdown menu's result came to.
- *
- *  - `dismissed`: nothing was chosen, or the id was not one of the items.
- *  - `picked`: the item's pick, to become the pick as it was when the menu was built.
- *  - `closed`: the item named a row that is no longer there; the current pick is unchanged.
- */
-/**
  * A pick still means what it meant when it was offered. A window the list shows must still be a
  * row with the whole key: the process recording into a window can change under it (a tab starts
- * playing), and the item then no longer says what Record would take. A window the list does not
- * show is asked of Windows through `windowOwned` (hidden, on another desktop, or the list is
- * stale), and a windowless session must still be a row.
+ * playing), and the item then no longer says what Record would take. Windows is asked in every case
+ * that is left, through `windowOwned`: the list is a little behind, so a row in it may be of a window
+ * that has closed, and one it does not show may only be hidden or on another desktop. A
+ * windowless session must still be a row.
  */
 inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKeys, const std::vector<bool>& isGone,
                            const std::function<bool(const Key&)>& windowOwned)
@@ -545,7 +570,7 @@ inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKe
 
     if (pick.isWindow())
     {
-        bool listed = false;
+        bool listed = false, same = false;
 
         for (size_t i = 0; i < rowKeys.size(); ++i)
         {
@@ -554,18 +579,23 @@ inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKe
             if (isGone[i] || row.windowHandle != pick.key.windowHandle || row.ownerPid != pick.key.ownerPid)
                 continue;
 
-            if (row == pick.key)
-                return true;
-
             listed = true;
+            same = same || row == pick.key;
         }
 
-        return ! listed && windowOwned && windowOwned(pick.key);
+        return (same || ! listed) && windowOwned && windowOwned(pick.key);
     }
 
     return resolvePick(pick, rowKeys, isGone) != none;
 }
 
+/**
+ * What a dropdown menu's result came to.
+ *
+ *  - `dismissed`: nothing was chosen, or the id was not one of the items.
+ *  - `picked`: the item's pick, to become the pick as it was when the menu was built.
+ *  - `closed`: the item named a row that is no longer there; the current pick is unchanged.
+ */
 struct MenuChoice
 {
     enum class Kind { dismissed, picked, closed };
