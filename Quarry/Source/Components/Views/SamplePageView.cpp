@@ -101,7 +101,7 @@ constexpr int statusHeight = 34;
 
 /** What the status line says when the picked window is no longer in the list. */
 const String closedNotice = "The window you picked closed. Pick another.";
-const String notShowingNotice = "The window you picked is not showing. Record waits for it.";
+const String menuChangedNotice = "That item closed or changed while the menu was open. Pick again.";
 
 /** The application's name as it is read, rather than as the process table spells it. The
     extension is not something anyone picking a source is choosing between. */
@@ -175,11 +175,17 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     // The same choice the list offers, for the window that has no room for a list. Added as a
     // child component rather than made visible: only one of the two is ever on screen.
     mSourceChooser = std::make_unique<PickChooser>("Source");
-    mSourceChooser->setTextWhenNothingSelected(SourceOrder::chooserPrompt({}, false, {}));
+    mSourceChooser->setTextWhenNothingSelected(SourceOrder::chooserPrompt(SourceOrder::PickState::none));
     mSourceChooser->setTextWhenNoChoicesAvailable("No windows open");
     mSourceChooser->stillThere = [this](const SourceOrder::SourcePick& inPick) { return _pickIsLive(inPick); };
     mSourceChooser->onChoice = [this](const SourceOrder::MenuChoice& inChoice) { _chooserChoice(inChoice); };
     addChildComponent(*mSourceChooser);
+
+    mStatusTip.text = [this]() {
+        const auto said = mDownloadNote.resolve(mStatusText);
+        return mStatusDetails.isNotEmpty() && said == mStatusDetailsFor ? said + "\n" + mStatusDetails : said;
+    };
+    addAndMakeVisible(mStatusTip);
 
     mRecordButton = std::make_unique<TextButton>("RECORD");
     quarry::lnf::setRole(*mRecordButton, quarry::lnf::Role::primary);
@@ -242,6 +248,9 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mLibraryView->onTranscribe = [this](const quarry::sampler::LibraryEntry&) { _openSelectedInTranscribe(); };
     mLibraryView->onReveal = [this](const quarry::sampler::LibraryEntry&) { _revealSelected(); };
     mLibraryView->onDelete = [this](const quarry::sampler::LibraryEntry&) { _deleteSelected(); };
+    mLibraryView->onTagToggled = [this](const quarry::sampler::LibraryEntry& before, const String& name, bool on) {
+        _saveTag(before, name, on);
+    };
     addAndMakeVisible(*mLibraryView);
 
     mLinkBox = std::make_unique<TextEditor>("Link");
@@ -446,7 +455,9 @@ String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecaus
     if (written.ok)
         mLastWrittenFile = written.audioFile;
 
-    return quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    mStatusDetails = quarry::sampler::filedDetails(written);
+    mStatusDetailsFor = quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    return mStatusDetailsFor;
 }
 
 String SamplePageView::_finishPieces(bool& outWritten, const String& stoppedBecause)
@@ -463,7 +474,9 @@ String SamplePageView::_finishPieces(bool& outWritten, const String& stoppedBeca
         }
     }
 
-    return quarry::sampler::filedStatus(takes, stoppedBecause);
+    mStatusDetails = quarry::sampler::filedDetails(takes);
+    mStatusDetailsFor = quarry::sampler::filedStatus(takes, stoppedBecause);
+    return mStatusDetailsFor;
 }
 
 void SamplePageView::_discardPicture()
@@ -516,6 +529,7 @@ void SamplePageView::resized()
         column.removeFromBottom(10);
 
         mStatusBounds = column.removeFromBottom(statusHeight);
+        mStatusTip.setBounds(mStatusBounds);
         column.removeFromBottom(4);
 
         mMeterBounds = column.removeFromBottom(meterHeight);
@@ -539,6 +553,7 @@ void SamplePageView::resized()
     rail.removeFromBottom(14);
 
     mStatusBounds = rail.removeFromBottom(statusHeight);
+    mStatusTip.setBounds(mStatusBounds);
     rail.removeFromBottom(4);
 
     // The record meter sits directly above the status line, so what is arriving and what is
@@ -703,7 +718,7 @@ void SamplePageView::_paintSelection(Graphics& g)
     if (! everything && source == nullptr)
     {
         g.setColour(TEXT_DIM);
-        g.drawFittedText(_selectionLost() ? _lostPickText() : String("Nothing picked yet."),
+        g.drawFittedText(_selectionLost() ? SourceOrder::lostPickText(_pickState()) : String("Nothing picked yet."),
                          area, Justification::topLeft, 2);
         return;
     }
@@ -1057,13 +1072,16 @@ void SamplePageView::timerCallback()
                 mPictureStoppedNote = " (picture stopped: " + pictureFailure + ")";
         }
 
-        mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
-                    + (mPictureStoppedNote.isNotEmpty() ? mPictureStoppedNote
-                       : mTakeHasPicture                ? String(", with picture")
-                                                        : String())
-                    + (! mSplitting ? mOneTakeNote
-                                    : quarry::sampler::splitProgress(mRecorder->isWatching(), mRecorder->followsNowPlaying(),
-                                                                     mRecorder->titleChanges()));
+        // A tag that could not be saved says so for a few seconds first: this line is rewritten
+        // on every tick, and the message would otherwise be gone before it could be read.
+        if (Time::getCurrentTime() >= mStatusHeldUntil)
+            mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
+                        + (mPictureStoppedNote.isNotEmpty() ? mPictureStoppedNote
+                           : mTakeHasPicture                ? String(", with picture")
+                                                            : String())
+                        + (! mSplitting ? mOneTakeNote
+                                        : quarry::sampler::splitProgress(mRecorder->isWatching(), mRecorder->followsNowPlaying(),
+                                                                         mRecorder->titleChanges()));
     }
     else
     {
@@ -1473,8 +1491,7 @@ void SamplePageView::_applySourceFilter(bool hold)
     // that entry again is then a change.
     _syncChooserSelection();
 
-    if (mPick.isWindow() && ! _selectionLost())
-        _clearNotice(notShowingNotice);
+    _clearLostNotice();
 
     _updateEnablements();
 }
@@ -1765,7 +1782,8 @@ bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick)
     }
 
     _clearNotice(closedNotice);
-    _clearNotice(notShowingNotice);
+    _clearNotice(menuChangedNotice);
+    _clearLostNotice();
     return true;
 }
 
@@ -1786,14 +1804,28 @@ void SamplePageView::_clearNotice(const String& inNotice)
         mStatusText = {};
 }
 
-String SamplePageView::_lostPickText() const
+void SamplePageView::_clearLostNotice()
 {
-    // A window pick with no row is a window that still exists but is not listed (hidden, on
-    // another desktop): one that closed has already been cleared. A windowless session has no
-    // such state, so with no row it has stopped or turned into a window.
-    return mPick.isWindow()
-             ? notShowingNotice
-             : String("The application you picked is no longer playing. Pick another.");
+    using State = SourceOrder::PickState;
+    const auto now = _pickState();
+
+    for (const auto state : { State::soundMoved, State::notShowing, State::stopped })
+        if (state != now)
+            _clearNotice(SourceOrder::lostPickText(state));
+}
+
+SourceOrder::PickState SamplePageView::_pickState() const
+{
+    std::vector<SourceOrder::Key> keys;
+    std::vector<bool> isGone;
+
+    for (const auto& source : mSources)
+    {
+        keys.push_back(_keyOf(source));
+        isGone.push_back(source.gone);
+    }
+
+    return SourceOrder::pickState(mPick, keys, isGone);
 }
 
 bool SamplePageView::_selectionLost() const
@@ -1940,7 +1972,7 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
                 break;
 
             case quarry::sampler::PickedWindow::notShowing:
-                mStatusText = notShowingNotice;
+                mStatusText = SourceOrder::lostPickText(SourceOrder::PickState::notShowing);
                 repaint();
                 return;
 
@@ -1958,7 +1990,7 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
 
     if (! everything && source == nullptr)
     {
-        mStatusText = _selectionLost() ? _lostPickText() : String("Pick an application first.");
+        mStatusText = _selectionLost() ? SourceOrder::lostPickText(_pickState()) : String("Pick an application first.");
         repaint();
         return;
     }
@@ -2319,7 +2351,7 @@ void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
         // The pick is what the item meant when the menu was built, checked live by the chooser and
         // once more as the window is taken hold of.
         if (inChoice.kind == Kind::closed || ! _pick(inChoice.pick))
-            mStatusText = "That item closed or changed while the menu was open. Pick again.";
+            mStatusText = menuChangedNotice;
         else if (mChosen.soundOnly.isNotEmpty())
             mStatusText = "Ready to record." + _soundOnlyNote();
         else if (mStatusText.contains(" Sound only: "))
@@ -2363,7 +2395,7 @@ void SamplePageView::_syncChooserSelection()
     // A pick that is hidden for now has no item. The box says so, and it goes when the window is back.
     const auto* source = _selectedSource();
     mSourceChooser->setTextWhenNothingSelected(
-        SourceOrder::chooserPrompt(mPick, source != nullptr, source != nullptr ? _titleOf(*source) : String()));
+        SourceOrder::chooserPrompt(_pickState(), source != nullptr ? _titleOf(*source) : String()));
     mSourceChooser->setSelectedId(wanted, dontSendNotification);
 }
 
@@ -2459,6 +2491,53 @@ void SamplePageView::_deleteSelected()
 
     _rescanLibrary();
     repaint();
+}
+
+void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn)
+{
+    StringArray onDisk;
+
+    // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
+    // view has already shown the change, so there is nothing to wait for and nothing to hide. A
+    // sidecar that cannot be written is refused at once, a swap that fails gives up within
+    // 60 ms (SampleLibrary::replaceText), and a take another Quarry is saving is refused at once
+    // rather than waited for. What is left is a folder on a share that has stalled, which holds
+    // this up as it holds up delete and every other thing the page does with a file.
+    bool busy = false;
+
+    if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk, &busy))
+    {
+        // The sidecar is untouched, so what is on disk is what the take had before. Put the view
+        // back to it rather than leave a tag on screen that a rescan would take away.
+        mLibraryView->setTags(inBefore.audioFile, inBefore.tags);
+        mStatusText = busy ? "Another Quarry is saving tags for " + inBefore.displayName() + ". Click the tag again."
+                           : "Could not save the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = Time::getCurrentTime() + RelativeTime::seconds(6.0);
+        mTagFailureText = mStatusText;
+        repaint();
+        return;
+    }
+
+    // Saved. A failure message still showing is out of date, and following it would undo this.
+    // Only that message goes: anything else on the status line since is left as it is.
+    if (mTagFailureText.isNotEmpty() && mStatusText == mTagFailureText)
+    {
+        mStatusText = "Saved the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = {};
+        repaint();
+    }
+
+    mTagFailureText = {};
+
+    // The file is the record. It can hold a tag the view had not seen (the view's copy is from the
+    // last scan), and then what the view guessed is not what is there.
+    if (onDisk != quarry::sampler::taketags::toggled(inBefore.tags, inName))
+        mLibraryView->setTags(inBefore.audioFile, onDisk);
+
+    // A scan that is running may have read this sidecar before the write, and would then put the
+    // old tags back when it lands. Another once it finishes reads the new ones.
+    if (mScanRunning.load())
+        mRescanAgain.store(true);
 }
 
 void SamplePageView::_chooseFolder()

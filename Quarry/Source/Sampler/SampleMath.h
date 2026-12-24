@@ -776,11 +776,40 @@ inline juce::String dateFolder(juce::Time when)
     return when.formatted("%Y-%m");
 }
 
-/** What a song is called when there is an artist too. Left out when the title already says it, as a
-    video's does ("Artist - Song", from a channel of nearly that name). */
+/** True when a song's title says who it is by. Either the artist's name is in it as it stands, or the
+    title starts with it ("Some Band - First Song") and the artist is the name of their channel
+    ("SomeBandVEVO", "Some Band - Topic"). A dash alone says nothing: "Intro - Live" is a title. */
+inline bool titleNamesArtist(const juce::String& title, const juce::String& artist)
+{
+    if (title.containsWholeWordIgnoreCase(artist))
+        return true;
+
+    const auto plain = [](const juce::String& text)
+    {
+        const auto lower = text.toLowerCase();
+        juce::String letters;
+
+        for (auto c = lower.getCharPointer(); ! c.isEmpty(); ++c)
+            if (c.isLetterOrDigit())
+                letters << juce::String::charToString(*c);
+
+        return letters;
+    };
+    const auto first = plain(title.upToFirstOccurrenceOf(" - ", false, false));
+    const auto channel = plain(artist);
+
+    if (! title.contains(" - ") || first.isEmpty() || ! channel.startsWith(first))
+        return false;
+
+    static const juce::StringArray endings { "", "vevo", "topic", "official", "tv", "music", "channel", "officialchannel" };
+    return endings.contains(channel.substring(first.length()));
+}
+
+/** What a song is called when there is an artist too. The artist is left out only when the title
+    already says who it is, as a video's often does. */
 inline juce::String mediaName(const juce::String& artist, const juce::String& title)
 {
-    if (artist.isEmpty() || title.isEmpty() || title.contains(" - ") || title.containsIgnoreCase(artist))
+    if (artist.isEmpty() || title.isEmpty() || titleNamesArtist(title, artist))
         return title;
 
     return artist + " - " + title;

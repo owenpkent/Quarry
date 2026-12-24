@@ -489,7 +489,8 @@ int playSongs(const juce::File& root)
     const auto good = followed && saysSo && changes == 1 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok && secret
                    && pieces[0].metadata.media.title == "Intro - Live" && pieces[0].metadata.media.artist == "North"
                    && pieces[1].metadata.media.title == "Intro - Live" && pieces[1].metadata.media.artist == "South"
-                   && pieces[1].audioFile.getFileName().startsWith("Intro - Live")
+                   && pieces[0].audioFile.getFileName().startsWith("North - Intro - Live")
+                   && pieces[1].audioFile.getFileName().startsWith("South - Intro - Live")
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 
@@ -750,6 +751,9 @@ int keepThePicture(const juce::File& root)
 
     if (const auto started = recorder.start(self, root); started.failed())
     {
+        // Or the next run in this folder would find them and stop.
+        month.deleteFile();
+        picture.tempFile.deleteFile();
         std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
         return 1;
     }
@@ -765,7 +769,7 @@ int keepThePicture(const juce::File& root)
     const auto twice = recorder.stop(&picture);
     recorder.discard();
 
-    std::printf("%.1f s recorded. %s\n", heard, quarry::sampler::filedStatus(take).toRawUTF8());
+    std::printf("%.1f s recorded. %s\n", heard, (quarry::sampler::filedStatus(take) + "\n" + quarry::sampler::filedDetails(take)).toRawUTF8());
     const auto good = heard > 0.5 && ! take.ok && ! twice.ok && twice.looseVideo == juce::File()
                    && take.looseVideo.loadFileAsString() == "a finished picture";
     std::printf("%s\n", good ? "PASSED" : "FAILED: the picture is gone");

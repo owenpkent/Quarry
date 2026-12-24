@@ -525,19 +525,70 @@ inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowEx
 }
 
 /**
+ * Where a pick stands against the list.
+ *
+ *  - `none`: no row was picked.
+ *  - `listed`: its row is there.
+ *  - `soundMoved`: its window is there, but another process makes its sound now, as when a silent
+ *    browser window starts to play. Record would take something else than the row that was picked
+ *    said, so the window has to be picked again.
+ *  - `notShowing`: its window is not listed. It is hidden or on another desktop, because one that
+ *    closed clears the pick (shouldClearPick).
+ *  - `stopped`: it was a session without a window, and has ended.
+ */
+enum class PickState { none, listed, soundMoved, notShowing, stopped };
+
+inline PickState pickState(const SourcePick& pick, const std::vector<Key>& rowKeys, const std::vector<bool>& isGone)
+{
+    if (! pick.isRow())
+        return PickState::none;
+
+    if (resolvePick(pick, rowKeys, isGone) != none)
+        return PickState::listed;
+
+    if (! pick.isWindow())
+        return PickState::stopped;
+
+    for (size_t i = 0; i < rowKeys.size(); ++i)
+        if (! isGone[i] && rowKeys[i].windowHandle == pick.key.windowHandle && rowKeys[i].ownerPid == pick.key.ownerPid)
+            return PickState::soundMoved;
+
+    return PickState::notShowing;
+}
+
+/**
  * What the closed dropdown says when none of its items is selected. A pick that has no row for the
  * moment is still the pick, so the box says what became of it and does not read as if nothing had
  * been picked. Asked at every refresh, so it goes by itself when the window is back.
  */
-inline juce::String chooserPrompt(const SourcePick& pick, bool rowFound, const juce::String& rowName)
+inline juce::String chooserPrompt(PickState state, const juce::String& rowName = {})
 {
-    if (! pick.isRow())
-        return "Pick what to record";
+    switch (state)
+    {
+        case PickState::listed:     return rowName;
+        case PickState::soundMoved: return "Sound source changed, pick again";
+        case PickState::notShowing: return "Your window is not showing";
+        case PickState::stopped:    return "No longer playing";
+        case PickState::none:       break;
+    }
 
-    if (rowFound)
-        return rowName;
+    return "Pick what to record";
+}
 
-    return pick.isWindow() ? "Your window is not showing" : "No longer playing";
+/** The same in the status line and the detail block, where there is room for a sentence. Empty for
+    a pick that is listed, and for none. */
+inline juce::String lostPickText(PickState state)
+{
+    switch (state)
+    {
+        case PickState::soundMoved: return "The sound source of your window changed. Pick it again.";
+        case PickState::notShowing: return "The window you picked is not showing. Record waits for it.";
+        case PickState::stopped:    return "The application you picked is no longer playing. Pick another.";
+        case PickState::none:
+        case PickState::listed:     break;
+    }
+
+    return {};
 }
 
 /**

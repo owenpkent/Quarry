@@ -132,7 +132,8 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
 
     if (! folder.createDirectory())
     {
-        result.message = "Could not create " + folder.getFullPathName();
+        result.message = "Sound not saved";
+        result.details = "Could not create " + folder.getFullPathName();
         return result;
     }
 
@@ -170,7 +171,8 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
 
     if (! stream->openedOk())
     {
-        result.message = "Could not write " + audioFile.getFullPathName();
+        result.message = "Sound not saved";
+        result.details = "Could not write " + audioFile.getFullPathName() + ". The disk may be full.";
         return result;
     }
 
@@ -187,12 +189,14 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
         if (wav.headerBytes > 0 && audioFile.getSize() > wav.headerBytes)
         {
             result.audioFile = audioFile;
-            result.message = audioFile.getFileName() + " could not be finished, and will not open as it is. The disk may be full.";
+            result.message = "Sound not finished, its file will not open as it is";
+            result.details = "The disk may be full.";
             return result;
         }
 
         audioFile.deleteFile();
-        result.message = "Could not write " + audioFile.getFullPathName();
+        result.message = "Sound not saved";
+        result.details = "Could not write " + audioFile.getFullPathName() + ". The disk may be full.";
         return result;
     }
 
@@ -272,11 +276,16 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     result.metadata = metadata;
 
     if (! complete)
+    {
         result.message = "Only the first " + juce::String(metadata.audio.durationSec, 1) + " s of "
-                       + juce::String((double) (last - first) / sampleRate, 1) + " s could be saved, in "
-                       + audioFile.getFileName() + ". The disk may be full.";
+                       + juce::String((double) (last - first) / sampleRate, 1) + " s saved";
+        result.details = "The disk may be full.";
+    }
     else if (! described)
-        result.message = "Wrote the audio but could not write " + sidecarFile.getFileName();
+    {
+        result.message = "Sound saved, but not its details";
+        result.details = "Could not write " + sidecarFile.getFullPathName();
+    }
     else
     {
         result.ok = true;
@@ -299,26 +308,41 @@ void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time record
     take.looseVideo = video->tempFile.moveFileTo(found) ? found : video->tempFile;
 }
 
-/** `saved` and why the recording ended, if it ended by itself, the one that matters more first. */
-static juce::String withReason(const juce::String& saved, bool allSaved, const juce::String& stoppedBecause)
-{
-    if (stoppedBecause.isEmpty())
-        return saved;
-
-    return allSaved ? stoppedBecause.trimCharactersAtEnd(".") + ". " + saved
-                    : saved.trimCharactersAtEnd(".") + ". " + stoppedBecause;
-}
-
 juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem, const juce::String& stoppedBecause)
 {
-    auto saved = take.ok ? take.message + "  ->  " + take.audioFile.getFileName() : take.message;
+    juce::StringArray said { take.message };
 
     if (take.looseVideo != juce::File())
-        saved << " (the picture is safe, in " << take.looseVideo.getFileName() << ")";
+        said.add("Picture saved in " + take.looseVideo.getFileName());
     else if (take.ok && pictureProblem.isNotEmpty())
-        saved << " (no picture: " << pictureProblem << ")";
+        said.add("No picture: " + pictureProblem);
 
-    return withReason(saved, take.ok && take.looseVideo == juce::File() && pictureProblem.isEmpty(), stoppedBecause);
+    // Why it stopped is the news when everything was saved, and otherwise it is not.
+    if (stoppedBecause.isNotEmpty())
+        said.insert(take.ok && said.size() == 1 ? 0 : -1, stoppedBecause);
+
+    for (auto& part : said)
+        part = part.trimCharactersAtEnd(".");
+
+    const auto line = said.joinIntoString(". ");
+    return take.audioFile != juce::File() ? line + "  ->  " + take.audioFile.getFileName() : line;
+}
+
+juce::String filedDetails(const FiledTake& take)
+{
+    if (take.details.isEmpty() && take.looseVideo == juce::File())
+        return {};
+
+    juce::StringArray lines { take.details };
+
+    if (take.audioFile != juce::File())
+        lines.add("Sound: " + take.audioFile.getFullPathName());
+
+    if (take.looseVideo != juce::File())
+        lines.add("Picture: " + take.looseVideo.getFullPathName());
+
+    lines.removeEmptyStrings();
+    return lines.joinIntoString("\n");
 }
 
 juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::String& stoppedBecause)
@@ -337,10 +361,31 @@ juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::Strin
             problem = piece.message;
     }
 
-    const auto saved = problem.isEmpty() ? "Kept " + juce::String(kept) + " takes"
-                                         : problem + " (" + juce::String(kept) + " of " + juce::String((int) pieces.size()) + " takes kept)";
+    // No file is named: there are several, and the one that failed is in the details.
+    juce::StringArray said;
 
-    return withReason(saved, problem.isEmpty(), stoppedBecause);
+    if (problem.isEmpty())
+        said = { stoppedBecause, "Kept " + juce::String(kept) + " takes" };
+    else
+        said = { problem, juce::String(kept) + " of " + juce::String((int) pieces.size()) + " takes kept", stoppedBecause };
+
+    said.removeEmptyStrings();
+
+    for (auto& part : said)
+        part = part.trimCharactersAtEnd(".");
+
+    return said.joinIntoString(". ");
+}
+
+juce::String filedDetails(const std::vector<FiledTake>& pieces)
+{
+    juce::StringArray lines;
+
+    for (const auto& piece : pieces)
+        lines.add(filedDetails(piece));
+
+    lines.removeEmptyStrings();
+    return lines.joinIntoString("\n");
 }
 
 } // namespace quarry::sampler

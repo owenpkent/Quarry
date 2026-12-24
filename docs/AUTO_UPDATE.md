@@ -54,6 +54,15 @@ differed, which would have offered an older release.)
 10. The installer waits for our process to exit, installs, and relaunches `Quarry.exe --updated`
    unelevated. The standalone shows "Updated to Quarry X.Y.Z".
 
+Only one standalone Quarry runs at a time (`Quarry/Source/StandaloneApp.cpp`), which the
+relaunch has to live with. The installer starts the new `Quarry.exe` only after the old process
+has exited, and the old one gives up its claim as the last thing it does, so the new one finds
+nothing in its way. If a Quarry that holds the claim has no window (it is still starting, or
+still closing), a new launch waits up to three seconds for it to go, and if it is still there
+says Quarry is already open instead of opening. A Quarry
+started by hand while the installer is working is the one that stays: the installer's relaunch
+brings that window forward and goes away, so the "Updated to Quarry X.Y.Z" line is not shown.
+
 If the installer finds the VST3 binary locked by a host anyway (a host opened between step 6 and
 the install), it does not install and relaunches `Quarry.exe --update-blocked`. The standalone
 shows "Update not installed: a DAW had the Quarry plugin loaded. Close it and choose Install
