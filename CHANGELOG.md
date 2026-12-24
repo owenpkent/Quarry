@@ -38,6 +38,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Only one Quarry runs at a time. Starting it again brings the window that is already open to
+  the front, restored if it was minimised, and does not open a second; if that Quarry has
+  stopped responding, a message says to close it from Task Manager. On macOS and Linux the
+  second launch says Quarry is already open and leaves switching to you. Two windows were two
+  views of one captures folder and one settings file with no knowledge of each other, and the
+  second to close wrote its settings over the first's. The plugin inside a DAW is not counted:
+  it can be open alongside the app, and a host can load it more than once.
 - build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
   comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
   opened by right-click may be the only path to what it holds, while a right-click that acts

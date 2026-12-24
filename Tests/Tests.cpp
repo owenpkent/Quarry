@@ -40,6 +40,7 @@
 // focus_ring_test.h if it lands before them in this file's one translation unit. Same reason
 // TranscriptionManager.cpp includes SidecarClient.h last.
 #include "sidecar_client_test.h"
+#include "instance_claim_test.h"
 
 int main()
 {
@@ -144,6 +145,9 @@ int main()
 
     std::cout << std::endl << "DOWNLOAD LEDGER TEST" << std::endl;
     result |= !download_ledger_test();
+
+    std::cout << std::endl << "INSTANCE CLAIM TEST" << std::endl;
+    result |= !instance_claim_test();
 
     return result;
 }

@@ -16,6 +16,7 @@ file(GLOB_RECURSE HEADERS_TESTS ${CMAKE_CURRENT_LIST_DIR}/../Lib/*.h)
 target_sources(${PROJECT_NAME} PRIVATE Tests.cpp ${SOURCES_TESTS} ${HEADERS_TESTS}
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleLibrary.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdatePolicy.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/InstanceClaim.cpp
         $<$<BOOL:${WIN32}>:${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdateInstaller.cpp>
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/MidiFile/MidiFileWriter.cpp)
 
