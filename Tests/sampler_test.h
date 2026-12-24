@@ -104,6 +104,24 @@ inline bool sampler_test()
         checkNear(bounds.startSample, 4000, 50, "padding pulls the start back");
         check(bounds.endSample == 10000, "padding cannot run past the end");
     }
+    {
+        // More samples than an int counts, as two hours at 384 kHz is. Shown the same silence over
+        // and over, with one sound in it past where an int would have wrapped.
+        std::vector<float> run(1 << 24, 0.0f);
+        const float* pointers[1] = { run.data() };
+        TrimFinder finder(1.0f, -60.0f);
+
+        for (int i = 0; i < 129; ++i)
+        {
+            run[5] = i == 128 ? 1.0f : 0.0f;
+            finder.add(pointers, 1, (int) run.size());
+        }
+
+        const auto bounds = finder.finish(0);
+        const auto at = (std::int64_t) 128 * (1 << 24) + 5;
+        check(bounds.foundSound && bounds.startSample == at && bounds.endSample == at + 1, "a very long take is counted right");
+        check(TrimFinder(0.0f, -60.0f).finish(0).endSample == 0, "and nothing at all is nothing");
+    }
 
     //==========================================================================
     // Loudness. A 1 kHz sine at -20 dBFS on both channels is the calibration case the

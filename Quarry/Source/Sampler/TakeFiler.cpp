@@ -1,0 +1,319 @@
+//
+// Filing a stretch of recorded sound: wav, screenshot, video, sidecar.
+//
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include "TakeFiler.h"
+
+namespace quarry::sampler
+{
+
+WavWritten writeWav(std::unique_ptr<juce::OutputStream> stream, const TakeAudio& audio, std::int64_t from,
+                    std::int64_t to, double sampleRate, const juce::StringPairArray& tags)
+{
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(
+        wav.createWriterFor(stream.get(), sampleRate, (unsigned int) audio.channels(), 32, tags, 0));
+
+    if (writer == nullptr)
+        return {};
+
+    // The writer owns the stream from here, and has already put the header in it.
+    WavWritten written;
+    written.headerBytes = stream.release()->getPosition();
+
+    // Float32 straight through: what loopback handed us is what lands on disk, with no
+    // conversion, no dither and no decision about peaks over 0 dBFS.
+    audio.forEachRun(from, to, [&](const float* const* run, int count)
+    {
+        if (! writer->writeFromFloatArrays(run, audio.channels(), count))
+            return false;
+
+        written.frames += count;
+        return true;
+    });
+
+    return written;
+}
+
+/** How many frames a reader finds in it. */
+static std::int64_t readableFrames(const juce::File& file)
+{
+    auto stream = file.createInputStream();
+
+    if (stream == nullptr)
+        return 0;
+
+    const std::unique_ptr<juce::AudioFormatReader> reader(juce::WavAudioFormat().createReaderFor(stream.release(), true));
+    return reader != nullptr ? (std::int64_t) reader->lengthInSamples : 0;
+}
+
+std::int64_t repairWav(const juce::File& file, std::int64_t headerBytes, std::int64_t wanted, int channels)
+{
+    const auto frameBytes = (std::int64_t) channels * (std::int64_t) sizeof(float);
+    const auto frames = juce::jmin(wanted, ((std::int64_t) file.getSize() - headerBytes) / frameBytes);
+
+    if (headerBytes < 48 || frames <= 0)
+        return 0;
+
+    if (readableFrames(file) == frames)
+        return frames;
+
+    if (juce::FileOutputStream out(file); out.openedOk())
+    {
+        const auto soundBytes = frames * frameBytes;
+        const auto riffBytes = headerBytes - 8 + soundBytes;
+
+        // Nothing past the last whole frame. It also gives a full disk a little back.
+        out.setPosition(headerBytes + soundBytes);
+        out.truncate();
+
+        // The writer leaves a chunk of padding after "WAVE" that is as big as the one a wav over
+        // 4 GB needs, so either kind of header fits where the old one is.
+        const auto large = riffBytes >= 0xffffffffLL;
+
+        out.setPosition(0);
+        out.write(large ? "RF64" : "RIFF", 4);
+        out.writeInt(large ? -1 : (int) (juce::uint32) riffBytes);
+
+        if (large)
+        {
+            out.setPosition(12);
+            out.write("ds64", 4);
+            out.setPosition(20);
+            out.writeInt64(riffBytes);
+            out.writeInt64(soundBytes);
+            out.writeInt64(frames);
+        }
+
+        out.setPosition(headerBytes - 4);
+        out.writeInt(large ? -1 : (int) (juce::uint32) soundBytes);
+        out.flush();
+    }
+
+    // The header may be one that could not be put right, and says more than is there. A reader makes
+    // up silence for the difference, so what it finds is not enough to go by.
+    return juce::jmin(frames, readableFrames(file));
+}
+
+TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate, Trim trim)
+{
+    const auto padding = (int) (sampleRate * 0.002);
+    return trim == Trim::silenceOnly ? audio.soundBounds(from, to, padding) : audio.trimBounds(from, to, -60.0f, padding);
+}
+
+FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
+                   SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
+                   const CompanionVideo* video, Trim trim)
+{
+    FiledTake result;
+
+    // Trim to where the sound is. A capture with no sound keeps its whole range rather than
+    // collapsing to nothing, and says so, because a zero length file downstream reads as a
+    // bug rather than as an empty take.
+    const auto bounds = trimmed(audio, from, to, sampleRate, trim);
+    const auto first = from + bounds.startSample;
+    const auto last = from + bounds.endSample;
+
+    metadata.audio.sampleRate  = sampleRate;
+    metadata.audio.channels    = audio.channels();
+    metadata.audio.durationSec = (double) (last - first) / sampleRate;
+    metadata.audio.loudness    = audio.loudness(first, last, sampleRate);
+
+    metadata.trim.foundSound          = bounds.foundSound;
+    metadata.trim.startSec            = (double) bounds.startSample / sampleRate;
+    metadata.trim.endSec              = (double) bounds.endSample / sampleRate;
+    metadata.trim.originalDurationSec = (double) (to - from) / sampleRate;
+
+    //==========================================================================
+    // Where it goes.
+    const auto folder = libraryRoot.getChildFile(dateFolder(metadata.capturedAt));
+
+    if (! folder.createDirectory())
+    {
+        result.message = "Could not create " + folder.getFullPathName();
+        return result;
+    }
+
+    const auto titleForName = metadata.media.known && metadata.media.title.isNotEmpty()
+                                ? metadata.media.title
+                                : metadata.source.windowTitle;
+
+    const auto stem = uniqueStem(sampleStem(metadata.capturedAt, metadata.source.processName, titleForName,
+                                            metadata.source.url),
+                                 [&folder](const juce::String& candidate)
+                                 {
+                                     return folder.getChildFile(candidate + ".wav").existsAsFile();
+                                 });
+
+    const auto audioFile   = folder.getChildFile(stem + ".wav");
+    const auto sidecarFile = folder.getChildFile(stem + ".json");
+
+    //==========================================================================
+    // The audio.
+    juce::StringPairArray tags;
+    tags.set(juce::WavAudioFormat::bwavDescription, metadata.description());
+    tags.set(juce::WavAudioFormat::bwavOriginator, "Quarry");
+    tags.set(juce::WavAudioFormat::bwavOriginationDate, metadata.capturedAt.formatted("%Y-%m-%d"));
+    tags.set(juce::WavAudioFormat::bwavOriginationTime, metadata.capturedAt.formatted("%H:%M:%S"));
+    tags.set(juce::WavAudioFormat::riffInfoSoftware, "Quarry");
+    tags.set(juce::WavAudioFormat::riffInfoSource, metadata.source.processName);
+
+    if (metadata.source.windowTitle.isNotEmpty())
+        tags.set(juce::WavAudioFormat::riffInfoTitle, metadata.source.windowTitle);
+
+    if (metadata.media.known && metadata.media.artist.isNotEmpty())
+        tags.set(juce::WavAudioFormat::riffInfoArtist, metadata.media.artist);
+
+    auto stream = std::make_unique<juce::FileOutputStream>(audioFile);
+
+    if (! stream->openedOk())
+    {
+        result.message = "Could not write " + audioFile.getFullPathName();
+        return result;
+    }
+
+    const auto wav = writeWav(std::move(stream), audio, first, last, sampleRate, tags);
+
+    // The last of it goes out of the stream's buffer as it closes, where a failure has nobody
+    // to tell. What can be read back has the last word.
+    const auto written = repairWav(audioFile, wav.headerBytes, wav.frames, audio.channels());
+    const auto complete = written >= last - first;
+
+    if (written <= 0)
+    {
+        // Sound that is there but cannot be opened is still sound. Only an empty file goes.
+        if (wav.headerBytes > 0 && audioFile.getSize() > wav.headerBytes)
+        {
+            result.audioFile = audioFile;
+            result.message = audioFile.getFileName() + " could not be finished, and will not open as it is. The disk may be full.";
+            return result;
+        }
+
+        audioFile.deleteFile();
+        result.message = "Could not write " + audioFile.getFullPathName();
+        return result;
+    }
+
+    result.audioFile = audioFile;
+
+    if (! complete)
+    {
+        // Out of space, or the drive went away. The start of a take is worth more than nothing,
+        // so it stays, described as what it is.
+        metadata.audio.durationSec = (double) written / sampleRate;
+        metadata.audio.loudness    = audio.loudness(first, first + written, sampleRate);
+        metadata.trim.endSec       = metadata.trim.startSec + metadata.audio.durationSec;
+    }
+
+    //==========================================================================
+    // The picture, if there is one.
+    if (const auto imageFile = folder.getChildFile(stem + ".png"); screenshot.isValid() && ! imageFile.exists())
+    {
+        auto saved = false;
+
+        if (juce::FileOutputStream imageStream(imageFile); imageStream.openedOk())
+        {
+            juce::PNGImageFormat png;
+            saved = png.writeImageToStream(screenshot, imageStream);
+            imageStream.flush();
+            saved = saved && imageStream.getStatus().wasOk();
+        }
+
+        if (saved)
+            metadata.source.screenshotFile = imageFile.getFileName();
+        else
+            imageFile.deleteFile();
+    }
+
+    //==========================================================================
+    // The video, beside the wav and named for it. Moved rather than copied because it can
+    // be large; a copy and delete is the fallback for a temp file on another volume.
+    if (video != nullptr && video->tempFile.existsAsFile())
+    {
+        const auto videoFile = folder.getChildFile(stem + ".mp4");
+
+        // Another take's picture can have the name, if its wav is gone. Moving would replace it.
+        auto filed = ! videoFile.exists() && video->tempFile.moveFileTo(videoFile);
+
+        if (! filed && ! videoFile.exists())
+        {
+            // The original goes only once there is another one, whole.
+            filed = video->tempFile.copyFileTo(videoFile) && videoFile.getSize() == video->tempFile.getSize();
+
+            if (filed)
+                video->tempFile.deleteFile();
+            else
+                videoFile.deleteFile();
+        }
+
+        if (filed)
+        {
+            metadata.video.file = videoFile.getFileName();
+            metadata.video.width = video->width;
+            metadata.video.height = video->height;
+            metadata.video.fps = video->fps;
+            metadata.video.durationSec = video->durationSec;
+            result.videoFile = videoFile;
+        }
+    }
+
+    //==========================================================================
+    // The sidecar, which is the complete record and the thing a browser reads.
+    // Its size is checked too: on a full disk the replacing can succeed with nothing in the file.
+    const auto json = metadata.toJson();
+    const auto described = sidecarFile.replaceWithText(json)
+                        && sidecarFile.getSize() >= (juce::int64) json.getNumBytesAsUTF8();
+
+    if (described)
+        result.sidecarFile = sidecarFile;
+
+    result.metadata = metadata;
+
+    if (! complete)
+        result.message = "Only the first " + juce::String(metadata.audio.durationSec, 1) + " s of "
+                       + juce::String((double) (last - first) / sampleRate, 1) + " s could be saved, in "
+                       + audioFile.getFileName() + ". The disk may be full.";
+    else if (! described)
+        result.message = "Wrote the audio but could not write " + sidecarFile.getFileName();
+    else
+    {
+        result.ok = true;
+        result.message = bounds.foundSound
+                           ? juce::String("Kept ") + juce::String(metadata.audio.durationSec, 2) + " s"
+                           : "Kept a take with no sound in it";
+    }
+
+    return result;
+}
+
+void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time recordedAt)
+{
+    if (video == nullptr || take.videoFile != juce::File() || ! video->tempFile.existsAsFile())
+        return;
+
+    const auto found = video->tempFile.getParentDirectory()
+                           .getNonexistentChildFile("Recovered picture " + recordedAt.formatted("%Y-%m-%d %H%M%S"), ".mp4");
+
+    take.looseVideo = video->tempFile.moveFileTo(found) ? found : video->tempFile;
+}
+
+juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem, const juce::String& stoppedBecause)
+{
+    auto saved = take.ok ? take.message + "  ->  " + take.audioFile.getFileName() : take.message;
+
+    if (take.looseVideo != juce::File())
+        saved << " (the picture is safe, in " << take.looseVideo.getFileName() << ")";
+    else if (take.ok && pictureProblem.isNotEmpty())
+        saved << " (no picture: " << pictureProblem << ")";
+
+    if (stoppedBecause.isEmpty())
+        return saved;
+
+    const auto allSaved = take.ok && take.looseVideo == juce::File() && pictureProblem.isEmpty();
+    return allSaved ? stoppedBecause.trimCharactersAtEnd(".") + ". " + saved
+                    : saved.trimCharactersAtEnd(".") + ". " + stoppedBecause;
+}
+
+} // namespace quarry::sampler

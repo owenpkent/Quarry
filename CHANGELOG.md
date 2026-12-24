@@ -9,6 +9,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Saving a long capture needs far less memory. It used to take about five times the size of the
+  recording, near 14 GB for two hours, and now takes little more than the recording itself.
 - Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
   (title, date, time to the second) in one folder per month, `2026-11`, in place of
   `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count
@@ -47,6 +49,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   never filmed: the take goes on as sound only and says why. A pick of an application with no
   window records its sound only, with no title or screenshot, instead of describing a window
   that opened since.
+- A capture that cannot be saved whole, because the disk filled up or the drive went away, no
+  longer says "Kept". It says how much was saved and in which file, and that part still opens. If
+  even that cannot be arranged, it says so and leaves the unfinished file where it is. This also
+  holds when the recording ended by itself, where the reason for stopping used to cover it.
+- A finished picture is never deleted because its sound could not be saved. It stays in the capture
+  folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
+  names it.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
