@@ -142,7 +142,8 @@ private:
         enumeration so typing in the box costs a string compare rather than a round of COM. */
     void _applySourceFilter();
 
-    void _toggleRecording();
+    /** `stoppedBecause` is why a recording ends by itself, and empty when somebody pressed Stop. */
+    void _toggleRecording(const String& stoppedBecause = {});
 
     void _fixSelectedVolume();
 
@@ -202,7 +203,7 @@ private:
     /** Ends the running take and keeps it, picture included: the picture is finished first,
         then the recorder files both. Returns the line for the status text, and whether the
         take was written. The record button and the page's destructor both end a take here. */
-    String _finishTake(bool& outWritten);
+    String _finishTake(bool& outWritten, const String& stoppedBecause = {});
 
     /** Rebuilds the dropdown from mSources. Only when the list changes shape: doing it every
         refresh would shut a menu under the pointer four times a second. */

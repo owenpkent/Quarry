@@ -493,6 +493,93 @@ inline bool title_split_test()
         check(again.ok && again.audioFile != filed.audioFile, "the same name twice does not overwrite");
     }
 
+    // A finished picture outlives whatever goes wrong with the take it belongs to.
+    {
+        const auto audio = makeTake({ { 2, 0.5f } });
+        const auto captures = root.getChildFile("pictures");
+        captures.createDirectory();
+
+        const auto finished = [&](const juce::String& content)
+        {
+            CompanionVideo video;
+            video.tempFile = captures.getChildFile(".quarry-picture-test.mp4.part");
+            video.tempFile.replaceWithText(content);
+            return video;
+        };
+        const auto stop = [&](const CompanionVideo& video)
+        {
+            const auto about = describe("Film");
+            auto take = fileTake(audio, 0, audio.frames(), rate, about, {}, captures, &video);
+            keepPicture(take, &video, about.capturedAt);
+            return take;
+        };
+
+        const auto first = finished("first");
+        const auto good = stop(first);
+        check(good.ok && good.videoFile.loadFileAsString() == "first" && good.looseVideo == juce::File() && ! first.tempFile.exists(),
+              "a picture is filed beside its sound, and nothing is left over");
+        check(filedStatus(good).startsWith("Kept 2.00 s  ->  Film"), "and the status line says what was kept");
+
+        // The wav is deleted and its picture is not: the next take gets the name.
+        good.audioFile.deleteFile();
+        const auto second = stop(finished("second"));
+        check(second.ok && good.videoFile.loadFileAsString() == "first" && second.looseVideo.loadFileAsString() == "second",
+              "a take does not replace another's picture, and keeps its own");
+        check(filedStatus(second).contains(second.looseVideo.getFileName()), "and says where it is");
+
+        // Nothing of the sound can be written.
+        const auto month = captures.getChildFile(dateFolder(describe("Film").capturedAt));
+        check(month.deleteRecursively() && month.replaceWithText("not a folder"), "the month's folder cannot be made");
+        const auto third = stop(finished("third"));
+        check(! third.ok && third.looseVideo.loadFileAsString() == "third" && third.looseVideo != second.looseVideo
+                  && third.looseVideo.hasFileExtension("mp4") && second.looseVideo.loadFileAsString() == "second",
+              "a take that cannot be written leaves its picture, under a name of its own");
+        check(filedStatus(third).startsWith("Could not ") && filedStatus(third).contains(third.looseVideo.getFileName()),
+              "and the status line says both");
+
+        // Nothing was heard, so fileTake() was never asked.
+        FiledTake silent;
+        silent.message = "Nothing was captured.";
+        const auto fourth = finished("fourth");
+        keepPicture(silent, &fourth, juce::Time(2026, 11, 23, 12, 30, 15));
+        check(silent.looseVideo.loadFileAsString() == "fourth", "so does a recording with no sound at all");
+
+       #if JUCE_WINDOWS
+        // Another program has it open, and it cannot even be renamed. JUCE's own output stream lets
+        // others read and nothing else.
+        const auto held = finished("fifth");
+        {
+            juce::FileOutputStream holder(held.tempFile);
+            FiledTake stuck;
+            keepPicture(stuck, &held, juce::Time(2026, 11, 23, 12, 30, 15));
+            check(stuck.looseVideo == held.tempFile, "one that cannot be renamed is reported where it is");
+        }
+        check(held.tempFile.loadFileAsString() == "fifth", "and is still there");
+       #endif
+
+        FiledTake none;
+        keepPicture(none, nullptr, juce::Time());
+        check(none.looseVideo == juce::File(), "a take without a picture has none to keep");
+    }
+
+    // What the status line says of a recording that ended by itself.
+    {
+        FiledTake whole;
+        whole.ok = true;
+        whole.message = "Kept 10.00 s";
+        whole.audioFile = root.getChildFile("a.wav");
+        check(filedStatus(whole, {}, "The time limit was reached.") == "The time limit was reached. Kept 10.00 s  ->  a.wav",
+              "all saved: why it stopped, then what was kept");
+        check(filedStatus(whole, "the window closed", {}).endsWith("(no picture: the window closed)"), "a missing picture is said");
+
+        auto partial = whole;
+        partial.ok = false;
+        partial.message = "Only the first 4.1 s of 10.0 s could be saved, in a.wav. The disk may be full.";
+        check(filedStatus(partial) == partial.message, "a partial save says so when Stop was pressed");
+        check(filedStatus(partial, {}, "The time limit was reached.") == partial.message + " The time limit was reached.",
+              "and when the recording ended by itself, before why");
+    }
+
     // A quiet track between loud ones, one long enough for a file of its own and one that is not, and
     // one at the end, which leaves a single piece. Put back together from the files, frame by frame.
     for (const auto& [quiet, after, wanted] : std::vector<std::tuple<double, double, size_t>> { { 10, 12, 3 }, { 4, 12, 2 }, { 4, 0, 1 } })

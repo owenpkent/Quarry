@@ -93,8 +93,8 @@ public:
         rather than throwing. Calls endCapture() first if that has not been done.
 
         With a `video`, the picture is moved to `<stem>.mp4` beside the wav and named in the
-        sidecar. If the take is not written, the video's temp file is deleted, so a caller
-        that hands one over never has to clean up after a failure. */
+        sidecar. The file belongs to this call from here on, and it is never deleted: if it
+        cannot be filed, the result's `looseVideo` says where it is. */
     Written stop(const CompanionVideo* video = nullptr);
 
     /** The window whose title the next start() watches, so that stopPieces() can divide the take

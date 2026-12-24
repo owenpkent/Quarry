@@ -433,19 +433,6 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
 {
     Written result;
 
-    // The picture's temp file belongs to this call from here on. Whatever way it returns, a
-    // file still sitting at the temp path was not filed, and is deleted rather than left in
-    // the library folder for someone to find. A successful move leaves nothing to delete.
-    struct TempVideoGuard
-    {
-        const CompanionVideo* video;
-        ~TempVideoGuard()
-        {
-            if (video != nullptr)
-                video->tempFile.deleteFile();
-        }
-    } tempVideoGuard { video };
-
     const auto rate = _finishCapture(result);
 
     if (rate > 0.0)
@@ -453,6 +440,9 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
         _describe(0, pending, sourceImage);
         result = fileTake(audio, 0, audio.frames(), rate, pending, sourceImage, root, video);
     }
+
+    // However that went, and when there was no sound at all.
+    keepPicture(result, video, pending.capturedAt);
 
     reset();
     return result;

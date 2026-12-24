@@ -490,6 +490,12 @@ How it works (the method was proven in `tools/screen_spike`; the code is
   Bitrate is about 0.05 bit per pixel per frame, held between 4 and 30 Mbps.
 - The mp4 is written to a hidden `.quarry-picture-*.mp4.part` file in the capture folder and
   renamed beside the wav when the take is filed, so the library scan never sees a half file.
+- Once it is finished it is never deleted, whatever happens to the wav: a full disk, a folder that
+  cannot be made, no sound at all. It has one owner at a time. `ScreenRecorder` has it until
+  `finish()`, and `SampleRecorder::stop()` from then on, which files it or renames it to
+  `Recovered picture <date> <time>.mp4` in the capture folder (`keepPicture`), and the status line
+  names it. Such a file has no sidecar, so it is not in the library. The page deletes nothing after
+  Stop.
 
 **The sound is the wav's own samples, and it is never edited.** `SampleRecorder` forwards each
 block to the picture recorder, which counts samples and nothing else:
@@ -573,6 +579,8 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
 `SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
 `SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
 another, and checks that nothing of that one is read. It takes about half a minute.
+`SamplerSmoke picture <empty folder>` stops a recording whose sound cannot be written, and checks that its
+finished picture is still there.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.
 
 ---

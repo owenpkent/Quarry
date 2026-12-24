@@ -234,8 +234,21 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     {
         const auto videoFile = folder.getChildFile(stem + ".mp4");
 
-        if (video->tempFile.moveFileTo(videoFile)
-            || (video->tempFile.copyFileTo(videoFile) && video->tempFile.deleteFile()))
+        // Another take's picture can have the name, if its wav is gone. Moving would replace it.
+        auto filed = ! videoFile.exists() && video->tempFile.moveFileTo(videoFile);
+
+        if (! filed && ! videoFile.exists())
+        {
+            // The original goes only once there is another one, whole.
+            filed = video->tempFile.copyFileTo(videoFile) && videoFile.getSize() == video->tempFile.getSize();
+
+            if (filed)
+                video->tempFile.deleteFile();
+            else
+                videoFile.deleteFile();
+        }
+
+        if (filed)
         {
             metadata.video.file = videoFile.getFileName();
             metadata.video.width = video->width;
@@ -273,6 +286,34 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     }
 
     return result;
+}
+
+void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time recordedAt)
+{
+    if (video == nullptr || take.videoFile != juce::File() || ! video->tempFile.existsAsFile())
+        return;
+
+    const auto found = video->tempFile.getParentDirectory()
+                           .getNonexistentChildFile("Recovered picture " + recordedAt.formatted("%Y-%m-%d %H%M%S"), ".mp4");
+
+    take.looseVideo = video->tempFile.moveFileTo(found) ? found : video->tempFile;
+}
+
+juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem, const juce::String& stoppedBecause)
+{
+    auto saved = take.ok ? take.message + "  ->  " + take.audioFile.getFileName() : take.message;
+
+    if (take.looseVideo != juce::File())
+        saved << " (the picture is safe, in " << take.looseVideo.getFileName() << ")";
+    else if (take.ok && pictureProblem.isNotEmpty())
+        saved << " (no picture: " << pictureProblem << ")";
+
+    if (stoppedBecause.isEmpty())
+        return saved;
+
+    const auto allSaved = take.ok && take.looseVideo == juce::File() && pictureProblem.isEmpty();
+    return allSaved ? stoppedBecause.trimCharactersAtEnd(".") + ". " + saved
+                    : saved.trimCharactersAtEnd(".") + ". " + stoppedBecause;
 }
 
 } // namespace quarry::sampler

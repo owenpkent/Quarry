@@ -577,6 +577,56 @@ int reuseHandle(const juce::File& root)
     return good ? 0 : 1;
 }
 
+/** Stop, with a finished picture in hand and nowhere to write the sound. The picture has to be left. */
+int keepThePicture(const juce::File& root)
+{
+    const auto song = quietSong();
+    okstudio::capture::AudioSession self;
+    self.processId = GetCurrentProcessId();
+    self.processName = "SamplerSmoke.exe";
+
+    // A file is where the month's folder goes.
+    root.createDirectory();
+    const auto month = root.getChildFile(quarry::sampler::dateFolder(juce::Time::getCurrentTime()));
+
+    if (month.exists())
+    {
+        std::printf("FAILED: give this an empty folder\n");
+        return 1;
+    }
+
+    month.replaceWithText("not a folder");
+
+    SampleRecorder::CompanionVideo picture;
+    picture.tempFile = root.getChildFile(".quarry-picture-smoke.mp4.part");
+    picture.tempFile.replaceWithText("a finished picture");
+
+    SampleRecorder recorder;
+
+    if (const auto started = recorder.start(self, root); started.failed())
+    {
+        std::printf("FAILED to start: %s\n", started.getErrorMessage().toRawUTF8());
+        return 1;
+    }
+
+    PlaySoundW((LPCWSTR) song.getData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    juce::Thread::sleep(1500);
+    const auto heard = recorder.recordedSeconds();
+    const auto take = recorder.stop(&picture);
+    PlaySoundW(nullptr, nullptr, 0);
+    month.deleteFile();
+
+    // A second Stop, and a discard, have nothing to throw away.
+    const auto twice = recorder.stop(&picture);
+    recorder.discard();
+
+    std::printf("%.1f s recorded. %s\n", heard, quarry::sampler::filedStatus(take).toRawUTF8());
+    const auto good = heard > 0.5 && ! take.ok && ! twice.ok && twice.looseVideo == juce::File()
+                   && take.looseVideo.loadFileAsString() == "a finished picture";
+    std::printf("%s\n", good ? "PASSED" : "FAILED: the picture is gone");
+    return good ? 0 : 1;
+}
+
 /** Files one long take, to see that doing so needs little more memory than holding it does. */
 int fileLongTake(double minutes, const juce::File& root)
 {
@@ -638,6 +688,9 @@ int main(int argc, char** argv)
 
     if (juce::String(argv[1]) == "reuse")
         return reuseHandle(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
+
+    if (juce::String(argv[1]) == "picture")
+        return keepThePicture(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
 
     if (juce::String(argv[1]) == "split")
         return splitItself(argc > 2 ? juce::File(juce::String(juce::CharPointer_UTF8(argv[2]))) : root);
