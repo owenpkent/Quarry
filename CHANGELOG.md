@@ -68,11 +68,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   disables Record once the list has refreshed, instead of moving the recording to another
   window of the same application; pick again, or the window comes back. When two processes
   play into one window (a launcher and its game), each row names its process, so the two no
-  longer look the same.
+  longer look the same. Two processes of the same name say their process ids as well, in the
+  list, the dropdown and the status line.
 - The Sample page's volume fix says so when it could not raise everything. An application can
   play through several sounds; the fix raised one and said "back to full volume" while another
   stayed low. It now reads the volume back, and when one is still low it says so and points to
-  the Windows Volume Mixer.
+  the Windows Volume Mixer. When there is nothing left to read, it says it could not check.
 - The Sample page's window list scrolls about one row per mouse wheel notch, as the library
   already does. JUCE's default step jumped more than three rows a notch, which made it hard to
   stop on the row you wanted.

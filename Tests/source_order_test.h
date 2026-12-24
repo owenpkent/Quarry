@@ -816,6 +816,42 @@ inline bool source_order_test()
         check(! SourceOrder::sharesWindow({SourceOrder::key(100, 0xA, 100)}, 0), "a window on its own does not");
     }
 
+    //==========================================================================
+    // Two rows that record different processes never read the same.
+    {
+        using SourceOrder::Name;
+        const auto written = [](const std::vector<Name>& rows, size_t i) {
+            return SourceOrder::fullName(rows[i], SourceOrder::needsProcessId(rows, i));
+        };
+
+        const Name first {"helper", "Game", 101, true, true};
+        const Name second {"helper", "Game", 102, true, true};
+        check(written({first, second}, 0) == "helper (pid 101): Game" && written({first, second}, 1) == "helper (pid 102): Game",
+              "two helpers of one executable in one window say their process ids");
+        check(written({second, first}, 0) == "helper (pid 102): Game" && written({second, first}, 1) == "helper (pid 101): Game",
+              "whichever is found first");
+
+        const Name launcher {"launcher", "Game", 100, true, true};
+        check(written({launcher, first}, 0) == "launcher: Game" && written({launcher, first}, 1) == "helper: Game",
+              "different names are enough on their own");
+
+        const Name untitled {"helper", "", 101, true, true};
+        const Name untitledToo {"helper", "", 102, true, true};
+        check(written({untitled, untitledToo}, 0) == "helper (pid 101): window", "a window without a title too");
+
+        // One window each: the rows show only the application, whatever the titles are.
+        const Name copy {"editor", "a.txt", 7, false, false};
+        const Name otherCopy {"editor", "b.txt", 8, false, false};
+        check(SourceOrder::needsProcessId({copy, otherCopy}, 0) && SourceOrder::needsProcessId({copy, otherCopy}, 1),
+              "nor do two copies of an application with one window each");
+
+        // Two windows of one process record the same thing. The id would say nothing.
+        const Name one {"browser", "News", 9, false, true};
+        check(! SourceOrder::needsProcessId({one, one}, 0), "two windows of one process do not say it");
+        const Name mail {"browser", "Mail", 10, false, true};
+        check(! SourceOrder::needsProcessId({one, mail}, 0), "nor do titles that differ");
+    }
+
     if (failures == 0)
     {
         std::cout << "  PASSED" << std::endl;
