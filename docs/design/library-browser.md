@@ -190,3 +190,5 @@ the search box, filters and sort are reset, and the list shows Today. It cannot 
 - Remembering the tab, the folded years, the sort and the filters between runs.
 - Deleting several takes at once. Renaming a take.
 - A player on this page.
+- Splitting a recording when the window title changes, sound and picture both: planned in
+  [title-split.md](title-split.md).

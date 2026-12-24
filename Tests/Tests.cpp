@@ -42,6 +42,7 @@
 // TranscriptionManager.cpp includes SidecarClient.h last.
 #include "sidecar_client_test.h"
 #include "take_tag_lock_test.h" // needs <windows.h>, so after the line above
+#include "instance_claim_test.h"
 
 int main()
 {
@@ -152,6 +153,9 @@ int main()
 
     std::cout << std::endl << "TAKE TAG LOCK TEST" << std::endl;
     result |= !take_tag_lock_test();
+
+    std::cout << std::endl << "INSTANCE CLAIM TEST" << std::endl;
+    result |= !instance_claim_test();
 
     return result;
 }
