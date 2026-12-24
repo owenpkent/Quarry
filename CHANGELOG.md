@@ -43,7 +43,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   holds when the recording ended by itself, where the reason for stopping used to cover it.
 - A finished picture is never deleted because its sound could not be saved. It stays in the capture
   folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
-  names it.
+  names it. No picture is ever saved over another file, not even one that arrives at the same moment.
 - The Sample page's status line puts what was not saved, where the picture went and why the
   recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
   it, with the folders.
