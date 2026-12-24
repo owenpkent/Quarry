@@ -9,6 +9,14 @@
 #include <algorithm>
 #include <cstring>
 
+#if JUCE_WINDOWS
+// After the JUCE headers, and only here: windows.h defines macros that collide with JUCE's names.
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 namespace quarry::sampler
 {
 
@@ -181,26 +189,107 @@ std::vector<LibraryEntry> SampleLibrary::filter(const std::vector<LibraryEntry>&
     return kept;
 }
 
-bool SampleLibrary::setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter)
+namespace
 {
+/**
+ * Held while one take's tags are read, changed and written back, by every Quarry process on
+ * every machine that can see the take: it is a file beside the sidecar ("take.json.lock"),
+ * opened with no sharing at all, so a second opener is refused by the file system itself.
+ *
+ * A file, not a named lock, because a name is made from a path and one folder has many paths
+ * (a short name, a mapped drive, a share's name for it): two spellings were two locks. The file
+ * is the same file whatever it is called. Never waited for: a second writer is refused at
+ * once, and says so, so a click never holds the page.
+ *
+ * The file is hidden and is deleted by Windows when the last handle on it closes, which is also
+ * what happens if the process holding it ends, however it ends, so no stale lock is left. It is
+ * only ever created here, never opened: a file of that name that is already there belongs to
+ * another writer, or to something that is not Quarry, and is left exactly as it is (the take
+ * cannot be tagged until it goes). Only the Windows build has a Sample page and so only it
+ * writes tags; elsewhere this is a no-op.
+ */
+class SidecarLock
+{
+public:
+    explicit SidecarLock(const juce::File& sidecar)
+    {
+       #if JUCE_WINDOWS
+        // CREATE_NEW: delete-on-close applies to whatever was opened, so opening a file that was
+        // already there would delete it when the save ends.
+        mHandle = CreateFileW((sidecar.getFullPathName() + ".lock").toWideCharPointer(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_NEW,
+                              FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+
+        if (mHandle == INVALID_HANDLE_VALUE)
+        {
+            mHandle = nullptr;
+
+            const auto error = GetLastError();
+            mBusy = error == ERROR_FILE_EXISTS || error == ERROR_SHARING_VIOLATION;
+        }
+       #else
+        juce::ignoreUnused(sidecar);
+       #endif
+    }
+
+    ~SidecarLock()
+    {
+       #if JUCE_WINDOWS
+        if (mHandle != nullptr)
+            CloseHandle(mHandle);
+       #endif
+    }
+
+    bool held() const
+    {
+       #if JUCE_WINDOWS
+        return mHandle != nullptr;
+       #else
+        return true;
+       #endif
+    }
+
+    /** Not held because another writer has it, as opposed to any other failure. */
+    bool busy() const { return mBusy; }
+
+private:
+   #if JUCE_WINDOWS
+    HANDLE mHandle = nullptr;
+   #endif
+    bool mBusy = false;
+
+    JUCE_DECLARE_NON_COPYABLE(SidecarLock)
+};
+} // namespace
+
+bool SampleLibrary::setTag(const LibraryEntry& entry, const juce::String& name, bool on, juce::StringArray& tagsAfter,
+                           bool* busy)
+{
+    if (busy != nullptr)
+        *busy = false;
+
     // Never creates one: a take without a sidecar has nowhere to keep tags, and a file made here
     // would be a sidecar describing nothing else about the take.
     if (! entry.sidecarFile.existsAsFile())
         return false;
 
-    // One change at a time in this process. Two writers that both read before either wrote would
-    // each put back the other's tag as absent, and both would report success. The application
-    // only ever calls this on the message thread, where two calls cannot overlap anyway; this
-    // makes the same true for any other caller. It is held for one small read and write, so
-    // nobody waits on it for long.
-    //
-    // There is no lock across processes, on purpose. One was tried, named for the sidecar's
-    // path, and it was wrong twice: a second spelling of the same path (a short name, a mapped
-    // drive) was a second lock, and waiting for it held the message thread for up to two
-    // seconds. Two Quarry processes changing one take's tags within the same few milliseconds
-    // are therefore not kept apart; docs/SAMPLER.md says so.
+    // One change at a time in this process, so two threads here queue rather than refuse each
+    // other. The application only calls this on the message thread, where two calls cannot
+    // overlap anyway. Held for one small read and write.
     static juce::CriticalSection oneAtATime;
     const juce::ScopedLock inProcess(oneAtATime);
+
+    // And one at a time across processes and machines: two writers that both read before either
+    // wrote would each put back the other's tag as absent, and both would report success.
+    const SidecarLock acrossProcesses(entry.sidecarFile);
+
+    if (! acrossProcesses.held())
+    {
+        if (busy != nullptr)
+            *busy = acrossProcesses.busy();
+
+        return false;
+    }
 
     // Read fresh, not taken from the entry: the entry is what the last scan saw, and the file may
     // have gained properties since (a transcript, a picture finishing, another tag) that must

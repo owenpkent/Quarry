@@ -12,7 +12,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sample takes can be tagged. Keeper, Loop, Vocal, Drums and Idea are ticked with pills under
   the picked take (or a TAGS button when the window is narrow) and show as coloured dots on each
   row. A TAGS tab lists them with counts, and a TAGS chip narrows the list to takes that have
-  every ticked tag. Tags are kept in the take's own sidecar file.
+  every ticked tag. Tags are kept in the take's own sidecar file. Two Quarrys tagging one
+  take at the same moment (the app and a DAW, two DAWs, two machines on a shared folder) can no
+  longer lose a tag: the second is refused at once and asked to click again.
 - Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
   (title, date, time to the second) in one folder per month, `2026-11`, in place of
   `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count

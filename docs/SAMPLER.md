@@ -421,13 +421,20 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     replacing only that property through a temporary file in the same folder, so everything
     else in the sidecar survives and a scan never reads half a file. A tick is applied to the
     tags the file holds at that moment, not to the list on screen, so a view that is out of
-    date cannot write away a tag it has not seen. Inside one Quarry the saves happen one at
-    a time, so two cannot overlap. Nothing keeps two Quarry processes apart (the app and the
-    plugin in a host, or two machines on one shared folder): if both tick the same take within
-    the same few milliseconds, both report success and one tick is lost. A lock across
-    processes was tried and taken out again, because it could hold the page for two seconds
-    and a second spelling of the folder's path got round it. The new file is read back
-    before it replaces the old one,
+    date cannot write away a tag it has not seen. Saves to one take happen one at a time,
+    across every Quarry that can see it (the app, the plugin in any number of hosts, other
+    machines on a shared folder): each holds a hidden file beside the sidecar,
+    `take.json.lock`, which the file system lets one writer open at a time and deletes when it
+    is closed, also when the process holding it ends. The file is only ever created, never
+    opened, so a file of that name that something else left there is never deleted (that take
+    cannot be tagged until it goes). A second writer is never made to wait: its pill goes back
+    and the status line says another Quarry is saving that take's tags, so the person clicks
+    again; when that click saves, the message is replaced with "Saved the tags for ...", so it
+    cannot be followed a second time. A named lock was tried first and taken out, because a name is
+    made from a path and one folder has several (a short name, a mapped drive), and because
+    waiting for it held the page for two seconds; the file is the same file whatever it is
+    called. Only the Windows build has the Sample page, so only it writes tags. The new file
+    is read back before it replaces the old one,
     and anything but an exact copy is refused, so a full disk cannot leave an empty sidecar
     where the record was. A save that fails puts the pill back and says so in the status line,
     which holds the message for six seconds while a take is being recorded. The write is on
