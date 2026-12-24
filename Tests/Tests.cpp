@@ -15,6 +15,7 @@
 #include "sampler_test.h"
 #include "library_browse_test.h"
 #include "title_split_test.h"
+#include "take_tags_test.h"
 #include "screen_test.h"
 #include "take_drag_test.h"
 #include "sidecar_integration_test.h"
@@ -41,6 +42,8 @@
 // focus_ring_test.h if it lands before them in this file's one translation unit. Same reason
 // TranscriptionManager.cpp includes SidecarClient.h last.
 #include "sidecar_client_test.h"
+#include "take_tag_lock_test.h" // needs <windows.h>, so after the line above
+#include "instance_claim_test.h"
 
 int main()
 {
@@ -86,6 +89,9 @@ int main()
 
     std::cout << std::endl << "TITLE SPLIT TEST" << std::endl;
     result |= !title_split_test();
+
+    std::cout << std::endl << "TAKE TAGS TEST" << std::endl;
+    result |= !take_tags_test();
 
     std::cout << std::endl << "SCREEN TEST" << std::endl;
     result |= !screen_test();
@@ -148,6 +154,12 @@ int main()
 
     std::cout << std::endl << "DOWNLOAD LEDGER TEST" << std::endl;
     result |= !download_ledger_test();
+
+    std::cout << std::endl << "TAKE TAG LOCK TEST" << std::endl;
+    result |= !take_tag_lock_test();
+
+    std::cout << std::endl << "INSTANCE CLAIM TEST" << std::endl;
+    result |= !instance_claim_test();
 
     return result;
 }
