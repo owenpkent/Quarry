@@ -1240,6 +1240,29 @@ void SamplePageView::_refreshSources()
         found.push_back(std::move(row));
     }
 
+    // Each window is tagged the first time it is listed, and the row is what was read through the
+    // tag. One that closed since it was enumerated, or whose handle is another application's by now,
+    // is left out: the next refresh has whatever is there.
+    mListedWindows.forgetClosed();
+    std::map<uint64, quarry::sampler::ListedWindows::Seen> seen;
+
+    for (auto& row : found)
+    {
+        if (row.windowHandle == 0)
+            continue;
+
+        auto known = seen.find(row.windowHandle);
+
+        if (known == seen.end())
+            known = seen.emplace(row.windowHandle, mListedWindows.see(row.windowHandle)).first;
+
+        row.gone = known->second.ownerPid != row.ownerPid;
+        row.windowMark = known->second.mark;
+        row.windowTitle = known->second.title;
+    }
+
+    found.erase(std::remove_if(found.begin(), found.end(), [](const SourceRow& row) { return row.gone; }), found.end());
+
     // Carry each row's meter position over from the last enumeration. Without this every refresh
     // would restart the level from zero and the bar would tick rather than move. Matched by
     // SourceOrder::key, so a row whose recorded process changed starts its meter afresh.
@@ -1279,7 +1302,7 @@ void SamplePageView::_refreshSources()
     for (const auto& row : found)
         entries.push_back({row.processId, row.windowHandle,
                            SourceOrder::audible(mApplicationHearing[row.ownerPid], now, audibleHoldMs),
-                           row.hasAudioSession, row.ownerPid, row.ownerName});
+                           row.hasAudioSession, row.ownerPid, row.ownerName, row.windowMark});
 
     std::vector<SourceOrder::Key> previousOrder;
     previousOrder.reserve(mSources.size());
@@ -1379,6 +1402,7 @@ void SamplePageView::_applySourceFilter(bool hold)
         {
             placeholder.ownerPid = slot.ownerPid;
             placeholder.windowHandle = slot.windowHandle;
+            placeholder.windowMark = slot.mark;
             placeholder.processId = slot.processId;
         }
 
@@ -1405,8 +1429,7 @@ void SamplePageView::_applySourceFilter(bool hold)
 
     const auto changedShape = identities != mShownIdentities;
 
-    // The dropdown's items carry the titles they were made with, to be read and to be checked
-    // against the window that is picked, so a new title is a new item.
+    // The dropdown's items carry the titles they were made with, so a new title is a new item.
     auto changedTitles = false;
 
     for (size_t i = 0; i < shown.size() && i < mShownRows.size(); ++i)
@@ -1701,7 +1724,7 @@ SourceOrder::Name SamplePageView::_nameOf(const SourceRow& inRow)
 
 SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
 {
-    return SourceOrder::key(inRow.ownerPid, inRow.windowHandle, inRow.processId);
+    return SourceOrder::key(inRow.ownerPid, inRow.windowHandle, inRow.processId, inRow.windowMark);
 }
 
 bool SamplePageView::_isSelected(const SourceRow& inRow) const
@@ -1711,31 +1734,22 @@ bool SamplePageView::_isSelected(const SourceRow& inRow) const
 
 SourceOrder::SourcePick SamplePageView::_pickOf(const SourceRow& inRow)
 {
-    return SourceOrder::SourcePick::onRow(_keyOf(inRow), inRow.name, inRow.windowTitle);
+    return SourceOrder::SourcePick::onRow(_keyOf(inRow));
 }
 
 bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick)
 {
-    using namespace quarry::sampler;
+    // The window the row or the item was made from, by the mark it got then. Never one that has its
+    // handle now.
+    auto chosen = inPick.isWindow()
+                    ? mListedWindows.choose(inPick.key.windowHandle, inPick.key.ownerPid, inPick.key.mark)
+                    : std::make_optional(quarry::sampler::ChosenWindow());
 
-    // Picking the same window again keeps the tag it has, which is what knows it is the same.
-    const auto held = inPick == mPick && mChosen.tag != nullptr && checkPickedWindow(mChosen) != PickedWindow::gone;
+    if (! chosen.has_value())
+        return false;
 
-    if (! held)
-    {
-        auto chosen = inPick.isWindow()
-                        ? chooseWindow(inPick.key.windowHandle, inPick.key.ownerPid,
-                                       [&inPick](const String& title) {
-                                           return tidyWindowTitle(title, inPick.app) == tidyWindowTitle(inPick.title, inPick.app);
-                                       })
-                        : ChosenWindow();
-
-        if (chosen.isSet() && checkPickedWindow(chosen) == PickedWindow::gone)
-            return false;
-
-        mPick = inPick;
-        mChosen = std::move(chosen);
-    }
+    mPick = inPick;
+    mChosen = std::move(*chosen);
 
     _clearNotice(closedNotice);
     _clearNotice(menuChangedNotice);
@@ -2255,8 +2269,8 @@ bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
 
     // A window the list does not show is asked of Windows: a window that is only hidden is still
     // the one that was meant (Record says when it is not showing).
-    return SourceOrder::pickStillThere(inPick, keys, isGone, [](const SourceOrder::Key& inKey) {
-        return quarry::sampler::isWindowOwnedBy(inKey.windowHandle, inKey.ownerPid);
+    return SourceOrder::pickStillThere(inPick, keys, isGone, [this](const SourceOrder::Key& inKey) {
+        return mListedWindows.isOpen(inKey.windowHandle, inKey.ownerPid, inKey.mark);
     });
 }
 

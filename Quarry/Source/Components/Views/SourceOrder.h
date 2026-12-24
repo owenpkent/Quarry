@@ -50,10 +50,11 @@
  * the process Record is given, `processId`: the session's pid, or for a window with no session its
  * owner. Which process is recorded is not decided here.
  *
- * Rows are matched across refreshes by key(): (owner pid, window handle, process recorded). The
+ * Rows are matched across refreshes by key(): (owner pid, window handle, mark, process recorded). The
  * owner is part of it because Windows reuses window handles, so a handle that comes back under
  * another application is another row and a held slot or a dropdown item cannot select it by
- * mistake. The recorded process is part of it so that what a slot or a pick names is exactly what
+ * mistake. So is the mark the window was given when the list first saw it, because the handle can come
+ * back within one application too. The recorded process is part of it so that what a slot or a pick names is exactly what
  * Record would capture. The cost: when a browser tab starts playing under a held pointer, that
  * window is now reported under the audio child, its key changes, and its held slot shows as closed
  * (dimmed) until the pointer leaves. That is the safe outcome, because the slot would otherwise
@@ -71,22 +72,31 @@ struct Key
     /** The process the row records. */
     juce::uint32 processId = 0;
 
-    bool operator==(const Key& other) const
+    /** The window's own number, for as long as it is open (ListedWindows). No two windows have the
+        same one, whatever becomes of their handles. 0 for no window, and for one that cannot be
+        marked, where the handle and its owner are all there is to go by. */
+    juce::int64 mark = 0;
+
+    /** The same window, whichever process is recorded from it. */
+    bool sameWindow(const Key& other) const
     {
-        return ownerPid == other.ownerPid && windowHandle == other.windowHandle && processId == other.processId;
+        return ownerPid == other.ownerPid && windowHandle == other.windowHandle && mark == other.mark;
     }
+
+    bool operator==(const Key& other) const { return sameWindow(other) && processId == other.processId; }
 
     bool operator!=(const Key& other) const { return ! (*this == other); }
 
     bool operator<(const Key& other) const
     {
-        return std::tie(ownerPid, windowHandle, processId) < std::tie(other.ownerPid, other.windowHandle, other.processId);
+        return std::tie(ownerPid, windowHandle, processId, mark)
+             < std::tie(other.ownerPid, other.windowHandle, other.processId, other.mark);
     }
 };
 
-inline Key key(juce::uint32 ownerPid, juce::uint64 windowHandle, juce::uint32 processId)
+inline Key key(juce::uint32 ownerPid, juce::uint64 windowHandle, juce::uint32 processId, juce::int64 mark = 0)
 {
-    return {ownerPid, windowHandle, processId};
+    return {ownerPid, windowHandle, processId, mark};
 }
 
 /** A session with no window: the pid is its owner and the process recorded. */
@@ -214,11 +224,14 @@ struct Entry
         is what rows are grouped and ranked by, not `processId`. */
     juce::uint32 ownerPid = 0;
     juce::String ownerName;
+
+    /** Key::mark. */
+    juce::int64 mark = 0;
 };
 
 inline Key keyOf(const Entry& row)
 {
-    return key(row.ownerPid, row.windowHandle, row.processId);
+    return key(row.ownerPid, row.windowHandle, row.processId, row.mark);
 }
 
 /**
@@ -244,7 +257,7 @@ inline std::vector<size_t> order(const std::vector<Entry>& rows, const std::vect
 
         for (size_t i = 0; i < previous.size(); ++i)
         {
-            if (previous[i].ownerPid != row.ownerPid || previous[i].windowHandle != row.windowHandle)
+            if (! previous[i].sameWindow(rowKey))
                 continue;
 
             const auto claimed = std::any_of(rows.begin(), rows.end(), [&](const Entry& other) {
@@ -386,8 +399,7 @@ inline bool sharesWindow(const std::vector<Key>& rowKeys, size_t index)
         return false;
 
     return std::any_of(rowKeys.begin(), rowKeys.end(), [&mine](const Key& other) {
-        return other.ownerPid == mine.ownerPid && other.windowHandle == mine.windowHandle
-            && other.processId != mine.processId;
+        return other.sameWindow(mine) && other.processId != mine.processId;
     });
 }
 
@@ -449,7 +461,8 @@ inline size_t resolve(const std::vector<Key>& rowKeys, const std::vector<bool>& 
  *  - `row`: that row's key (owner, window, process recorded). A key with a window handle is a window
  *    pick, owned by `key.ownerPid`; the audio pid is not part of it, because a browser's windows
  *    are reported under whichever audio child plays, which changes while the window does not. The
- *    owner is part of it because Windows reuses window handles. A key with no window handle is a
+ *    owner and the mark are part of it because Windows reuses window handles: what was offered is
+ *    one window, and a later one with its handle is another. A key with no window handle is a
  *    session pick: an audio session that showed no window, named by its pid.
  *  - `everything` and `nothing`: no row.
  */
@@ -460,10 +473,6 @@ struct SourcePick
     Kind kind = Kind::nothing;
     Key key;
 
-    /** What the row or item said when it was offered: the process recorded, and the window's title.
-        Not part of what the pick is, only what the window is checked against as it is picked. */
-    juce::String app, title;
-
     static SourcePick everythingPick()
     {
         SourcePick pick;
@@ -472,13 +481,11 @@ struct SourcePick
     }
 
     /** What clicking a row picks. */
-    static SourcePick onRow(const Key& rowKey, const juce::String& app = {}, const juce::String& title = {})
+    static SourcePick onRow(const Key& rowKey)
     {
         SourcePick pick;
         pick.kind = Kind::row;
         pick.key = rowKey;
-        pick.app = app;
-        pick.title = title;
         return pick;
     }
 
@@ -501,7 +508,7 @@ inline size_t resolvePick(const SourcePick& pick, const std::vector<Key>& rowKey
 }
 
 /**
- * Whether a window pick has to be dropped. If the window was tagged when it was picked and the tag is
+ * Whether a window pick has to be dropped. If the window was tagged when it was listed and the tag is
  * not there now (`tagLost`), it closed, whatever the list says: a row that matches is another window
  * of the same process with the same handle. Otherwise only a pick that no row matches is in
  * question, and then Windows decides: if the handle is no longer a window, or is now owned by
@@ -550,7 +557,7 @@ inline PickState pickState(const SourcePick& pick, const std::vector<Key>& rowKe
         return PickState::stopped;
 
     for (size_t i = 0; i < rowKeys.size(); ++i)
-        if (! isGone[i] && rowKeys[i].windowHandle == pick.key.windowHandle && rowKeys[i].ownerPid == pick.key.ownerPid)
+        if (! isGone[i] && rowKeys[i].sameWindow(pick.key))
             return PickState::soundMoved;
 
     return PickState::notShowing;
@@ -609,12 +616,12 @@ inline std::optional<SourcePick> pickForItem(const std::vector<SourcePick>& item
  * A pick still means what it meant when it was offered. A window the list shows must still be a
  * row with the whole key: the process recording into a window can change under it (a tab starts
  * playing), and the item then no longer says what Record would take. Windows is asked in every case
- * that is left, through `windowOwned`: the list is a little behind, so a row in it may be of a window
+ * that is left, through `windowOpen`: the list is a little behind, so a row in it may be of a window
  * that has closed, and one it does not show may only be hidden or on another desktop. A
  * windowless session must still be a row.
  */
 inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKeys, const std::vector<bool>& isGone,
-                           const std::function<bool(const Key&)>& windowOwned)
+                           const std::function<bool(const Key&)>& windowOpen)
 {
     if (! pick.isRow())
         return true;
@@ -627,14 +634,14 @@ inline bool pickStillThere(const SourcePick& pick, const std::vector<Key>& rowKe
         {
             const auto& row = rowKeys[i];
 
-            if (isGone[i] || row.windowHandle != pick.key.windowHandle || row.ownerPid != pick.key.ownerPid)
+            if (isGone[i] || ! row.sameWindow(pick.key))
                 continue;
 
             listed = true;
             same = same || row == pick.key;
         }
 
-        return (same || ! listed) && windowOwned && windowOwned(pick.key);
+        return (same || ! listed) && windowOpen && windowOpen(pick.key);
     }
 
     return resolvePick(pick, rowKeys, isGone) != none;

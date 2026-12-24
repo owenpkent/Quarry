@@ -4,7 +4,9 @@
 #include <juce_graphics/juce_graphics.h>
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,7 +59,7 @@ enum class PickedWindow
     gone        // destroyed, or the handle now belongs to another window: the pick is over
 };
 
-/** `tagLost` is that the window was tagged when it was picked and the tag is not there now. That
+/** `tagLost` is that the window was tagged when it was listed and the tag is not there now. That
     settles it whoever owns the handle: Windows gives handles out again within one process too. */
 inline PickedWindow judgePickedWindow(const WindowState& state, juce::uint32 pickedOwner, bool tagLost)
 {
@@ -169,9 +171,8 @@ struct PinnedWindow
 /**
  * Puts a tag on a window, so that it can be told from any other for as long as this lives.
  *
- * Make it when the window is picked, and keep it until another is. It is put on once and never
- * again: made later, or made afresh, it could go on whatever window has the handle by then. To make
- * one from a list, use chooseWindow().
+ * Made when a list first shows the window, and not later: by the time somebody has picked it, the
+ * handle can be another window's. ListedWindows is what does that.
  *
  * window() is not set if there is no such window, or if it will not take a tag, as with an
  * application running as administrator.
@@ -211,7 +212,7 @@ juce::String titleOfPinned(const PinnedWindow& window);
 struct ChosenWindow
 {
     juce::uint64 handle = 0;     // 0 when what was picked has no window
-    juce::uint32 ownerPid = 0;   // the process that owned it when it was picked
+    juce::uint32 ownerPid = 0;   // the process that owned it when it was listed
     std::shared_ptr<const WindowTag> tag;
 
     /** Why there is no tag, to be read out: "sound only: " and this. Empty when there is one. */
@@ -221,12 +222,40 @@ struct ChosenWindow
 };
 
 /**
- * Takes hold of a window at the moment it is picked. `isTheOne` is given the title it has now, and
- * says whether that is what the list showed: a list is a little behind, and if the two differ there
- * is no knowing that this is the window that was clicked, so it gets no tag.
+ * The windows a list offers. Each is tagged the first time it is seen, and keeps that one tag for as
+ * long as it is open, listed or not. The tag's number, its `mark`, goes with whatever is made from
+ * the list (a row, an item in a menu that stays open), so what is picked there in the end is the
+ * window that was shown, or nothing. Nothing is tagged at the pick: a window that has taken the
+ * handle since would get the tag and pass for the one that was shown.
+ *
+ * For one thread. The tags come off when this goes, except from a window that is still picked.
  */
-ChosenWindow chooseWindow(juce::uint64 windowHandle, juce::uint32 ownerPid,
-                          const std::function<bool(const juce::String&)>& isTheOne);
+class ListedWindows
+{
+public:
+    struct Seen
+    {
+        juce::int64 mark = 0;        // 0 for a window that cannot be tagged
+        juce::uint32 ownerPid = 0;   // 0 when there is no such window any more
+        juce::String title;
+    };
+
+    /** What the window is, read after it was tagged and so certainly all of one window. */
+    Seen see(juce::uint64 windowHandle);
+
+    /** It is the window that was seen with this mark and it is still open, showing or not. One that
+        could not be tagged is only known to have the handle and the owner it had. */
+    bool isOpen(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const;
+
+    /** The window that was seen with this mark, to be recorded, or nothing if it has closed. */
+    std::optional<ChosenWindow> choose(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const;
+
+    /** Lets go of the windows that have closed. */
+    void forgetClosed();
+
+private:
+    std::map<juce::uint64, std::shared_ptr<const WindowTag>> tags;
+};
 
 /** judgePickedWindow() of the window as it is now. */
 PickedWindow checkPickedWindow(const ChosenWindow& window);

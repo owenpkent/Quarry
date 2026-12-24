@@ -149,6 +149,9 @@ private:
         uint64 windowHandle = 0;
         String windowTitle;
 
+        /** What tells the window from a later one with its handle (SourceOrder::Key::mark). */
+        int64 windowMark = 0;
+
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
@@ -443,9 +446,12 @@ private:
         window that was picked. See SourceOrder::SourcePick. */
     SourceOrder::SourcePick mPick;
 
-    /** The window of mPick, tagged as it was picked. Everything that describes or films a window is
-        given this and nothing else. Changed only together with mPick. */
+    /** The window of mPick, with the tag it got when it was listed. Everything that describes or
+        films a window is given this and nothing else. Changed only together with mPick. */
     quarry::sampler::ChosenWindow mChosen;
+
+    /** Every window the list has shown and that is still open, each with its tag. */
+    quarry::sampler::ListedWindows mListedWindows;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that

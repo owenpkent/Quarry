@@ -52,10 +52,10 @@ public:
     /** Opens `source` and begins recording into memory. `libraryRoot` is where the dated
         folders live; it is created if it is not there.
 
-        `window` is the window this take is of, as chooseWindow() gave it. If it has closed, or is
-        hidden or cloaked, start fails before anything is opened. The title, address and
-        screenshot are that window's and never another's: with no window, or one that could not
-        be tagged, the take is its sound only. */
+        `window` is the window this take is of, as ListedWindows::choose() gave it. If it has
+        closed, or is hidden or cloaked, start fails before anything is opened. The title, address
+        and screenshot are that window's and never another's: with no window, or one that could
+        not be tagged, the take is its sound only. */
     juce::Result start(const okstudio::capture::AudioSession& source, const juce::File& libraryRoot,
                        const ChosenWindow& window = {});
 

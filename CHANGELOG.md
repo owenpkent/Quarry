@@ -38,8 +38,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,
-  or the take has none of them. Quarry marks the window when you pick it, and Windows takes the
-  mark away when the window closes, so no other window can be mistaken for it. Before, closing the
+  or the take has none of them. Quarry marks each window when it lists it, and Windows takes the
+  mark away when the window closes, so no other window can be mistaken for it, not even one that
+  opens while the menu is open. Before, closing the
   picked window and pressing Record within a quarter of a second could name the take after, and
   film, another window of the same application, and save that window's screenshot even with the
   picture off.
