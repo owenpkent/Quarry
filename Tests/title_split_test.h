@@ -321,6 +321,26 @@ inline bool title_split_test()
         check(mark && mark->title == "C" && mark->atSeconds == 7.0, "and the one that stays is dated from itself");
     }
 
+    {
+        // Two artists, and a title that says neither: both are called "Intro - Live" on screen.
+        const auto song = [](double at, const char* artist, const char* title)
+        {
+            return TitleMark { at, {}, PlayingTrack { title, artist, {} } };
+        };
+        const auto north = song(0.0, "North", "Intro - Live");
+        const auto south = song(9.0, "South", "Intro - Live");
+        check(mediaName("North", "Intro - Live") == mediaName("South", "Intro - Live"), "two songs can be called the same");
+
+        TitleWatch watch("chrome.exe", north);
+        check(! watch.see(song(5.0, "North", "Intro - Live")), "the same song is not a change");
+        check(! watch.see(south), "another artist's is not accepted at once");
+        const auto mark = watch.see(song(11.0, "South", "Intro - Live"));
+        check(mark && mark->atSeconds == 9.0 && mark->song && mark->song->artist == "South",
+              "but it is a change, and keeps its own artist");
+        check(identityOf(north, "chrome.exe") != identityOf(south, "chrome.exe"), "so the two are never joined as one");
+        check(! watch.see("", 20.0), "nothing said is not a change after a song either");
+    }
+
     //==========================================================================
     // What becomes a file.
     checkPlan(planned(makeTake({ { 20, 0.5f } }), {}, "a"), "a 0-20", "no change is one piece");
@@ -449,24 +469,33 @@ inline bool title_split_test()
     //==========================================================================
     // When a take is not divided although it was asked for.
     {
-        const SplitChances good { false, true, false, true, true };
-        check(whyOneTake(good).isEmpty(), "a tagged window that is open is divided");
+        const SplitChances good { false, true, false, true };
+        check(whyOneTake(good).isEmpty(), "a tagged window is divided");
 
         auto without = good;
         without.everything = true;
         check(whyOneTake(without).contains("everything"), "everything is not");
         without = good;
-        without.hasWindow = without.tagged = without.stillOpen = false;
+        without.hasWindow = without.tagged = false;
         check(whyOneTake(without).contains("no window"), "nor is a source with no window");
         without = good;
         without.withPicture = true;
         check(whyOneTake(without).contains("picture"), "nor one with a picture");
         without = good;
-        without.tagged = without.stillOpen = false;
+        without.tagged = false;
         check(whyOneTake(without).contains("followed"), "nor a window that took no tag");
-        without = good;
-        without.stillOpen = false;
-        check(whyOneTake(without).contains("closed"), "nor one that has closed since");
+
+        check(! pickHasGone(10, 10, true, true), "the picked window is still there");
+        check(! pickHasGone(10, 10, false, false), "and is not given up for taking no tag");
+        check(pickHasGone(10, 11, true, false) && pickHasGone(10, 11, false, false) && pickHasGone(10, 0, true, false),
+              "another window of the same application is not the one that was picked");
+        check(pickHasGone(10, 10, true, false), "nor is a new window with its handle");
+        check(! pickHasGone(0, 0, false, false), "a source that never had a window has lost none");
+
+        check(splitProgress(true, true, 1) == ", song 2 (now playing)", "the status line counts songs");
+        check(splitProgress(true, false, 0) == ", title 1 (window title)", "or titles");
+        check(splitProgress(false, true, 1).contains("closed") && ! splitProgress(false, true, 1).contains("now playing"),
+              "and says so when the window has gone");
     }
 
     //==========================================================================

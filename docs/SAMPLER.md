@@ -559,10 +559,16 @@ it can the take goes by what the application tells Windows it is playing (`Sampl
 - A take that goes by the song is named by artist and song, and has nothing of the window: no title,
   no address, no screenshot. Windows says which application plays it, and nobody says which of its
   pages does. A page whose title has the song's in it can still be another page.
-- A take that goes by the window's title is named by it. The first also has the address and the
-  screenshot, read once as the recording starts, as for any take. After that nothing but the title is
-  read, so what the window turns to later is never looked at or photographed.
-- The status line says which it goes by: "(now playing)" or "(window title)".
+- A take that goes by the window's title is named by it, and has no address or screenshot either, not
+  even the first. Two tabs can have the same title, so nothing shows that the page read is the page
+  that was picked. While a take is being divided neither is read at all. A take that stays whole
+  although the switch is on is described like any other.
+- Songs are told apart by artist and title together. What a song is called on screen can leave the
+  artist out, and two artists' songs can then be called the same.
+- The status line says which it goes by: "(now playing)" or "(window title)". Once the window has
+  closed it says that the rest stays in this take.
+- If the picked window has closed before Record is pressed, nothing is recorded and the page asks for
+  another pick. It does not go on with another window of the same application.
 - The record is the application's, not the window's. With two tabs playing at once it can be either,
   and both are in the sound. A long advertisement can be a take of its own.
 
@@ -582,17 +588,15 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
   one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
   The cost is that faint noise at the edge of a piece stays in it.
-- `PinnedWindow` in `Sampler/SourceIdentity` is how the title is watched and the first piece gets its
-  address and screenshot. It never falls back to another window, unlike `identifySource`.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how the title is watched. It never falls back to
+  another window, unlike `identifySource`.
 - Windows gives a closed window's handle to another, even of the same process with the same title.
   So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
   and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
   there. The tag is put on once, when the window is picked, and never again. A window that refuses
   it, as one running as administrator does, is recorded without being divided.
-- `NewestJob` asks for the address and screenshot on a thread nobody waits for. An application can answer that it is
-  there and then hang, so a job still running when its take ends is left behind to end by itself,
-  after a second's grace when the recorder closes. Each take has its own, so one that hangs costs
-  no other take its address or screenshot.
+- `NewestJob` asks what is playing on a thread nobody waits for. One still running when its take ends
+  is left behind to end by itself, after half a second's grace. Each take has its own.
 - Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
   `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
   number stays at 1.
@@ -601,7 +605,7 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
 `SamplerSmoke playing` does the same with Windows told what is playing, while the window's title is
 of something else.
 `SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
-another, and checks that nothing of that one is read. It takes about half a minute.
+another, and checks that its title is never taken for the picked one's. It takes about half a minute.
 `SamplerSmoke long 10` reports the memory it takes to file ten minutes.
 
 ---

@@ -248,9 +248,9 @@ juce::MemoryBlock quietSong()
 
 int splitItself(const juce::File& root)
 {
-    // Where nobody will see it, and never active. It has to be a shown window all the same, or
-    // there is no picture of it to take. The recorder is handed its handle, as the page hands
-    // over the one picked.
+    // Where nobody will see it, and never active. It is a shown window all the same, so that there
+    // is a picture to take of it, and it can be seen that none was. The recorder is handed its
+    // handle, as the page hands over the one picked.
     auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"(3) First Song", WS_POPUP,
                                    -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -299,9 +299,8 @@ int splitItself(const juce::File& root)
 
     // A window that has closed is described as nothing, even with another of the same
     // application's still open for a guess to land on, which is what the rest of the recorder
-    // would do. So is one whose title has moved on, and one whose tag has been taken off.
+    // would do. So is one whose tag has been taken off.
     using namespace quarry::sampler;
-    const auto anything = [](const juce::String&) { return true; };
     const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
     auto tag = std::make_unique<WindowTag>(handle);
     const auto pinned = tag->window();
@@ -309,12 +308,8 @@ int splitItself(const juce::File& root)
                                   320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(other, SW_SHOWNOACTIVATE);
 
-    const auto readable = readPinned(pinned, anything).image.isValid();
-    const auto movedOn = readPinned(pinned, [](const juce::String& title) { return title == "Second Song"; }).image.isValid();
-    const auto nothingFrom = [&](const PinnedWindow& p)
-    {
-        return ! isStillOpen(p) && titleOfPinned(p).isEmpty() && ! readPinned(p, anything).image.isValid();
-    };
+    const auto readable = titleOfPinned(pinned) == "Paused" && captureWindowImage(GetCurrentProcessId(), handle).isValid();
+    const auto nothingFrom = [&](const PinnedWindow& p) { return ! isStillOpen(p) && titleOfPinned(p).isEmpty(); };
 
     // The recorder's own tag went when it was let go, and two at once do not disturb each other.
     recorder.setSplitWindow(nullptr);
@@ -353,8 +348,8 @@ int splitItself(const juce::File& root)
     const auto closed = nothingFrom(last.window()) && ! WindowTag(handle).window().isSet();
     DestroyWindow(other);
 
-    const auto strict = readable && ! movedOn && heldOn && closed && tidy;
-    std::printf("closed or changed windows are left alone: %s (a guess would have said \"%s\")\n",
+    const auto strict = readable && heldOn && closed && tidy;
+    std::printf("closed windows are left alone: %s (a guess would have said \"%s\")\n",
                 strict ? "yes" : "NO", guessed.toRawUTF8());
 
     for (const auto& piece : pieces)
@@ -363,23 +358,27 @@ int splitItself(const juce::File& root)
                     piece.metadata.split.startSec, piece.metadata.split.endSec,
                     piece.metadata.source.screenshotFile.isEmpty() ? "no" : "yes");
 
-    const auto good = strict && changes == 2 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok
+    auto pages = false;
+
+    for (const auto& piece : pieces)
+        pages = pages || piece.metadata.source.url.isNotEmpty() || piece.metadata.source.screenshotFile.isNotEmpty()
+             || piece.audioFile.withFileExtension("png").existsAsFile();
+
+    const auto good = strict && ! pages && changes == 2 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok
                    && pieces[0].metadata.source.windowTitle.contains("First Song")
                    && pieces[1].metadata.source.windowTitle == "Second Song"
-                   && pieces[0].metadata.source.screenshotFile.isNotEmpty()
-                   && pieces[1].metadata.source.screenshotFile.isEmpty() && pieces[1].metadata.source.url.isEmpty()
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 
-    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, and a picture of the first only");
+    std::printf("%s\n", good ? "PASSED" : "FAILED: wanted First Song at 7.0 s and Second Song at 6.5 s, and no picture");
     return good ? 0 : 1;
 }
 
 /**
  * A browser, as far as the recorder can tell: it plays one song and then another, while the tab in
  * front, and so the window's title, is of something else. Only the songs may divide the take, and
- * nothing of any tab may be written down: not of one whose title has the song's in it, and not what
- * was read of the window before the first song was heard of.
+ * nothing of any tab may be written down, not even of one whose title has the song's in it. The two
+ * songs are by different artists and are called the same on screen. Near the end the window closes.
  */
 int playSongs(const juce::File& root)
 {
@@ -410,11 +409,11 @@ int playSongs(const juce::File& root)
     // for long enough to count, and more, one of them with the song's title in its own. The second
     // song starts behind them. At the end the player is paused.
     const std::vector<std::pair<double, std::function<void()>>> script {
-        { 0.8, [&] { player.play(L"Some Band", L"First Song"); } },
-        { 2.5, [&] { SetWindowTextW(window, L"First Song and other private things"); } },
+        { 0.8, [&] { player.play(L"North", L"Intro - Live"); } },
+        { 2.5, [&] { SetWindowTextW(window, L"Intro - Live and other private things"); } },
         { 5.5, [&] { SetWindowTextW(window, L"Private page"); } },
-        { 6.5, [&] { SetWindowTextW(window, L"Second Song and other private things"); } },
-        { 7.6, [&] { player.play(L"Some Band", L"Second Song"); } },
+        { 6.5, [&] { SetWindowTextW(window, L"South and other private things"); } },
+        { 7.6, [&] { player.play(L"South", L"Intro - Live"); } },
         { 14.2, [&] { player.pause(); } },
         { 14.4, [&] { SetWindowTextW(window, L"Another private page"); } }
     };
@@ -434,9 +433,17 @@ int playSongs(const juce::File& root)
 
     const auto followed = recorder.followsNowPlaying();
     const auto changes = recorder.titleChanges();
+
+    // Closed while the take runs: it stops being divided, says so, and keeps what it found.
+    const auto watchedUntil = recorder.isWatching();
+    DestroyWindow(window);
+    juce::Thread::sleep(300);
+    recorder.watchTitle();
+    const auto saysSo = watchedUntil && ! recorder.isWatching() && recorder.titleChanges() == changes;
+    std::printf("says that the window has closed: %s\n", saysSo ? "yes" : "NO");
+
     const auto pieces = recorder.stopPieces();
     PlaySoundW(nullptr, nullptr, 0);
-    DestroyWindow(window);
 
     std::printf("goes by what is playing: %s, %d changes, %d pieces\n", followed ? "yes" : "NO", changes, (int) pieces.size());
     auto secret = true;
@@ -452,37 +459,15 @@ int playSongs(const juce::File& root)
                     about.source.screenshotFile.isEmpty() ? "no" : "yes");
     }
 
-    const auto good = followed && changes == 1 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok && secret
-                   && pieces[0].metadata.media.title == "First Song" && pieces[0].metadata.media.artist == "Some Band"
-                   && pieces[1].metadata.media.title == "Second Song"
-                   && pieces[1].audioFile.getFileName().startsWith("Some Band - Second Song")
+    const auto good = followed && saysSo && changes == 1 && pieces.size() == 2 && pieces[0].ok && pieces[1].ok && secret
+                   && pieces[0].metadata.media.title == "Intro - Live" && pieces[0].metadata.media.artist == "North"
+                   && pieces[1].metadata.media.title == "Intro - Live" && pieces[1].metadata.media.artist == "South"
+                   && pieces[1].audioFile.getFileName().startsWith("Intro - Live")
                    && std::abs(pieces[0].metadata.audio.durationSec - 7.0) < 0.1
                    && std::abs(pieces[1].metadata.audio.durationSec - 6.5) < 0.1;
 
     std::printf("%s\n", good ? "PASSED" : "FAILED: wanted the two songs, 7.0 s and 6.5 s, and nothing of the other pages");
     return good ? 0 : 1;
-}
-
-/** Paints a window one colour, so that a picture of it says which it was. */
-LRESULT CALLBACK plainWindow(HWND window, UINT message, WPARAM w, LPARAM l)
-{
-    if (message == WM_PAINT || message == WM_PRINTCLIENT || message == WM_ERASEBKGND)
-    {
-        RECT area {};
-        GetClientRect(window, &area);
-        PAINTSTRUCT paint {};
-        auto* dc = message == WM_PAINT ? BeginPaint(window, &paint) : (HDC) w;
-        auto* brush = CreateSolidBrush((COLORREF) GetWindowLongPtrW(window, GWLP_USERDATA));
-        FillRect(dc, &area, brush);
-        DeleteObject(brush);
-
-        if (message == WM_PAINT)
-            EndPaint(window, &paint);
-
-        return 1;
-    }
-
-    return DefWindowProcW(window, message, w, l);
 }
 
 /**
@@ -494,31 +479,19 @@ int reuseHandle(const juce::File& root)
     using namespace quarry::sampler;
 
     WNDCLASSW kind {};
-    kind.lpfnWndProc = plainWindow;
+    kind.lpfnWndProc = DefWindowProcW;
     kind.lpszClassName = L"QuarrySmoke";
     kind.hInstance = GetModuleHandleW(nullptr);
     RegisterClassW(&kind);
 
-    const auto make = [&](COLORREF colour)
+    const auto make = [&]
     {
-        auto* made = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kind.lpszClassName, L"Song", WS_POPUP, -30000, -30000,
-                                     320, 200, nullptr, nullptr, kind.hInstance, nullptr);
-        SetWindowLongPtrW(made, GWLP_USERDATA, (LONG_PTR) colour);
-        return made;
-    };
-    // Painted there and then, without a message being dispatched.
-    const auto show = [](HWND shown)
-    {
-        ShowWindow(shown, SW_SHOWNOACTIVATE);
-        UpdateWindow(shown);
-    };
-    const auto colourOf = [](const juce::Image& image)
-    {
-        return image.isValid() ? image.getPixelAt(image.getWidth() / 2, image.getHeight() / 2) : juce::Colour();
+        return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kind.lpszClassName, L"Song", WS_POPUP, -30000, -30000,
+                               320, 200, nullptr, nullptr, kind.hInstance, nullptr);
     };
 
-    auto* window = make(RGB(255, 0, 0));
-    show(window);
+    auto* window = make();
+    ShowWindow(window, SW_SHOWNOACTIVATE);
     const auto handle = (juce::uint64) (juce::pointer_sized_uint) window;
     const auto picked = std::make_shared<WindowTag>(handle);
 
@@ -534,92 +507,62 @@ int reuseHandle(const juce::File& root)
         return 1;
     }
 
-    const auto anything = [](const juce::String&) { return true; };
+    const auto before = titleOfPinned(picked->window());
 
-    // How long a new window takes to reach the screen is up to Windows.
-    const auto colourOnceDrawn = [&](const PinnedWindow& drawn, juce::Colour expected)
-    {
-        auto seen = juce::Colour();
+    // No message is dispatched from here on, so nothing that is told of a window closing could have
+    // heard.
+    DestroyWindow(window);
 
-        for (int tries = 0; tries < 50 && seen != expected; ++tries)
-        {
-            juce::Thread::sleep(100);
-            seen = colourOf(readPinned(drawn, anything).image);
-        }
-
-        return seen;
-    };
-    const auto before = colourOnceDrawn(picked->window(), juce::Colours::red);
-
-    // Everything happens inside one reading: it has found the window there, and then the window
-    // closes and another takes its handle before the address and the picture are read. No message
-    // is dispatched from here on, so nothing that is told of a window closing could have heard.
-    long windows = 0, inPlace = 0;
-    auto reused = false;
-    HWND other = nullptr;
+    // A closed window's place in Windows' list is used again at once, with a number that goes up by
+    // one, until it comes round. Windows that are never shown are quicker to go through, and a real
+    // one takes over just before. One that lands in another place is kept for a while, so that the
+    // next has to go somewhere else.
+    const auto numberOf = [](HWND w) { return (juce::uint32) (juce::pointer_sized_uint) w; };
+    const auto wanted = numberOf(window);
     const auto began = juce::Time::getMillisecondCounter();
-    const auto during = readPinned(picked->window(), [&](const juce::String& title)
+    const auto elapsed = [&] { return juce::Time::getMillisecondCounter() - began; };
+    std::vector<HWND> inTheWay;
+    long windows = 0, inPlace = 0;
+    auto close = false, reused = false;
+    HWND other = nullptr;
+
+    while (! reused && elapsed() < 240000 && (elapsed() < 15000 || inPlace > 1000))
     {
-        if (windows == 0)
+        ++windows;
+        other = close ? make()
+                      : CreateWindowExW(0, kind.lpszClassName, L"Song", 0, 0, 0, 10, 10, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
+        reused = close && other == window;
+
+        if (reused)
+            break;
+
+        // With a tag of its own that nobody takes off: Windows has to do that.
+        SetPropW(other, (L"Quarry.Smoke." + std::to_wstring(windows)).c_str(), (HANDLE) 1);
+
+        if ((numberOf(other) & 0xffff) != (wanted & 0xffff))
         {
-            DestroyWindow(window);
+            inTheWay.push_back(other);
 
-            // A closed window's place in Windows' list is used again at once, with a number that
-            // goes up by one, until it comes round. Windows that are never shown are quicker to go
-            // through, and a real one takes over just before. One that lands in another place is
-            // kept for a while, so that the next has to go somewhere else.
-            const auto numberOf = [](HWND w) { return (juce::uint32) (juce::pointer_sized_uint) w; };
-            const auto wanted = numberOf(window);
-            std::vector<HWND> inTheWay;
-            auto close = false;
-            const auto elapsed = [&] { return juce::Time::getMillisecondCounter() - began; };
-
-            while (! reused && elapsed() < 240000 && (elapsed() < 15000 || inPlace > 1000))
+            if (inTheWay.size() > 200)
             {
-                ++windows;
-                other = close ? make(RGB(0, 0, 255))
-                              : CreateWindowExW(0, kind.lpszClassName, L"Song", 0, 0, 0, 10, 10, HWND_MESSAGE, nullptr, kind.hInstance, nullptr);
-                reused = close && other == window;
-
-                if (reused)
-                    break;
-
-                // With a tag of its own that nobody takes off: Windows has to do that.
-                SetPropW(other, (L"Quarry.Smoke." + std::to_wstring(windows)).c_str(), (HANDLE) 1);
-
-                if ((numberOf(other) & 0xffff) != (wanted & 0xffff))
-                {
-                    inTheWay.push_back(other);
-
-                    if (inTheWay.size() > 200)
-                    {
-                        for (auto* w : inTheWay)
-                            DestroyWindow(w);
-                        inTheWay.clear();
-                    }
-
-                    continue;
-                }
-
-                ++inPlace;
-                close = (((wanted >> 16) - (numberOf(other) >> 16)) & 0xffff) < 20;
-                DestroyWindow(other);
+                for (auto* w : inTheWay)
+                    DestroyWindow(w);
+                inTheWay.clear();
             }
 
-            for (auto* w : inTheWay)
-                DestroyWindow(w);
-
-            if (! reused)
-                return false;
-
-            show(other);
+            continue;
         }
 
-        return title == "Song";
-    });
+        ++inPlace;
+        close = (((wanted >> 16) - (numberOf(other) >> 16)) & 0xffff) < 20;
+        DestroyWindow(other);
+    }
+
+    for (auto* w : inTheWay)
+        DestroyWindow(w);
 
     std::printf("the handle came round again: %s, after %ld windows, %ld of them in its place, %.0f s\n", reused ? "yes" : "NO",
-                windows, inPlace, (juce::Time::getMillisecondCounter() - began) / 1000.0);
+                windows, inPlace, elapsed() / 1000.0);
 
     if (! reused)
     {
@@ -628,12 +571,12 @@ int reuseHandle(const juce::File& root)
         return 1;
     }
 
-    // A tag put on now says what a look at the handle alone would have let through.
-    auto stranger = juce::Colour();
-    {
-        const WindowTag fresh(handle);
-        stranger = colourOnceDrawn(fresh.window(), juce::Colours::blue);
-    }
+    ShowWindow(other, SW_SHOWNOACTIVATE);
+
+    // The same handle, title and process. Only the tag tells them apart, and a tag put on now says
+    // what a look at the handle alone would have let through.
+    const auto left = ! isStillOpen(picked->window()) && titleOfPinned(picked->window()).isEmpty();
+    const auto stranger = titleOfPinned(WindowTag(handle).window());
 
     // A new title on it is not a change either.
     SetWindowTextW(other, L"Private");
@@ -646,26 +589,19 @@ int reuseHandle(const juce::File& root)
     }
 
     const auto changes = recorder.titleChanges();
+    const auto stopped = ! recorder.isWatching();
     const auto pieces = recorder.stopPieces();
-    const auto left = ! isStillOpen(picked->window()) && titleOfPinned(picked->window()).isEmpty();
     DestroyWindow(other);
 
-    // The recorder reads on another thread, which had to ask this one for the first window's title
-    // while it was not listening. So its reading may be missing, but never blue.
-    auto described = false;
-
-    for (const auto& piece : pieces)
-        if (const auto file = piece.audioFile.withFileExtension("png"); file.existsAsFile())
-            described = described || colourOf(juce::ImageFileFormat::loadFrom(file)) == juce::Colours::blue;
-
-    std::printf("before: %s, the new window's own: %s, read across the change: %s\n", before.toString().toRawUTF8(),
-                stranger.toString().toRawUTF8(), during.image.isValid() ? "SOMETHING" : "nothing");
+    std::printf("the picked window: \"%s\", the new one: \"%s\", no longer watched: %s\n", before.toRawUTF8(),
+                stranger.toRawUTF8(), stopped ? "yes" : "NO");
     std::printf("%d changes, %d pieces, first \"%s\"\n", changes, (int) pieces.size(),
                 pieces.front().metadata.source.windowTitle.toRawUTF8());
 
-    const auto good = reused && before == juce::Colours::red && stranger == juce::Colours::blue && ! during.image.isValid()
-                   && during.url.isEmpty() && changes == 0 && pieces.size() == 1 && pieces[0].ok && left && ! described
-                   && pieces[0].metadata.source.windowTitle == "Song" && ! pieces[0].metadata.toJson().contains("Private");
+    const auto good = before == "Song" && stranger == "Song" && left && stopped && changes == 0 && pieces.size() == 1
+                   && pieces[0].ok && pieces[0].metadata.source.windowTitle == "Song"
+                   && pieces[0].metadata.source.url.isEmpty() && pieces[0].metadata.source.screenshotFile.isEmpty()
+                   && ! pieces[0].metadata.toJson().contains("Private");
     std::printf("%s\n", good ? "PASSED" : "FAILED: something of the new window was taken for the one that was picked");
     return good ? 0 : 1;
 }

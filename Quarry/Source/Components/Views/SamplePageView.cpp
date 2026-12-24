@@ -1110,8 +1110,8 @@ void SamplePageView::timerCallback()
                        : mPictureStoppedNote.isEmpty() ? String(", with picture")
                                                        : mPictureStoppedNote)
                     + (! mSplitting ? mOneTakeNote
-                       : mRecorder->followsNowPlaying() ? ", song " + String(mRecorder->titleChanges() + 1) + " (now playing)"
-                                                        : ", title " + String(mRecorder->titleChanges() + 1) + " (window title)");
+                                    : quarry::sampler::splitProgress(mRecorder->isWatching(), mRecorder->followsNowPlaying(),
+                                                                     mRecorder->titleChanges()));
     }
     else
     {
@@ -1701,6 +1701,23 @@ void SamplePageView::_toggleRecording()
         return;
     }
 
+    // Splitting is of the window that was picked. If that has gone, `source` is another of the same
+    // application's, which nobody chose, so nothing of it is filmed, read or recorded. Before
+    // anything below has used it.
+    if (mSplitButton->getToggleState() && ! everything
+        && quarry::sampler::pickHasGone(mSelectedWindow, source->windowHandle, mPickedWindow != nullptr,
+                                        mPickedWindow != nullptr && quarry::sampler::isStillOpen(mPickedWindow->window())))
+    {
+        mSelectedPid = nothingPid;
+        mSelectedWindow = 0;
+        mSourceChooser->setSelectedId(0, dontSendNotification);
+        _tagPickedWindow();
+        mStatusText = "The window you picked has closed. Pick one again.";
+        _updateEnablements();
+        repaint();
+        return;
+    }
+
     // Whether this take is filmed is settled before the sound starts, because the screen
     // recorder has to be the audio recorder's tap before the first block is delivered.
     quarry::sampler::ScreenRecorder::Target pictureTarget;
@@ -1739,11 +1756,6 @@ void SamplePageView::_toggleRecording()
         chances.hasWindow = ! everything && source->windowHandle != 0;
         chances.withPicture = wantPicture;
         chances.tagged = mPickedWindow != nullptr;
-
-        // Against the row as well. Once a window has closed, the page falls back to another of the
-        // same application's, which is not the one that was tagged.
-        chances.stillOpen = chances.tagged && chances.hasWindow && quarry::sampler::isStillOpen(mPickedWindow->window())
-                         && mPickedWindow->window().handle == source->windowHandle;
 
         const auto why = quarry::sampler::whyOneTake(chances);
         mSplitting = why.isEmpty();

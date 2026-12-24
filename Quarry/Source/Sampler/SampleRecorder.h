@@ -1,6 +1,5 @@
 #pragma once
 
-#include "NewestJob.h"
 #include "NowPlaying.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
@@ -23,7 +22,6 @@
 #include <okstudio/WasapiProcessLoopback.h>
 
 #include <atomic>
-#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -110,6 +108,10 @@ public:
     /** True once the application has said what it is playing, from when on that is what divides the
         take, and not the window's title. */
     bool followsNowPlaying() const noexcept { return following; }
+
+    /** False once the window has gone. The take goes on, and is not divided any further. Pieces
+        found until then are still filed by stopPieces(). */
+    bool isWatching() const noexcept { return titleWatch.has_value(); }
 
     /** How many changes of song or title this take has seen settle so far. */
     int titleChanges() const noexcept { return (int) marks.size(); }
@@ -231,34 +233,13 @@ private:
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
-    juce::String startingTitle;                   // what the first piece goes by, as marks' titles are
+    TitleMark opening;                            // what the first piece goes by
 
     /** What the application says it is playing. A take goes by the window's title until it says
         something, and never again after: a browser's title is the tab in front, and falling back to
         it between two songs would divide the take by whatever that was. */
     std::unique_ptr<NowPlaying> nowPlaying;
     bool following = false;
-    std::map<juce::String, PlayingTrack> tracks;  // by the title they were watched under
-
-    /** The address and picture of the window as the take began, which is all that is ever read of it
-        apart from its title. They belong to the first piece, and only if that goes by the window's
-        title: which page a song is playing in, nobody can say.
-
-        Shared with the job that fills it in, so one that answers after its take is over writes to
-        that take's and not to the next one's. */
-    struct OpeningPage
-    {
-        juce::CriticalSection lock;
-        PinnedReading reading;
-    };
-    std::shared_ptr<OpeningPage> openingPage;
-
-    void _readOpeningPage(const juce::String& title);
-    void _addOpeningPage(SampleMetadata& about, juce::Image& picture) const;
-
-    /** One for each take that is watched. A window that never answers then costs its own take the
-        address and picture, and not every take after it. */
-    std::unique_ptr<NewestJob> reader;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleRecorder)
 };

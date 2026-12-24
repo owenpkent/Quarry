@@ -13,8 +13,6 @@
 
 #include <okstudio/CaptureMath.h>
 
-#include <objbase.h>
-
 namespace quarry::sampler
 {
 
@@ -23,10 +21,6 @@ SampleRecorder::SampleRecorder() = default;
 
 SampleRecorder::~SampleRecorder()
 {
-    // A read that is nearly done gets to end here. reset() waits for none.
-    if (reader != nullptr)
-        reader->waitUntilIdle(1000);
-
     discard();
 }
 
@@ -43,12 +37,9 @@ void SampleRecorder::reset()
     watched.reset();
     titleWatch.reset();
     marks.clear();
-    startingTitle = {};
+    opening = {};
     nowPlaying.reset();
     following = false;
-    tracks.clear();
-    openingPage.reset();
-    reader.reset();
 
     const juce::ScopedLock lock(failureLock);
     failure.clear();
@@ -77,17 +68,20 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
     // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
     // changed its mind would divide the take by something nobody was recording. A take that is to
     // be divided never guesses, not for its first piece either.
+    //
+    // Its address and picture are not read at all. They come from the page in front at that moment,
+    // and nothing Windows says shows that to be the page that was picked: two tabs can have the same
+    // title.
     if (splitWindow != nullptr && splitWindow->window().isSet())
     {
         jassert(splitWindow->window().handle == windowHandle);
 
         if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
         {
-            pending.source.windowTitle = startingTitle = title;
+            pending.source.windowTitle = opening.title = title;
             nowPlaying = std::make_unique<NowPlaying>(source.processName);
             watched = splitWindow;
-            titleWatch.emplace(source.processName, title);
-            _readOpeningPage(title);
+            titleWatch.emplace(source.processName, opening);
         }
     }
     else
@@ -374,65 +368,36 @@ void SampleRecorder::watchTitle()
         return;
     }
 
-    auto shown = title;
+    TitleMark shown { recordedSeconds(), title, {} };
 
-    if (const auto track = nowPlaying->now())
+    if (auto track = nowPlaying->now())
     {
-        shown = mediaName(track->artist, track->title);
-        tracks[shown] = *track;
+        shown.title = {};
+        shown.song = std::move(track);
 
         // It takes a moment to hear this for the first time. Until then the take went by the window,
         // which is not a change of anything.
-        if (! std::exchange(following, true) && marks.empty() && recordedSeconds() < 2.0)
+        if (! std::exchange(following, true) && marks.empty() && shown.atSeconds < 2.0)
         {
-            startingTitle = shown;
-            titleWatch.emplace(pending.source.processName, shown);
+            opening = { 0.0, {}, shown.song };
+            titleWatch.emplace(pending.source.processName, opening);
             return;
         }
+
+        // The album can come after the artist and title, and is no part of which song it is.
+        auto& current = marks.empty() ? opening : marks.back();
+
+        if (current.song && identityOf(current, {}) == identityOf(shown, {}))
+            current.song->album = shown.song->album;
     }
     else if (following)
     {
         // Paused, or between two songs.
-        shown = {};
+        return;
     }
 
-    const auto mark = titleWatch->see(shown, recordedSeconds());
-
-    if (! mark)
-        return;
-
-    marks.push_back(*mark);
-}
-
-void SampleRecorder::_readOpeningPage(const juce::String& title)
-{
-    openingPage = std::make_shared<OpeningPage>();
-    reader = std::make_unique<NewestJob>(keepThisModuleLoaded, 0);
-
-    // Off this thread, because it waits on the other application.
-    reader->post([window = watched->window(), into = openingPage, source = pending.source.processName,
-                  wanted = tidyWindowTitle(title, pending.source.processName)]
-    {
-        const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        auto reading = readPinned(window, [&](const juce::String& now) { return tidyWindowTitle(now, source) == wanted; });
-
-        if (SUCCEEDED(com))
-            CoUninitialize();
-
-        const juce::ScopedLock lock(into->lock);
-        into->reading = std::move(reading);
-    });
-}
-
-void SampleRecorder::_addOpeningPage(SampleMetadata& about, juce::Image& picture) const
-{
-    // A take that is not watched was described when it started.
-    if (openingPage == nullptr)
-        return;
-
-    const juce::ScopedLock lock(openingPage->lock);
-    about.source.url = openingPage->reading.url;
-    picture = openingPage->reading.image;
+    if (const auto mark = titleWatch->see(shown))
+        marks.push_back(*mark);
 }
 
 //==============================================================================
@@ -469,7 +434,6 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
 
     if (rate > 0.0)
     {
-        _addOpeningPage(pending, sourceImage);
         result = fileTake(audio, 0, audio.frames(), rate, pending, sourceImage, root, video);
     }
 
@@ -513,10 +477,10 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
         return { nothing };
     }
 
-    juce::StringArray titles { tidyWindowTitle(startingTitle, pending.source.processName) };
+    juce::StringArray titles { identityOf(opening, pending.source.processName) };
 
     for (const auto& mark : marks)
-        titles.add(tidyWindowTitle(mark.title, pending.source.processName));
+        titles.add(identityOf(mark, pending.source.processName));
 
     const auto pieces = planPieces(audio, marks, titles, rate);
 
@@ -531,28 +495,20 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
     {
         const auto& piece = pieces[i];
         auto about = pending;
-        auto picture = sourceImage;
 
-        const auto& title = piece.titleIndex > 0 ? marks[(size_t) piece.titleIndex - 1].title : startingTitle;
+        const auto& shown = piece.titleIndex > 0 ? marks[(size_t) piece.titleIndex - 1] : opening;
 
+        // Empty for a song. Windows says which application plays it, and nobody says which of its
+        // pages does. A title that looks like the song's can be on any of them.
         if (watched != nullptr)
-            about.source.windowTitle = title;
+            about.source.windowTitle = shown.title;
 
-        if (const auto track = tracks.find(title); track != tracks.end())
+        if (shown.song)
         {
             about.media.known = true;
-            about.media.title = track->second.title;
-            about.media.artist = track->second.artist;
-            about.media.album = track->second.album;
-
-            // Nothing of the window. Windows says which application plays the song, and nobody says
-            // which of its pages does. A title that looks like the song's can be on any of them.
-            about.source.windowTitle = {};
-        }
-        else if (piece.titleIndex == 0)
-        {
-            // The page that was picked. What the window turned to later is only known by its title.
-            _addOpeningPage(about, picture);
+            about.media.title = shown.song->title;
+            about.media.artist = shown.song->artist;
+            about.media.album = shown.song->album;
         }
 
         if (pieces.size() > 1)
@@ -565,7 +521,7 @@ std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
             about.split.endSec = (double) piece.to / rate;
         }
 
-        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, picture, root, nullptr, trim));
+        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, sourceImage, root, nullptr, trim));
     }
 
     reset();

@@ -673,31 +673,6 @@ juce::String titleOfPinned(const PinnedWindow& pinned)
     return isStillOpen(pinned) ? title : juce::String();
 }
 
-PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
-{
-    auto* window = stillThere(pinned);
-
-    if (window == nullptr || ! stillShowing(titleOf(window)))
-        return {};
-
-    // Both reads below wait for the window to answer. One that cannot answer this in a quarter
-    // of a second is left alone.
-    DWORD_PTR ignored = 0;
-
-    if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 250, &ignored) == 0)
-        return {};
-
-    PinnedReading reading;
-    reading.url = addressBarOf(window);
-    reading.image = pictureOf(window);
-
-    // The tag last. It answers for everything read above, the titles too.
-    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
-        return {};
-
-    return reading;
-}
-
 } // namespace quarry::sampler
 
 #endif // JUCE_WINDOWS

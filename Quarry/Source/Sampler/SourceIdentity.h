@@ -134,8 +134,8 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
  * Everything above falls back to guessing another of the application's windows when the one
  * asked about has closed. That is right when a take starts and somebody has just clicked.
  * During a recording it is not: the window may be long gone, and what the guess lands on is
- * something nobody chose, whose address and picture would end up in the recording. What takes
- * one of these never guesses. If the window has closed, the answer is nothing.
+ * something nobody chose, whose title would end up in the recording. What takes one of these
+ * never guesses. If the window has closed, the answer is nothing.
  *
  * Windows gives a closed window's handle out again, and it can go to another window of the same
  * process, title and all. So the window carries a tag, put there by a WindowTag. Windows takes that
@@ -183,24 +183,6 @@ bool isStillOpen(const PinnedWindow& window);
 
 /** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
 juce::String titleOfPinned(const PinnedWindow& window);
-
-/** What a window is showing, apart from its title. */
-struct PinnedReading
-{
-    juce::String url;
-    juce::Image image;
-};
-
-/**
- * The address and picture of a window, if `stillShowing(title)` agrees both before and after
- * they were read, and nothing otherwise: a title that moved on in between means there is no
- * telling which of the two the reading is of.
- *
- * May take a while, since it waits on the other application, and there is no limit to that: a
- * window can answer that it is there and then hang. Call it on a thread that has COM and that
- * nobody waits for. A window that is not responding is skipped.
- */
-PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
 
 /** Keeps this code loaded until the process ends, for a thread that has to be left behind in it. */
 void keepThisModuleLoaded();
