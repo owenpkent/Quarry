@@ -1,9 +1,10 @@
 # Split a recording when the window title changes
 
-Status: the sound and the switch are built and in review, the picture is not (2026-12-23). Reviewed against the code the same day and
-revised each time. Part of the Sample page redesign, after the four pull requests in
-[library-browser.md](library-browser.md). The picture has to split too. Until it
-can, a take with the picture on stays whole, and the status line says so.
+Status: the mp4 cut is proven in `tools/split_spike`, the sound and the switch are built and in
+review, and the picture is not built (2026-12-23). Reviewed against the code the same day and revised
+each time. Part of the Sample page redesign, after the four pull requests in
+[library-browser.md](library-browser.md). The picture has to split too. Until it can, a take with
+the picture on stays whole, and the status line says so.
 
 ## What it does
 
@@ -167,6 +168,9 @@ One mp4, as now, with a keyframe every half second and no B-frames: GOP size 30 
 count 0, passed as encoding parameters with the video stream's input type. Video can
 only be cut without re-encoding at a keyframe, so this sets how close a cut can land.
 
+This is set only when the split switch is on. It costs some quality at the same target bitrate (the
+encoders' own default is one second), and a recording that will not be split should not pay it.
+
 ### Lining the picture up with the sound
 
 The wav and the mp4 do not start together. The wav starts with the stream; the mp4 starts once
@@ -266,38 +270,35 @@ recycles its whole mp4 too, if there still is one. Recording again while a cut r
 Rejected: closing one mp4 and opening another as the title changes. The cut is only known a few
 seconds after the fact, so it would land late or need two encoders running at once.
 
-### Prove this first
+### Proven first
 
 Microsoft documents this use: compressed input with identical output is the combination "to
 remux a file without transcoding"
 ([Using the Sink Writer](https://learn.microsoft.com/en-us/windows/win32/medfound/using-the-sink-writer)).
-That page does not cover timestamps, or how the pieces behave in players, so the first step is
-still a small program beside `tools/screen_spike`. An existing Quarry mp4 will not do as its
-input, because none has the half-second keyframes. The program records its own, with a flash
-and a click together at known times and a wav beside it, then cuts it in three. At least one
-cut must fall between keyframes, and at least one wav piece must be trimmed at its start.
+That page does not cover timestamps, or whether the pieces stay in step, so
+`tools/split_spike` tests it. It records its own mp4, with the frame number drawn on every frame
+and a flash and a click together at known times, cuts it in three between keyframes, and reads
+the pieces back. `check_with_ffmpeg.py` reads the same files with unrelated decoders.
 
-It passes if:
+Results on 2026-12-23, on the NVIDIA encoder and Windows' software encoder:
 
-- the file has a keyframe every 30 frames and no B-frames;
-- the pieces play from first frame to last in Chrome and in Windows' own player;
-- inside each mp4, the flash and the click are together to within two samples;
-- each event is where the two formulas above put it: to within two samples in the mp4, and to the
-  sample in the wav;
-- every sound packet of the recording is in a piece, across each join as well as inside it;
-- each piece holds every frame from its starting keyframe to its end, once each. Neighbours
-  repeat the overlap;
-- the start of each piece's sound has no audible click or gap. AAC is stored in packets of 1024
-  samples, about 21 ms, so its cut cannot be exact;
-- the cut runs at about disk speed, which shows nothing was re-encoded;
-- all of that holds for the hardware encoder and the software one.
+- every piece holds the recording's own bytes, so nothing was re-encoded;
+- every frame and every sound packet of the recording is in a piece. Within a piece no frame is
+  missing or repeated; neighbours share the overlap;
+- flash and click are together to within one sample, measured against when each frame is really
+  shown, and where the formulas above put them. The checks allow two;
+- the wavs are exact to the sample, including one trimmed at its start;
+- a piece takes 20 to 60 ms to cut from a 14 second recording;
+- half-second keyframes cost about 1.5 dB on a moving picture. On a still, grainy one they cost
+  3 dB on the NVIDIA encoder and 12 dB on the software one, which is the fallback.
 
-Also measure what half-second keyframes cost in quality or file size at the current bitrate.
+Four rules for the code came out of it, explained in the spike: seek twice, because after one seek
+the sound can start 100 ms after the picture; never move a sound packet to zero, because every
+later one is then late by the same amount; start two packets early; and keep the packet that
+crosses the end. The last two each lost a click or a packet before they were there.
 
-If the pieces do not play properly or drift, stop and choose again. The two candidates are an
-installed ffmpeg, which is quick and lossless but only there for people who have it, and
-re-encoding with Media Foundation, which works everywhere but is slow on a long take and loses
-some quality. Not both: a path that only runs when another fails is one nobody tests.
+Still to test before release: playing the pieces in Chrome and in Windows' own player, encoders
+other than NVIDIA's, a long recording, and a real captured window.
 
 ## Limits
 
@@ -317,7 +318,7 @@ some quality. Not both: a path that only runs when another fails is one nobody t
 
 ## Build order
 
-1. The mp4 program above. Its result settles the picture design.
+1. ~~The mp4 program above.~~ Done, and the picture design stands.
 2. Marks and the sound: title watching, tidying and quiet-point search as plain functions with
    unit tests, then filing several pieces from one take.
 3. The picture: keyframe spacing, the start offset and the cut, with progress shown.
