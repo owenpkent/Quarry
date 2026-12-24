@@ -88,7 +88,7 @@ from another. So the reading is gone:
   that is what divided them and what they are called.
 - **If the picked window has closed before Record is pressed, nothing starts.** The page forgets the
   choice and asks for another, before a picture target is chosen or anything is read. It does not fall
-  back to another window of the same application, as it does with the switch off.
+  back to another window of the same application.
 - **If it closes during the recording, the rest stays in the last piece**, and the status line says so.
 
 The cost is the link and the thumbnail of every piece, the first one's too. The song's own cover, which
@@ -96,23 +96,18 @@ some applications give Windows with its name, could take the thumbnail's place l
 
 What is read of the window, the title included, is held to these:
 
-- `identifySource` and `captureWindowImage` go through `windowFor`, which guesses another of the
-  application's windows when the chosen one has closed. A take that is divided never uses it. If the
-  window is gone, the answer is nothing.
+- Nothing looks for a window. If the one that was picked is gone, the answer is nothing, with the
+  switch on or off.
 - Windows can give a closed window's handle to a new window of the same process, which owner and title
-  cannot tell apart. So the window is tagged when its row is clicked, whether the switch is on or not: a
-  property with a name of its own is put on it (`SetPropW`). Windows removes a window's properties with
-  the window, and a new one starts with none.
+  cannot tell apart. So every window is tagged the first time the list shows it: a property with a name
+  of its own is put on it (`SetPropW`). Windows removes a window's properties with the window, and a new
+  one starts with none.
 - Every reading is followed by a look for the tag, and counts only if it is there. Then the handle
-  meant the same window from start to finish, on whichever thread and however long it took.
-- The tag is put on once and never again, since later the handle might be another window's. Right
-  after tagging, the title is compared with the row that was clicked. Once the tag is found gone, the
-  take is not split any further.
-- What is left is the time between the row being drawn and the click. The list is meant to refresh four
-  times a second, but not while the page is hidden, and an open dropdown keeps its labels, so there is
-  no firm limit to it. If the window closes in that time, and another of the same process has its handle
-  and its title, that one is tagged. Nothing can tell the two apart. It is showing the title that was
-  clicked, and its title is all that is read of it.
+  meant the same window from start to finish, on whichever thread and however long it took. Once the tag
+  is found gone, the take is not split any further.
+- The tag's number is part of the row and of the dropdown's item, and picking asks for the window with
+  that number. An item in a menu that has been open for an hour is still of the window it was made from,
+  and if that has closed the pick is refused. Nothing is tagged at the click.
 - A window that will not take a tag is recorded without being split, and the switch says so. That is
   what Windows does for an application running as administrator. If Quarry crashes, the tag stays
   as a number nobody reads until that window closes.
