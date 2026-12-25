@@ -1,7 +1,11 @@
 #pragma once
 
+#include "NewestJob.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
+#include "TakeAudio.h"
+#include "TakeFiler.h"
+#include "TitleSplit.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
@@ -18,7 +22,9 @@
 #include <okstudio/WasapiProcessLoopback.h>
 
 #include <atomic>
+#include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace quarry::sampler
@@ -31,33 +37,14 @@ namespace quarry::sampler
  * so an armed source costs nothing until it is recording.
  *
  * Threading: start(), stop() and discard() are message thread. Audio arrives on the capture
- * thread, which is the only thread that touches the chunk list while recording. stop() joins
+ * thread, which is the only thread that touches the held sound while recording. stop() joins
  * that thread before reading anything, so the processing afterwards needs no lock.
  */
 class SampleRecorder : private okstudio::capture::LoopbackSink
 {
 public:
-    /** What stop() produced, or why it produced nothing. */
-    struct Written
-    {
-        bool ok = false;
-        juce::String message;
-        juce::File audioFile;
-        juce::File sidecarFile;
-        juce::File videoFile;   // invalid unless a picture was recorded and kept
-        SampleMetadata metadata;
-    };
-
-    /** A finished picture for stop() to file beside the wav. The recorder only moves it and
-        writes down what it is; ScreenRecorder is what made it. */
-    struct CompanionVideo
-    {
-        juce::File tempFile;
-        int width = 0;
-        int height = 0;
-        double fps = 0.0;
-        double durationSec = 0.0;
-    };
+    using Written = FiledTake;
+    using CompanionVideo = quarry::sampler::CompanionVideo;
 
     SampleRecorder();
     ~SampleRecorder() override;
@@ -106,9 +93,31 @@ public:
         rather than throwing. Calls endCapture() first if that has not been done.
 
         With a `video`, the picture is moved to `<stem>.mp4` beside the wav and named in the
-        sidecar. If the take is not written, the video's temp file is deleted, so a caller
-        that hands one over never has to clean up after a failure. */
+        sidecar. The file belongs to this call from here on, and it is never deleted: if it
+        cannot be filed, the result's `looseVideo` says where it is. */
     Written stop(const CompanionVideo* video = nullptr);
+
+    /** The window whose title the next start() watches, so that stopPieces() can divide the take
+        where it changed, or null for a take that is not divided. It has to be the one start() is
+        given, tagged when it was picked. Recording everything reads no titles, on purpose. */
+    void setSplitWindow(std::shared_ptr<const WindowTag> picked) noexcept { splitWindow = std::move(picked); }
+
+    /** Looks at the title. Call it on the message thread, from a timer, while recording; it
+        decides for itself how often to really look. */
+    void watchTitle();
+
+    /** How many title changes this take has seen settle so far. */
+    int titleChanges() const noexcept { return (int) marks.size(); }
+
+    /**
+     * stop(), but one take for each thing the window showed, in order. With no title changes,
+     * or with no setSplitWindow(), that is the same one take stop() would have written.
+     *
+     * Every piece is filed on its own: one that cannot be written says so in its own result and
+     * does not stop the others. Never empty. The picture is not divided yet, so there is no
+     * video to pass.
+     */
+    std::vector<Written> stopPieces();
 
     /** Sends a copy of every block to `tap` as well, for the picture's soundtrack. Only legal
         while not recording.
@@ -165,18 +174,11 @@ private:
 
     okstudio::capture::LoopbackSink* tap = nullptr;
 
-    /** Frames per block of captured audio. Appending never reallocates what is already
-        held, so a long take costs an occasional small allocation rather than a copy of
-        everything so far, which at a hundred megabytes would drop audio on the floor. */
-    static constexpr int chunkFrames = 1 << 15;
-
-    struct Chunk
-    {
-        std::vector<float> data; // channels * chunkFrames, planar within the chunk
-    };
-
-    juce::AudioBuffer<float> flatten() const;
     void reset();
+
+    /** Ends the capture and gives the rate it ran at, or 0 with the reason in `result` when
+        there is nothing to file. */
+    double _finishCapture(Written& result);
 
     /** Stops whichever of the two streams is running. */
     void _stopStream();
@@ -190,9 +192,8 @@ private:
     okstudio::capture::WasapiLoopback endpointLoopback;
     bool usingEndpoint = false;
 
-    std::vector<std::unique_ptr<Chunk>> chunks;
-    int framesInLastChunk = 0;
-    int capturedChannels = 0;
+    /** The capture thread's alone while recording; anybody's once it has been joined. */
+    TakeAudio audio;
     double capturedRate = 0.0;
 
     /** Longest take held in memory: two hours, which at 48 kHz stereo float is about 2.8 GB. */
@@ -217,6 +218,34 @@ private:
     // Taken when the take starts and written when it ends. By then the window may show
     // something else entirely, and the sample records what was playing.
     juce::Image sourceImage;
+
+    //==========================================================================
+    // Splitting on the title. Message thread only, except where it says otherwise.
+    std::shared_ptr<const WindowTag> splitWindow; // for the next take
+    std::shared_ptr<const WindowTag> watched;     // set only while a take is being watched
+    std::optional<TitleWatch> titleWatch;
+    juce::uint32 lastLookMs = 0;
+    std::vector<TitleMark> marks;
+
+    /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
+        that fill it in, so one that answers after its take is over writes to that take's and not to
+        the next one's. */
+    struct Readings
+    {
+        juce::CriticalSection lock;
+        std::map<int, PinnedReading> found;
+    };
+    std::shared_ptr<Readings> readings;
+
+    /** Asks for the address and picture of what the window shows now, under `title`. */
+    void _readWindow(int index, const juce::String& title);
+
+    /** Puts what was read for piece `index` into `about` and `picture`. */
+    void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
+
+    /** One for each take that is watched. A window that never answers then costs its own take the
+        address and picture, and not every take after it. */
+    std::unique_ptr<NewestJob> reader;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleRecorder)
 };

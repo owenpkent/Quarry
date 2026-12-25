@@ -23,7 +23,12 @@ typing is the expensive route and has to be the optional one.
 2. **The recorder strip.** The sources rail becomes a strip across the top of the page (window
    dropdown, picture switch, meter, RECORD) so the library takes the full width. It sits on the
    window-list pull requests (#45, #46, #47) because it rewrites the rail they change.
-3. **Tags.** Coloured tags kept in each sidecar's `tags`, a TAGS tab, a Tags filter.
+3. **Tags** (built on `feat/sample-tags`). Coloured tags kept in each sidecar's `tags`, a TAGS
+   tab, a Tags filter. Decisions: the set is five fixed tags (Keeper, Loop, Vocal, Drums, Idea)
+   with no editor, so the list cannot drift into "drum" and "drums"; they are stored as plain
+   strings in the sidecar, with no index file and no setting, and a name this version does not
+   know is kept and shown neutral rather than dropped; a filter means "has every tag ticked",
+   so a second tick narrows.
 4. **Tempo and key.** Shown per analysed take, Tempo and Key filters, sort by either.
 
 Round 6 shows all four together. Where this document and the mockup disagree, this document
@@ -185,3 +190,5 @@ the search box, filters and sort are reset, and the list shows Today. It cannot 
 - Remembering the tab, the folded years, the sort and the filters between runs.
 - Deleting several takes at once. Renaming a take.
 - A player on this page.
+- Splitting a recording when the window title changes, sound and picture both: planned in
+  [title-split.md](title-split.md).

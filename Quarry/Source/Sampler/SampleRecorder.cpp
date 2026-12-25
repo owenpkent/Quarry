@@ -13,8 +13,7 @@
 
 #include <okstudio/CaptureMath.h>
 
-#include <cstring>
-#include <limits>
+#include <objbase.h>
 
 namespace quarry::sampler
 {
@@ -24,21 +23,28 @@ SampleRecorder::SampleRecorder() = default;
 
 SampleRecorder::~SampleRecorder()
 {
+    // A read that is nearly done gets to end here. reset() waits for none.
+    if (reader != nullptr)
+        reader->waitUntilIdle(1000);
+
     discard();
 }
 
 void SampleRecorder::reset()
 {
-    chunks.clear();
+    audio.clear();
     captureEnded = false;
-    framesInLastChunk = 0;
-    capturedChannels = 0;
     capturedRate = 0.0;
     totalFrames.store(0);
     limitHit.store(false);
     peakSinceRead[0].store(0.0f);
     peakSinceRead[1].store(0.0f);
     sourceImage = juce::Image();
+    watched.reset();
+    titleWatch.reset();
+    marks.clear();
+    readings.reset();
+    reader.reset();
 
     const juce::ScopedLock lock(failureLock);
     failure.clear();
@@ -63,11 +69,32 @@ juce::Result SampleRecorder::start(const okstudio::capture::AudioSession& source
 
     // Asked once, at the start. The window may be showing something else by the time this
     // take ends, and what a sample records is what was playing.
-    const auto identity = identifySource(source.processId, windowHandle);
-    pending.source.windowTitle = identity.windowTitle;
-    pending.source.url = identity.url;
+    //
+    // Only a window somebody picked is watched. With none, the title is a guess, and a guess that
+    // changed its mind would divide the take by something nobody was recording. A take that is to
+    // be divided never guesses, not for its first piece either.
+    if (splitWindow != nullptr && splitWindow->window().isSet())
+    {
+        jassert(splitWindow->window().handle == windowHandle);
 
-    sourceImage = captureWindowImage(source.processId, windowHandle);
+        if (const auto title = titleOfPinned(splitWindow->window()); title.isNotEmpty())
+        {
+            pending.source.windowTitle = title;
+            watched = splitWindow;
+            titleWatch.emplace(source.processName, title);
+            readings = std::make_shared<Readings>();
+            reader = std::make_unique<NewestJob>(keepThisModuleLoaded, 0);
+            _readWindow(0, title);
+        }
+    }
+    else
+    {
+        const auto identity = identifySource(source.processId, windowHandle);
+        pending.source.windowTitle = identity.windowTitle;
+        pending.source.url = identity.url;
+
+        sourceImage = captureWindowImage(source.processId, windowHandle);
+    }
 
     usingEndpoint = false;
 
@@ -254,10 +281,10 @@ void SampleRecorder::recordBlock(const float* const* channels, int numChannels, 
 
     // Taken from the callback rather than from the stream, so the first block is never
     // dropped waiting for the message thread to write down what the format turned out to be.
-    if (capturedChannels == 0)
-        capturedChannels = numChannels;
+    if (audio.channels() == 0)
+        audio.setChannels(numChannels);
 
-    const auto usable = juce::jmin(numChannels, capturedChannels);
+    const auto usable = juce::jmin(numChannels, audio.channels());
 
     float blockPeak[2] = { 0.0f, 0.0f };
 
@@ -288,31 +315,8 @@ void SampleRecorder::recordBlock(const float* const* channels, int numChannels, 
     raise(peakSinceRead[0], blockPeak[0]);
     raise(peakSinceRead[1], blockPeak[1]);
 
-    int done = 0;
-
-    while (done < numSamples)
-    {
-        if (chunks.empty() || framesInLastChunk >= chunkFrames)
-        {
-            auto chunk = std::make_unique<Chunk>();
-            chunk->data.assign((size_t) capturedChannels * (size_t) chunkFrames, 0.0f);
-            chunks.push_back(std::move(chunk));
-            framesInLastChunk = 0;
-        }
-
-        const auto room = chunkFrames - framesInLastChunk;
-        const auto taking = juce::jmin(room, numSamples - done);
-        auto& chunk = *chunks.back();
-
-        for (int ch = 0; ch < usable; ++ch)
-            std::memcpy(chunk.data.data() + (size_t) ch * (size_t) chunkFrames + (size_t) framesInLastChunk,
-                        channels[ch] + done,
-                        (size_t) taking * sizeof(float));
-
-        framesInLastChunk += taking;
-        done += taking;
-        totalFrames.fetch_add(taking);
-    }
+    audio.append(channels, numChannels, numSamples);
+    totalFrames.fetch_add(numSamples);
 }
 
 void SampleRecorder::loopbackFailed()
@@ -344,35 +348,72 @@ juce::String SampleRecorder::streamFailure() const
     return failure;
 }
 
-juce::AudioBuffer<float> SampleRecorder::flatten() const
+//==============================================================================
+void SampleRecorder::watchTitle()
 {
-    const auto captured = totalFrames.load();
+    if (! recording.load() || ! titleWatch || watched == nullptr)
+        return;
 
-    // Parenthesised because windows.h, which the capture header drags in, defines max as a
-    // macro and would otherwise eat this call.
-    const auto frameLimit = (juce::int64) (std::numeric_limits<int>::max)();
-    const auto frames = (int) juce::jlimit((juce::int64) 0, frameLimit, captured);
+    // Four times a second is plenty for something that has to hold for two.
+    const auto now = juce::Time::getMillisecondCounter();
 
-    juce::AudioBuffer<float> buffer(juce::jmax(1, capturedChannels), juce::jmax(1, frames));
-    buffer.clear();
+    if (now - lastLookMs < 250)
+        return;
 
-    int written = 0;
+    lastLookMs = now;
 
-    for (size_t index = 0; index < chunks.size() && written < frames; ++index)
+    const auto title = titleOfPinned(watched->window());
+
+    // For good. Whatever has its handle next is nobody's choice.
+    if (! isStillOpen(watched->window()))
     {
-        const auto isLast = index + 1 == chunks.size();
-        const auto available = isLast ? framesInLastChunk : chunkFrames;
-        const auto taking = juce::jmin(available, frames - written);
-
-        for (int ch = 0; ch < capturedChannels; ++ch)
-            buffer.copyFrom(ch, written,
-                            chunks[index]->data.data() + (size_t) ch * (size_t) chunkFrames,
-                            taking);
-
-        written += taking;
+        titleWatch.reset();
+        return;
     }
 
-    return buffer;
+    const auto mark = titleWatch->see(title, recordedSeconds());
+
+    if (! mark)
+        return;
+
+    marks.push_back(*mark);
+
+    _readWindow((int) marks.size(), mark->title);
+}
+
+void SampleRecorder::_readWindow(int index, const juce::String& title)
+{
+    // Off this thread, because it waits on the other application, and only the newest question is
+    // worth asking.
+    reader->post([window = watched->window(), into = readings, index, source = pending.source.processName,
+                 wanted = tidyWindowTitle(title, pending.source.processName)]
+    {
+        const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+        auto reading = readPinned(window, [&](const juce::String& now)
+        {
+            return tidyWindowTitle(now, source) == wanted;
+        });
+
+        if (SUCCEEDED(com))
+            CoUninitialize();
+
+        const juce::ScopedLock lock(into->lock);
+        into->found[index] = std::move(reading);
+    });
+}
+
+void SampleRecorder::_describe(int index, SampleMetadata& about, juce::Image& picture) const
+{
+    // A take that is not watched was described when it started.
+    if (readings == nullptr)
+        return;
+
+    const juce::ScopedLock lock(readings->lock);
+    const auto found = readings->found.find(index);
+    const auto reading = found != readings->found.end() ? found->second : PinnedReading();
+    about.source.url = reading.url;
+    picture = reading.image;
 }
 
 //==============================================================================
@@ -392,198 +433,97 @@ SampleRecorder::Written SampleRecorder::stop(const CompanionVideo* video)
 {
     Written result;
 
-    // The picture's temp file belongs to this call from here on. Whatever way it returns, a
-    // file still sitting at the temp path was not filed, and is deleted rather than left in
-    // the library folder for someone to find. A successful move leaves nothing to delete.
-    struct TempVideoGuard
-    {
-        const CompanionVideo* video;
-        ~TempVideoGuard()
-        {
-            if (video != nullptr)
-                video->tempFile.deleteFile();
-        }
-    } tempVideoGuard { video };
+    const auto rate = _finishCapture(result);
 
+    if (rate > 0.0)
+    {
+        _describe(0, pending, sourceImage);
+        result = fileTake(audio, 0, audio.frames(), rate, pending, sourceImage, root, video);
+    }
+
+    // However that went, and when there was no sound at all.
+    keepPicture(result, video, pending.capturedAt);
+
+    reset();
+    return result;
+}
+
+double SampleRecorder::_finishCapture(Written& result)
+{
     if (! recording.load() && ! captureEnded)
     {
         result.message = "Not recording";
-        return result;
+        return 0.0;
     }
 
     // A no-op when endCapture() already did it. Either way the capture thread is joined, so
-    // everything below runs with the chunk list to itself.
+    // everything after this has the sound to itself.
     endCapture();
 
     const auto rate = capturedRate > 0.0
                         ? capturedRate
                         : (usingEndpoint ? endpointLoopback.sampleRate() : loopback.sampleRate());
 
-    if (totalFrames.load() <= 0 || capturedChannels <= 0 || rate <= 0.0)
+    if (audio.frames() <= 0 || audio.channels() <= 0 || rate <= 0.0)
     {
         result.message = "Nothing was captured. The application may not have played anything.";
-        reset();
-        return result;
+        return 0.0;
     }
 
-    auto captured = flatten();
-    const auto originalFrames = captured.getNumSamples();
+    return rate;
+}
 
-    // Trim to where the sound is. A capture with no sound keeps its whole range rather than
-    // collapsing to nothing, and says so, because a zero length file downstream reads as a
-    // bug rather than as an empty take.
-    const auto padding = (int) (rate * 0.002);
-    const auto bounds = findTrimBounds(captured.getArrayOfReadPointers(),
-                                       captured.getNumChannels(),
-                                       originalFrames,
-                                       -60.0f,
-                                       padding);
+std::vector<SampleRecorder::Written> SampleRecorder::stopPieces()
+{
+    Written nothing;
+    const auto rate = _finishCapture(nothing);
 
-    juce::AudioBuffer<float> trimmed(captured.getNumChannels(), juce::jmax(1, bounds.length()));
-    for (int ch = 0; ch < captured.getNumChannels(); ++ch)
-        trimmed.copyFrom(ch, 0, captured, ch, bounds.startSample, bounds.length());
-
-    const auto loudness = measureLoudness(trimmed.getArrayOfReadPointers(),
-                                          trimmed.getNumChannels(),
-                                          trimmed.getNumSamples(),
-                                          rate);
-
-    pending.audio.sampleRate  = rate;
-    pending.audio.channels    = trimmed.getNumChannels();
-    pending.audio.durationSec = (double) trimmed.getNumSamples() / rate;
-    pending.audio.loudness    = loudness;
-
-    pending.trim.foundSound          = bounds.foundSound;
-    pending.trim.startSec            = (double) bounds.startSample / rate;
-    pending.trim.endSec              = (double) bounds.endSample / rate;
-    pending.trim.originalDurationSec = (double) originalFrames / rate;
-
-    //==========================================================================
-    // Where it goes.
-    const auto folder = root.getChildFile(dateFolder(pending.capturedAt));
-
-    if (! folder.createDirectory())
+    if (rate <= 0.0)
     {
-        result.message = "Could not create " + folder.getFullPathName();
         reset();
-        return result;
+        return { nothing };
     }
 
-    const auto titleForName = pending.media.known && pending.media.title.isNotEmpty()
-                                ? pending.media.title
-                                : pending.source.windowTitle;
+    juce::StringArray titles { tidyWindowTitle(pending.source.windowTitle, pending.source.processName) };
 
-    const auto stem = uniqueStem(sampleStem(pending.capturedAt, pending.source.processName, titleForName,
-                                              pending.source.url),
-                                 [&folder](const juce::String& candidate)
-                                 {
-                                     return folder.getChildFile(candidate + ".wav").existsAsFile();
-                                 });
+    for (const auto& mark : marks)
+        titles.add(tidyWindowTitle(mark.title, pending.source.processName));
 
-    auto audioFile   = folder.getChildFile(stem + ".wav");
-    auto sidecarFile = folder.getChildFile(stem + ".json");
+    const auto pieces = planPieces(audio, marks, titles, rate);
 
-    // The picture, if there is one. Written before the sidecar so the sidecar only ever
-    // names a file that is already there.
-    if (sourceImage.isValid())
+    // By whether the title changed, and not by how many pieces came of it: a quiet track that was
+    // too short for a file is at the end of the only piece there is.
+    const auto trim = marks.empty() ? Trim::farBelowPeak : Trim::silenceOnly;
+
+    const auto recordingId = juce::Uuid().toDashedString();
+    std::vector<Written> filed;
+
+    for (size_t i = 0; i < pieces.size(); ++i)
     {
-        auto imageFile = folder.getChildFile(stem + ".png");
-        juce::FileOutputStream imageStream(imageFile);
+        const auto& piece = pieces[i];
+        auto about = pending;
+        auto picture = sourceImage;
 
-        if (imageStream.openedOk())
+        if (piece.titleIndex > 0)
+            about.source.windowTitle = marks[(size_t) piece.titleIndex - 1].title;
+
+        _describe(piece.titleIndex, about, picture);
+
+        if (pieces.size() > 1)
         {
-            juce::PNGImageFormat png;
-
-            if (png.writeImageToStream(sourceImage, imageStream))
-                pending.source.screenshotFile = imageFile.getFileName();
-            else
-                imageFile.deleteFile();
-        }
-    }
-
-    //==========================================================================
-    // The audio. Float32 straight through: what loopback handed us is what lands on disk,
-    // with no conversion, no dither and no decision about peaks over 0 dBFS.
-    juce::StringPairArray tags;
-    tags.set(juce::WavAudioFormat::bwavDescription, pending.description());
-    tags.set(juce::WavAudioFormat::bwavOriginator, "Quarry");
-    tags.set(juce::WavAudioFormat::bwavOriginationDate, pending.capturedAt.formatted("%Y-%m-%d"));
-    tags.set(juce::WavAudioFormat::bwavOriginationTime, pending.capturedAt.formatted("%H:%M:%S"));
-    tags.set(juce::WavAudioFormat::riffInfoSoftware, "Quarry");
-    tags.set(juce::WavAudioFormat::riffInfoSource, pending.source.processName);
-
-    if (pending.source.windowTitle.isNotEmpty())
-        tags.set(juce::WavAudioFormat::riffInfoTitle, pending.source.windowTitle);
-
-    if (pending.media.known && pending.media.artist.isNotEmpty())
-        tags.set(juce::WavAudioFormat::riffInfoArtist, pending.media.artist);
-
-    auto stream = std::make_unique<juce::FileOutputStream>(audioFile);
-
-    if (! stream->openedOk())
-    {
-        result.message = "Could not write " + audioFile.getFullPathName();
-        reset();
-        return result;
-    }
-
-    {
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer(
-            wav.createWriterFor(stream.get(), rate, (unsigned int) trimmed.getNumChannels(), 32, tags, 0));
-
-        if (writer == nullptr)
-        {
-            result.message = "Could not write a wav for this capture";
-            reset();
-            return result;
+            about.capturedAt = pending.capturedAt + juce::RelativeTime((double) piece.from / rate);
+            about.split.recording = recordingId;
+            about.split.index = (int) i + 1;
+            about.split.count = (int) pieces.size();
+            about.split.startSec = (double) piece.from / rate;
+            about.split.endSec = (double) piece.to / rate;
         }
 
-        // The writer owns the stream from here, and must be destroyed before the file is
-        // read back, which is what this scope is for.
-        stream.release();
-        writer->writeFromAudioSampleBuffer(trimmed, 0, trimmed.getNumSamples());
+        filed.push_back(fileTake(audio, piece.from, piece.to, rate, about, picture, root, nullptr, trim));
     }
-
-    //==========================================================================
-    // The picture, beside the wav and named for it. Moved rather than copied because it can
-    // be large; a copy and delete is the fallback for a temp file on another volume.
-    if (video != nullptr && video->tempFile.existsAsFile())
-    {
-        const auto videoFile = folder.getChildFile(stem + ".mp4");
-
-        if (video->tempFile.moveFileTo(videoFile)
-            || (video->tempFile.copyFileTo(videoFile) && video->tempFile.deleteFile()))
-        {
-            pending.video.file = videoFile.getFileName();
-            pending.video.width = video->width;
-            pending.video.height = video->height;
-            pending.video.fps = video->fps;
-            pending.video.durationSec = video->durationSec;
-            result.videoFile = videoFile;
-        }
-    }
-
-    //==========================================================================
-    // The sidecar, which is the complete record and the thing a browser reads.
-    if (! sidecarFile.replaceWithText(pending.toJson()))
-    {
-        result.message = "Wrote the audio but could not write " + sidecarFile.getFileName();
-        result.audioFile = audioFile;
-        reset();
-        return result;
-    }
-
-    result.ok = true;
-    result.audioFile = audioFile;
-    result.sidecarFile = sidecarFile;
-    result.metadata = pending;
-    result.message = bounds.foundSound
-                       ? juce::String("Kept ") + juce::String(pending.audio.durationSec, 2) + " s"
-                       : "Kept a take with no sound in it";
 
     reset();
-    return result;
+    return filed;
 }
 
 } // namespace quarry::sampler

@@ -196,6 +196,12 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     };
     addChildComponent(*mSourceChooser);
 
+    mStatusTip.text = [this]() {
+        const auto said = mDownloadNote.resolve(mStatusText);
+        return mStatusDetails.isNotEmpty() && said == mStatusDetailsFor ? said + "\n" + mStatusDetails : said;
+    };
+    addAndMakeVisible(mStatusTip);
+
     mRecordButton = std::make_unique<TextButton>("RECORD");
     quarry::lnf::setRole(*mRecordButton, quarry::lnf::Role::primary);
     mRecordButton->onClick = [this]() { _toggleRecording(); };
@@ -251,6 +257,9 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mLibraryView->onTranscribe = [this](const quarry::sampler::LibraryEntry&) { _openSelectedInTranscribe(); };
     mLibraryView->onReveal = [this](const quarry::sampler::LibraryEntry&) { _revealSelected(); };
     mLibraryView->onDelete = [this](const quarry::sampler::LibraryEntry&) { _deleteSelected(); };
+    mLibraryView->onTagToggled = [this](const quarry::sampler::LibraryEntry& before, const String& name, bool on) {
+        _saveTag(before, name, on);
+    };
     addAndMakeVisible(*mLibraryView);
 
     mLinkBox = std::make_unique<TextEditor>("Link");
@@ -400,7 +409,7 @@ String SamplePageView::_everythingLabel() const
     return _inHost() ? "Everything except " + mHostName : String("Everything this computer plays");
 }
 
-String SamplePageView::_finishTake(bool& outWritten)
+String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecause)
 {
     // The sound stops first, at once: the picture is told to stop and the audio take ends,
     // and only then is the picture finished. Finishing can take a while (the encoder drains,
@@ -435,26 +444,20 @@ String SamplePageView::_finishTake(bool& outWritten)
     // Only now: the capture thread has been joined, so nothing is calling the tap.
     mRecorder->setTap(nullptr);
 
-    // A picture that was not filed is not left behind in the capture folder.
-    if (hadPicture && (! picture.ok || ! written.ok))
-        mPictureTempFile.deleteFile();
-
+    // The file is not this page's any more. finish() deleted one that came to nothing, and stop()
+    // took charge of one that is a recording.
     mTakeHasPicture = false;
     mPictureTempFile = File();
     mPictureStoppedNote = {};
-
-    auto status = written.ok ? written.message + "  ->  " + written.audioFile.getFileName()
-                             : written.message;
-
-    if (hadPicture && written.ok && ! picture.ok)
-        status += " (no picture: " + picture.message + ")";
 
     outWritten = written.ok;
 
     if (written.ok)
         mLastWrittenFile = written.audioFile;
 
-    return status;
+    mStatusDetails = quarry::sampler::filedDetails(written);
+    mStatusDetailsFor = quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    return mStatusDetailsFor;
 }
 
 void SamplePageView::_discardPicture()
@@ -505,6 +508,7 @@ void SamplePageView::resized()
         column.removeFromBottom(10);
 
         mStatusBounds = column.removeFromBottom(statusHeight);
+        mStatusTip.setBounds(mStatusBounds);
         column.removeFromBottom(4);
 
         mMeterBounds = column.removeFromBottom(meterHeight);
@@ -528,6 +532,7 @@ void SamplePageView::resized()
     rail.removeFromBottom(14);
 
     mStatusBounds = rail.removeFromBottom(statusHeight);
+    mStatusTip.setBounds(mStatusBounds);
     rail.removeFromBottom(4);
 
     // The record meter sits directly above the status line, so what is arriving and what is
@@ -1026,8 +1031,7 @@ void SamplePageView::timerCallback()
         {
             // The source went away mid-take. Keep what was captured rather than throwing it
             // out: a sample that ends early is still a sample.
-            _toggleRecording();
-            mStatusText = failure;
+            _toggleRecording(failure);
             repaint();
             return;
         }
@@ -1043,10 +1047,13 @@ void SamplePageView::timerCallback()
                 mPictureStoppedNote = " (picture stopped: " + pictureFailure + ")";
         }
 
-        mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
-                    + (! mTakeHasPicture              ? String()
-                       : mPictureStoppedNote.isEmpty() ? String(", with picture")
-                                                       : mPictureStoppedNote);
+        // A tag that could not be saved says so for a few seconds first: this line is rewritten
+        // on every tick, and the message would otherwise be gone before it could be read.
+        if (Time::getCurrentTime() >= mStatusHeldUntil)
+            mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
+                        + (! mTakeHasPicture              ? String()
+                           : mPictureStoppedNote.isEmpty() ? String(", with picture")
+                                                           : mPictureStoppedNote);
     }
     else
     {
@@ -1803,7 +1810,7 @@ bool SamplePageView::isCapturing() const
     return mRecorder != nullptr && mRecorder->isRecording();
 }
 
-void SamplePageView::_toggleRecording()
+void SamplePageView::_toggleRecording(const String& stoppedBecause)
 {
     if (mRecorder == nullptr)
         return;
@@ -1811,7 +1818,7 @@ void SamplePageView::_toggleRecording()
     if (mRecorder->isRecording())
     {
         auto written = false;
-        mStatusText = _finishTake(written);
+        mStatusText = _finishTake(written, stoppedBecause);
 
         mRecordLevel[0] = 0.0f;
         mRecordLevel[1] = 0.0f;
@@ -2235,6 +2242,53 @@ void SamplePageView::_deleteSelected()
 
     _rescanLibrary();
     repaint();
+}
+
+void SamplePageView::_saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn)
+{
+    StringArray onDisk;
+
+    // On the message thread, as delete is: a few hundred bytes to a file beside the take, and the
+    // view has already shown the change, so there is nothing to wait for and nothing to hide. A
+    // sidecar that cannot be written is refused at once, a swap that fails gives up within
+    // 60 ms (SampleLibrary::replaceText), and a take another Quarry is saving is refused at once
+    // rather than waited for. What is left is a folder on a share that has stalled, which holds
+    // this up as it holds up delete and every other thing the page does with a file.
+    bool busy = false;
+
+    if (! quarry::sampler::SampleLibrary::setTag(inBefore, inName, inOn, onDisk, &busy))
+    {
+        // The sidecar is untouched, so what is on disk is what the take had before. Put the view
+        // back to it rather than leave a tag on screen that a rescan would take away.
+        mLibraryView->setTags(inBefore.audioFile, inBefore.tags);
+        mStatusText = busy ? "Another Quarry is saving tags for " + inBefore.displayName() + ". Click the tag again."
+                           : "Could not save the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = Time::getCurrentTime() + RelativeTime::seconds(6.0);
+        mTagFailureText = mStatusText;
+        repaint();
+        return;
+    }
+
+    // Saved. A failure message still showing is out of date, and following it would undo this.
+    // Only that message goes: anything else on the status line since is left as it is.
+    if (mTagFailureText.isNotEmpty() && mStatusText == mTagFailureText)
+    {
+        mStatusText = "Saved the tags for " + inBefore.displayName() + ".";
+        mStatusHeldUntil = {};
+        repaint();
+    }
+
+    mTagFailureText = {};
+
+    // The file is the record. It can hold a tag the view had not seen (the view's copy is from the
+    // last scan), and then what the view guessed is not what is there.
+    if (onDisk != quarry::sampler::taketags::toggled(inBefore.tags, inName))
+        mLibraryView->setTags(inBefore.audioFile, onDisk);
+
+    // A scan that is running may have read this sidecar before the write, and would then put the
+    // old tags back when it lands. Another once it finishes reads the new ones.
+    if (mScanRunning.load())
+        mRescanAgain.store(true);
 }
 
 void SamplePageView::_chooseFolder()

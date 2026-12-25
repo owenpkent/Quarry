@@ -1176,6 +1176,9 @@ ScreenRecorder::Finished ScreenRecorder::finish()
         finished.file = juce::File();
     }
 
+    // Whoever asked has it now. A discard() after this has nothing left to throw away.
+    impl->tempFile = juce::File();
+
     return finished;
 }
 

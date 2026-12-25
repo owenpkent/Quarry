@@ -3,6 +3,8 @@
 #include <juce_core/juce_core.h>
 #include <juce_graphics/juce_graphics.h>
 
+#include <functional>
+#include <string>
 #include <vector>
 
 //
@@ -125,6 +127,84 @@ SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle 
  * happened to be on screen afterwards.
  */
 juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle = 0);
+
+//==============================================================================
+/**
+ * One window, held on to by who it is as well as by its handle.
+ *
+ * Everything above falls back to guessing another of the application's windows when the one
+ * asked about has closed. That is right when a take starts and somebody has just clicked.
+ * During a recording it is not: the window may be long gone, and what the guess lands on is
+ * something nobody chose, whose address and picture would end up in the recording. What takes
+ * one of these never guesses. If the window has closed, the answer is nothing.
+ *
+ * Windows gives a closed window's handle out again, and it can go to another window of the same
+ * process, title and all. So the window carries a tag, put there by a WindowTag. Windows takes that
+ * away with the window it is on, and a new one starts with none. If the tag is there after
+ * something was read through the handle, the handle meant the same window all along.
+ */
+struct PinnedWindow
+{
+    juce::uint64 handle = 0;
+    std::wstring tag;            // the name of a property on the window, used once
+    juce::int64 tagValue = 0;
+
+    bool isSet() const noexcept { return handle != 0; }
+};
+
+/**
+ * Puts a tag on a window, so that it can be told from any other for as long as this lives.
+ *
+ * Make it when the window is picked, and keep it until another is. It is put on once and never
+ * again: made later, or made afresh, it could go on whatever window has the handle by then. Whoever
+ * makes it from a list should ask titleOfPinned() whether it is still the window the list showed.
+ *
+ * window() is not set if there is no such window, or if it will not take a tag, as with an
+ * application running as administrator. Such a window's recording cannot be divided.
+ *
+ * The tag is a number under a name no other program looks for. If this process dies it stays, and
+ * goes with the window.
+ */
+class WindowTag
+{
+public:
+    explicit WindowTag(juce::uint64 windowHandle);
+    ~WindowTag();
+
+    const PinnedWindow& window() const noexcept { return pinned; }
+
+private:
+    PinnedWindow pinned;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WindowTag)
+};
+
+/** Whether it is still open. Once it is not, it never is again. */
+bool isStillOpen(const PinnedWindow& window);
+
+/** The title it has now, or empty if it is gone. Cheap enough to ask several times a second. */
+juce::String titleOfPinned(const PinnedWindow& window);
+
+/** What a window is showing, for one piece of a recording. */
+struct PinnedReading
+{
+    juce::String url;
+    juce::Image image;
+};
+
+/**
+ * The address and picture of a window, if `stillShowing(title)` agrees both before and after
+ * they were read, and nothing otherwise: a title that moved on in between means there is no
+ * telling which of the two the reading is of.
+ *
+ * May take a while, since it waits on the other application, and there is no limit to that: a
+ * window can answer that it is there and then hang. Call it on a thread that has COM and that
+ * nobody waits for. A window that is not responding is skipped.
+ */
+PinnedReading readPinned(const PinnedWindow& window, const std::function<bool(const juce::String&)>& stillShowing);
+
+/** Keeps this code loaded until the process ends, for a thread that has to be left behind in it. */
+void keepThisModuleLoaded();
 
 } // namespace quarry::sampler
 
