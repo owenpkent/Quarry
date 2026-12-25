@@ -56,6 +56,30 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ONNX Runtime's build draws on, and reproduces the MIT and BSD-3-Clause texts, which those
   licences ask to travel with a binary. The installer already ships `NOTICE`, so nothing else
   changes.
+- The Sample page's window list no longer reshuffles while you scroll it. It was re-sorted four
+  times a second by live level and window stacking order, so rows moved under the pointer
+  whenever two applications played, music paused between notes, or another window was clicked.
+  Applications now rank by whether they have been quiet for less than three seconds, then,
+  among the quiet ones, those holding an audio session ahead of those only showing a window,
+  then by name, and the three seconds are kept per application, so a helper process that drops out for
+  a moment does not move its application. Windows keep their rows inside an application, also
+  when the process behind one of them changes. An application is the process that owns the
+  window, so a browser does not change places when the audio process behind one of its tabs
+  comes and goes. While the pointer is on the list the visible rows are frozen: a window that
+  opens waits until the pointer leaves, and one that closes stays as a dimmed row that cannot
+  be picked. The list re-ranks once, when the pointer leaves it. Closing the window you picked
+  disables Record once the list has refreshed, instead of moving the recording to another
+  window of the same application; pick again, or the window comes back. When two processes
+  play into one window (a launcher and its game), each row names its process, so the two no
+  longer look the same. Two processes of the same name say their process ids as well, in the
+  list, the dropdown and the status line.
+- The Sample page's volume fix says so when it could not raise everything. An application can
+  play through several sounds; the fix raised one and said "back to full volume" while another
+  stayed low. It now reads the volume back, and when one is still low it says so and points to
+  the Windows Volume Mixer. When there is nothing left to read, it says it could not check.
+- The Sample page's window list scrolls about one row per mouse wheel notch, as the library
+  already does. JUCE's default step jumped more than three rows a notch, which made it hard to
+  stop on the row you wanted.
 
 ### Changed
 

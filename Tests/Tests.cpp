@@ -24,6 +24,7 @@
 #include "engine_catalog_test.h"
 #include "left_column_test.h"
 #include "sample_bar_test.h"
+#include "source_order_test.h"
 #include "icon_test.h"
 #include "activity_drawer_test.h"
 #include "activity_format_test.h"
@@ -119,6 +120,9 @@ int main()
 
     std::cout << std::endl << "SAMPLE BAR TEST" << std::endl;
     result |= !sample_bar_test();
+
+    std::cout << std::endl << "SOURCE ORDER TEST" << std::endl;
+    result |= !source_order_test();
 
     std::cout << std::endl << "ICON TEST" << std::endl;
     result |= !icon_test();
