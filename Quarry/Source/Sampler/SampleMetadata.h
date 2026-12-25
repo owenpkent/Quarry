@@ -87,11 +87,25 @@ struct SampleMetadata
         double durationSec = 0.0;
     };
 
+    /** Which part of a longer recording this take is, when a change of window title divided it.
+        The sidecar gets a `split` object only when `recording` is set, so like `video` it is
+        additive. `startSec` and `endSec` are in the original recording and before trimming, so
+        the pieces can be found again, put in order, or joined. */
+    struct Split
+    {
+        juce::String recording;        // the same for every piece of one recording
+        int index = 0;                 // from 1
+        int count = 0;
+        double startSec = 0.0;
+        double endSec = 0.0;
+    };
+
     Source source;
     Media media;
     Audio audio;
     Trim trim;
     Video video;
+    Split split;
     juce::StringArray tags;
 
     //==========================================================================
@@ -102,7 +116,7 @@ struct SampleMetadata
         juce::StringArray parts;
 
         if (media.known && media.title.isNotEmpty())
-            parts.add(media.artist.isNotEmpty() ? media.artist + " - " + media.title : media.title);
+            parts.add(mediaName(media.artist, media.title));
         else if (source.windowTitle.isNotEmpty())
             parts.add(source.windowTitle);
 
@@ -175,6 +189,17 @@ struct SampleMetadata
             videoVar->setProperty("fps", video.fps);
             videoVar->setProperty("durationSec", video.durationSec);
             root->setProperty("video", juce::var(videoVar));
+        }
+
+        if (split.recording.isNotEmpty())
+        {
+            auto* splitVar = new juce::DynamicObject();
+            splitVar->setProperty("recording", split.recording);
+            splitVar->setProperty("index", split.index);
+            splitVar->setProperty("count", split.count);
+            splitVar->setProperty("startSec", split.startSec);
+            splitVar->setProperty("endSec", split.endSec);
+            root->setProperty("split", juce::var(splitVar));
         }
 
         // Both deliberately empty. Analysis is never automatic, and the classifier is

@@ -4,6 +4,7 @@
 
 #include "SampleLibrary.h"
 #include "SampleMath.h"
+#include "TakeTags.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,10 +30,11 @@
 namespace quarry::sampler::browse
 {
 
-enum class ScopeKind { all, today, yesterday, lastWeek, year, month, day, title, site, withVideo, soundOnly };
+enum class ScopeKind { all, today, yesterday, lastWeek, year, month, day, title, site, withVideo, soundOnly, tag, untagged };
 
 /** One row of the navigation panel. `value` is the year "2026", month "2026-12" or day
-    "2026-12-21" for the date kinds, the title or site for those kinds, and empty otherwise. */
+    "2026-12-21" for the date kinds, the title or site for those kinds, the tag's name for a tag,
+    and empty otherwise. */
 struct Scope
 {
     ScopeKind kind = ScopeKind::all;
@@ -50,7 +52,10 @@ struct Filters
     bool videoOnly = false;
     LengthBand length = LengthBand::any;
 
-    bool any() const noexcept { return videoOnly || length != LengthBand::any; }
+    /** A take passes only if it has every one of these, so ticking a second tag narrows. */
+    juce::StringArray tags;
+
+    bool any() const noexcept { return videoOnly || length != LengthBand::any || tags.size() > 0; }
 };
 
 struct Query
@@ -166,11 +171,11 @@ inline juce::String dayKey(juce::Time when)
     return monthKey(when) + "-" + detail::two(when.getDayOfMonth());
 }
 
-/** What a take is called. The tidied window title when there is one, then the application's
+/** What a take is called. The song if the application said, or the tidied window title, then the application's
     name, then the file's own name, so a row is never blank. */
 inline juce::String takeTitle(const LibraryEntry& entry)
 {
-    auto title = tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
+    auto title = entry.mediaTitle.isNotEmpty() ? entry.mediaTitle.trim() : tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
 
     if (title.isEmpty())
         title = appDisplayName(entry.appName);
@@ -232,6 +237,10 @@ inline bool passesFilters(const LibraryEntry& entry, const Filters& filters)
     if (filters.videoOnly && ! hasVideo(entry))
         return false;
 
+    for (const auto& tag : filters.tags)
+        if (! taketags::has(entry.tags, tag))
+            return false;
+
     return filters.length == LengthBand::any || lengthBandOf(entry.durationSec) == filters.length;
 }
 
@@ -262,6 +271,8 @@ inline bool inScope(const LibraryEntry& entry, const Scope& scope, juce::Time no
         case ScopeKind::site:      return siteOf(entry) == scope.value;
         case ScopeKind::withVideo: return hasVideo(entry);
         case ScopeKind::soundOnly: return ! hasVideo(entry);
+        case ScopeKind::tag:       return taketags::has(entry.tags, scope.value);
+        case ScopeKind::untagged:  return taketags::isUntagged(entry.tags);
     }
 
     return false;
@@ -504,6 +515,71 @@ inline std::vector<Group> siteGroups(const std::vector<LibraryEntry>& entries, c
     return groups;
 }
 
+/** One row of the TAGS tab. An untagged row has no tag name of its own, so the view cannot take
+    it for a tag someone happened to call "Untagged". */
+struct TagGroup
+{
+    juce::String label;
+    int count = 0;
+    bool untagged = false;
+};
+
+/** The TAGS tab: the five known tags always, even with nothing under them, so the set is the
+    same every time it is opened; then any other tag in use, A to Z; then Untagged. Counted under
+    the filters and not the search text, exactly as the other tabs count. */
+inline std::vector<TagGroup> tagGroups(const std::vector<LibraryEntry>& entries, const Filters& filters)
+{
+    // Keyed by lower case, so "Foo" on one take and "foo" on another are one row; the spelling
+    // shown is the first one met.
+    std::map<juce::String, TagGroup> counts;
+    int untagged = 0;
+
+    for (const auto& entry : entries)
+    {
+        if (! passesFilters(entry, filters))
+            continue;
+
+        if (taketags::isUntagged(entry.tags))
+            ++untagged;
+
+        for (const auto& tag : taketags::normalise(entry.tags))
+        {
+            auto& group = counts[tag.toLowerCase()];
+
+            if (group.label.isEmpty())
+                group.label = tag;
+
+            ++group.count;
+        }
+    }
+
+    std::vector<TagGroup> groups;
+
+    for (const auto& known : taketags::knownTags())
+    {
+        const auto found = counts.find(juce::String(known.name).toLowerCase());
+        groups.push_back({ known.name, found != counts.end() ? found->second.count : 0, false });
+    }
+
+    std::vector<TagGroup> others;
+
+    for (const auto& [key, group] : counts)
+        if (taketags::knownIndex(group.label) < 0)
+            others.push_back(group);
+
+    std::stable_sort(others.begin(), others.end(),
+                     [](const TagGroup& a, const TagGroup& b)
+                     {
+                         const auto c = a.label.compareIgnoreCase(b.label);
+                         return c != 0 ? c < 0 : a.label.compare(b.label) < 0;
+                     });
+
+    groups.insert(groups.end(), others.begin(), others.end());
+    groups.push_back({ "Untagged", untagged, true });
+
+    return groups;
+}
+
 //==============================================================================
 /** The arrows step through time, so they mean something only on a scope that is a day or a
     month. */
@@ -704,6 +780,8 @@ inline juce::String scopeName(const Scope& scope, juce::Time now)
         case ScopeKind::site:      return scope.value;
         case ScopeKind::withVideo: return "With video";
         case ScopeKind::soundOnly: return "Sound only";
+        case ScopeKind::tag:       return scope.value;
+        case ScopeKind::untagged:  return "Untagged";
     }
 
     return {};

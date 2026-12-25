@@ -168,11 +168,14 @@ if (EXISTS "${OKSTUDIO_KIT_DIR}/include/okstudio")
     endforeach ()
 endif ()
 
+# JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP: the standalone application class is ours
+# (Quarry/Source/StandaloneApp.cpp), so that only one Quarry runs at a time.
 target_compile_definitions(${BaseTargetName}
         PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0)
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
 
 add_library(onnxruntime STATIC IMPORTED)
 

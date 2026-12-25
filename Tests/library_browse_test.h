@@ -132,6 +132,11 @@ inline bool library_browse_test()
     //==========================================================================
     // Titles and sites, with their fallbacks.
     checkText(takeTitle(lib[0]), "Alpha", "title drops the browser noise");
+    {
+        auto song = lib[0];
+        song.mediaTitle = "Some Band - First Song";
+        checkText(takeTitle(song), "Some Band - First Song", "a song that is known goes before the window's title");
+    }
     checkText(takeTitle(lib[4]), "Notepad", "no title falls back to the application");
     checkText(takeTitle(lib[5]), "Take one", "no title and no application fall back to the file name");
     checkText(siteOf(lib[0]), "YouTube", "site from the url");
@@ -485,6 +490,88 @@ inline bool library_browse_test()
     checkText(scopeName(scopeOf(ScopeKind::site, "YouTube"), now), "YouTube", "name of a site");
     checkText(scopeName(scopeOf(ScopeKind::withVideo), now), "With video", "name of with video");
     checkText(scopeName(scopeOf(ScopeKind::soundOnly), now), "Sound only", "name of sound only");
+    checkText(scopeName(scopeOf(ScopeKind::tag, "Keeper"), now), "Keeper", "name of a tag");
+    checkText(scopeName(scopeOf(ScopeKind::untagged), now), "Untagged", "name of untagged");
+
+    //==========================================================================
+    // Tags: the scopes, the filter, the TAGS tab and the search.
+    {
+        std::vector<LibraryEntry> tagged = lib;
+        tagged[0].tags = { "Keeper", "Loop" };
+        tagged[1].tags = { "Keeper" };
+        tagged[2].tags = { "Lo-fi" };
+        tagged[3].tags = { "Loop", "Lo-fi" };
+        // 4 and 5 have none. The scan builds the search text with the tags in it; the fixture does it here.
+        for (auto& entry : tagged)
+            entry.searchText += " " + entry.tags.joinIntoString(" ").toLowerCase();
+
+        check(inScope(tagged[0], scopeOf(ScopeKind::tag, "keeper"), now), "a tag scope matches without regard to case");
+        check(! inScope(tagged[2], scopeOf(ScopeKind::tag, "Keeper"), now), "a tag scope leaves out a take without it");
+        check(inScope(tagged[4], scopeOf(ScopeKind::untagged), now) && ! inScope(tagged[1], scopeOf(ScopeKind::untagged), now),
+              "the untagged scope holds exactly the takes with no tag");
+
+        Query query;
+        query.scope = scopeOf(ScopeKind::tag, "Keeper");
+        checkOrder(apply(tagged, query, now), { 0, 1 }, "the Keeper scope lists its takes, newest first");
+
+        query.scope = scopeOf(ScopeKind::untagged);
+        checkOrder(apply(tagged, query, now), { 5, 4 }, "the untagged scope lists the rest");
+
+        query.scope = scopeOf(ScopeKind::all);
+        query.filters.tags = { "Keeper" };
+        checkOrder(apply(tagged, query, now), { 0, 1 }, "the filter keeps takes with the tag");
+
+        query.filters.tags = { "Keeper", "Loop" };
+        checkOrder(apply(tagged, query, now), { 0 }, "two ticked tags need both");
+
+        query.filters.tags = { "Keeper", "Idea" };
+        check(apply(tagged, query, now).empty(), "a tag no take shares with the other leaves nothing");
+
+        check(Filters().any() == false, "no filter by default");
+
+        Filters withTag;
+        withTag.tags = { "Loop" };
+        check(withTag.any(), "a ticked tag counts as a filter");
+
+        // The search box finds a tag by name, through the text built from the sidecar.
+        Query search;
+        search.text = "keeper";
+        checkOrder(apply(tagged, search, now), { 0, 1 }, "the search matches a tag name");
+
+        // The TAGS tab: five known always, then others A to Z, then Untagged.
+        const auto groups = tagGroups(tagged, {});
+        std::vector<juce::String> names;
+        std::vector<int> counts;
+
+        for (const auto& group : groups)
+        {
+            names.push_back(group.label);
+            counts.push_back(group.count);
+        }
+
+        check(names == std::vector<juce::String> { "Keeper", "Loop", "Vocal", "Drums", "Idea", "Lo-fi", "Untagged" },
+              "tag groups: known in order, then other tags, then Untagged");
+        check(counts == std::vector<int> { 2, 2, 0, 0, 0, 2, 2 }, "tag group counts, with zeros kept");
+        check(groups.back().untagged && ! groups.front().untagged, "only the last row is the untagged one");
+
+        // Counted under the filters, as the other tabs are.
+        Filters videoOnly;
+        videoOnly.videoOnly = true;
+        const auto narrowed = tagGroups(tagged, videoOnly); // takes 1 and 3 have video
+        check(narrowed[0].count == 1 && narrowed[1].count == 1 && narrowed.back().count == 0,
+              "tag counts follow the filters");
+
+        // Other tags merge across case and sort A to Z, ignoring case.
+        std::vector<LibraryEntry> odd = { tagged[0], tagged[1], tagged[2] };
+        odd[0].tags = { "zebra" };
+        odd[1].tags = { "Zebra", "Apple" };
+        odd[2].tags = { "banana" };
+
+        const auto oddGroups = tagGroups(odd, {});
+        check(oddGroups.size() == 9 && oddGroups[5].label == "Apple" && oddGroups[6].label == "banana"
+                  && oddGroups[7].label == "zebra" && oddGroups[7].count == 2,
+              "other tags: one row per name whatever the case, A to Z");
+    }
 
     // The selection when the list is shown from the top: on the first screen it stays, further
     // down the first row takes over, so the selected take is always one that can be seen.

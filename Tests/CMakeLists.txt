@@ -15,7 +15,9 @@ file(GLOB_RECURSE HEADERS_TESTS ${CMAKE_CURRENT_LIST_DIR}/../Lib/*.h)
 # of which needs audio, so it is worth testing here despite living in Quarry/Source rather than Lib.
 target_sources(${PROJECT_NAME} PRIVATE Tests.cpp ${SOURCES_TESTS} ${HEADERS_TESTS}
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleLibrary.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/TakeFiler.cpp
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdatePolicy.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/InstanceClaim.cpp
         $<$<BOOL:${WIN32}>:${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Components/UpdateInstaller.cpp>
         ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/MidiFile/MidiFileWriter.cpp)
 
@@ -83,8 +85,11 @@ if (WIN32)
 
     target_sources(SamplerSmoke PRIVATE
             SamplerSmoke.cpp
+            smoke_player.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/NowPlaying.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleRecorder.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SourceIdentity.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/TakeFiler.cpp
             ${CMAKE_CURRENT_LIST_DIR}/../Quarry/Source/Sampler/SampleLibrary.cpp)
 
     target_include_directories(SamplerSmoke PRIVATE
@@ -96,6 +101,9 @@ if (WIN32)
             JUCE_USE_CURL=0)
 
     target_link_libraries(SamplerSmoke PRIVATE
+            winmm
+            psapi
+            windowsapp
             juce::juce_audio_formats
             juce::juce_audio_basics
             juce::juce_graphics

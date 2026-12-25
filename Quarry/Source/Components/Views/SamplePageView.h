@@ -15,10 +15,14 @@
 #include "QuarryLookAndFeel.h"
 #include "SourceOrder.h"
 #include "PickChooser.h"
+#include "StatusTip.h"
 
 #if JUCE_WINDOWS
 
+#include "Sampler/SourceIdentity.h"
+
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <utility>
@@ -150,6 +154,9 @@ private:
             row with no window. Only for following the sound; the list's order is its own. */
         int stacking = std::numeric_limits<int>::max();
 
+        /** What tells the window from a later one with its handle (SourceOrder::Key::mark). */
+        int64 windowMark = 0;
+
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
@@ -157,6 +164,10 @@ private:
         /** True when another row records a different process into this same window, so the
             title is not enough and the process has to be named too (SourceOrder::sharesWindow). */
         bool sharesWindow = false;
+
+        /** True when another row of a different process would read the same, so the process id has
+            to be said (SourceOrder::needsProcessId). */
+        bool saysProcessId = false;
 
         /** The process that owns the window, and its name; for a session with no window, the
             session's own. Rows are grouped, ranked and banded by this. Together with the window and
@@ -181,7 +192,8 @@ private:
         to leave. See SourceOrder::shown. */
     void _applySourceFilter(bool hold);
 
-    void _toggleRecording();
+    /** `stoppedBecause` is why a recording ends by itself, and empty when somebody pressed Stop. */
+    void _toggleRecording(const String& stoppedBecause = {});
 
     void _fixSelectedVolume();
 
@@ -190,6 +202,9 @@ private:
     /** The row currently selected, or nothing if the window it named has gone. Never a
         placeholder, and never another window of the same application. */
     const SourceRow* _selectedSource() const;
+
+    /** What tells the row from another in writing. */
+    static SourceOrder::Name _nameOf(const SourceRow& inRow);
 
     static SourceOrder::Key _keyOf(const SourceRow& inRow);
 
@@ -202,19 +217,34 @@ private:
         recorded from the same process. */
     bool _isSelected(const SourceRow& inRow) const;
 
-    /** Makes this row the choice, and takes down the notice that the last pick closed. */
-    void _pick(const SourceRow& inRow);
+    /** What clicking this row, or its item in the dropdown, picks. */
+    static SourceOrder::SourcePick _pickOf(const SourceRow& inRow);
 
-    /** Clears "The window you picked closed" if it is still what the status says. */
-    void _clearClosedNotice();
+    /** Makes this the choice, takes hold of its window (mChosen) and takes down the notice that the
+        last one closed. False, with the choice left as it was, if its window has closed. One made
+        by hand ends following the sound. */
+    enum class PickedBy { hand, sound };
+    bool _pick(const SourceOrder::SourcePick& inPick, PickedBy inBy = PickedBy::hand);
+
+    /** Lets go of the choice and of its window. */
+    void _unpick();
+
+    /** " Sound only: why." for a chosen window that could not be tagged, else empty. */
+    String _soundOnlyNote() const;
+
+    /** Clears a status line about the pick that is no longer so. Any other message is left alone. */
+    void _clearNotice(const String& inNotice);
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
 
-    /** What to say when the pick has no row: depends on whether it is a window or a session. */
-    String _lostPickText() const;
+    /** Where the pick stands against the rows, which is also what is said of it. */
+    SourceOrder::PickState _pickState() const;
 
-    /** Drops a window pick whose window was destroyed or taken over by another process (asked of
+    /** Clears what was said of a lost pick, once it is no longer so. */
+    void _clearLostNotice();
+
+    /** Drops a window pick whose window has closed, whoever has its handle now (asked of
         Windows), and says so once. A window that still exists but has no row (hidden, minimised
         to the tray, another virtual desktop) keeps its pick. */
     void _dropPickIfWindowGone();
@@ -263,8 +293,18 @@ private:
     bool mTakeHasPicture = false;
     File mPictureTempFile;
 
-    /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
+    /** What to add to the status line of a take that has no picture, or no longer: that it stopped
+        midway, or that the window could not be held on to. Empty otherwise. */
     String mPictureStoppedNote;
+
+    /** True while the current take is divided at each change of title. */
+    bool mSplitting = false;
+
+    /** Why the current take is not divided although the switch is on. Shown all through it. */
+    String mOneTakeNote;
+
+    /** _finishTake() for a take that is divided: files every piece. */
+    String _finishPieces(bool& outWritten, const String& stoppedBecause);
 
     /** Ends a take's picture without keeping it. Safe when there is none. */
     void _discardPicture();
@@ -272,7 +312,7 @@ private:
     /** Ends the running take and keeps it, picture included: the picture is finished first,
         then the recorder files both. Returns the line for the status text, and whether the
         take was written. The record button and the page's destructor both end a take here. */
-    String _finishTake(bool& outWritten);
+    String _finishTake(bool& outWritten, const String& stoppedBecause = {});
 
     /** Rebuilds the dropdown from mSources. Only when the list changes shape: doing it every
         refresh would shut a menu under the pointer four times a second. */
@@ -304,6 +344,9 @@ private:
     /** "Record the picture": a switch that also films the window to an mp4 beside the wav.
         Persisted. */
     std::unique_ptr<ToggleButton> mPictureButton;
+
+    /** Whether a take of one window is divided where that window's title changes. Persisted. */
+    std::unique_ptr<ToggleButton> mSplitButton;
     std::unique_ptr<TextButton> mFolderButton;
 
     /** The whole of the browser: navigation, search, the list and the picked take. It is given the
@@ -384,6 +427,7 @@ private:
     void _openSelectedInTranscribe();
     void _revealSelected();
     void _deleteSelected();
+    void _saveTag(const quarry::sampler::LibraryEntry& inBefore, const String& inName, bool inOn);
     const quarry::sampler::LibraryEntry* _selectedEntry() const;
 
     std::unique_ptr<TextButton> mCapturesButton;
@@ -422,9 +466,20 @@ private:
         window that was picked. See SourceOrder::SourcePick. */
     SourceOrder::SourcePick mPick;
 
-    /** The pick is Quarry's, made because that application was playing, and moves with the sound
-        until the person picks something themselves. See SourceOrder::followSound. */
-    bool mPickIsAutomatic = false;
+    /** The window of mPick, with the tag it got when it was listed. Everything that describes or
+        films a window is given this and nothing else. Changed only together with mPick. */
+    quarry::sampler::ChosenWindow mChosen;
+
+    /** Every window the list has shown and that is still open, each with its tag. */
+    quarry::sampler::ListedWindows mListedWindows;
+
+    /** Nobody has picked anything on this page yet, so the pick is Quarry's and moves with the sound.
+        Over for good at the first pick by hand: when that window closes, Record asks for another and
+        does not go on with something else. See SourceOrder::followSound. */
+    bool mFollowingSound = true;
+
+    /** What the status line last said about a pick of Quarry's own. */
+    String mFollowedNotice;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
@@ -439,6 +494,19 @@ private:
     Rectangle<int> mMeterBounds;
 
     String mStatusText;
+
+    /** Over the status line: all of it, and mStatusDetails while it still says what they are about. */
+    StatusTip mStatusTip;
+    String mStatusDetails;
+    String mStatusDetailsFor;
+
+    /** While recording the status line is rewritten every tick; until this time it is left
+        alone, so a failure reported during a take can be read. */
+    Time mStatusHeldUntil;
+
+    /** The message a failed tag save put on the status line, so a save that then succeeds can
+        take it back: "click the tag again", left up after the click worked, invites undoing it. */
+    String mTagFailureText;
 
     /** What the meter is showing, per side. Not the raw peak: it decays towards it. */
     float mRecordLevel[2] { 0.0f, 0.0f };
@@ -465,7 +533,7 @@ private:
     // stopped gives up the top of the list soon after.
     static constexpr uint32 audibleHoldMs = 3000;
 
-    /** One refresh of following the sound: picks what is playing while the pick is Quarry's. */
+    /** One refresh of following the sound: picks what is playing, until somebody picks by hand. */
     void _followSound(uint32 inNowMs);
 
     // Meter ballistics, as time constants rather than per-tick factors, so a late frame moves

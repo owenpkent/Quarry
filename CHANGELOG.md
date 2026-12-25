@@ -13,10 +13,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   window is already picked (the one in front, if Chrome has several), and the status line says
   why. The pick follows the sound: it moves to another application once its own has been quiet
   for three seconds, stays put when nothing plays, and never changes during a take. Picking a
-  window or "everything" yourself turns it off until that pick's window closes.
+  window or "everything" yourself turns it off until Quarry is opened again.
+- One recording can become a take for each thing that played. With the new Split when title
+  changes switch on the Sample page, a recording of one window is divided after Stop wherever the
+  song changed, and each take gets its own sound and name. It goes by what the application tells
+  Windows it is playing, so changing browser tabs does not divide it, and names takes by artist and
+  song, both of which search finds. An application that says nothing is divided by its window's
+  title. A divided take has no page address or screenshot, because nothing shows which tab they
+  would be of. If the window has closed before Record is pressed, the page asks for another pick.
+  Off by default. A recording with the picture on stays one take for now, and the status line says
+  so.
 
 ### Changed
 
+- The Sample page's picture option is an on/off switch, so it reads as a setting that is on or off.
+- Saving a long capture needs far less memory. It used to take about five times the size of the
+  recording, near 14 GB for two hours, and now takes little more than the recording itself.
+- Sample takes can be tagged. Keeper, Loop, Vocal, Drums and Idea are ticked with pills under
+  the picked take (or a TAGS button when the window is narrow) and show as coloured dots on each
+  row. A TAGS tab lists them with counts, and a TAGS chip narrows the list to takes that have
+  every ticked tag. Tags are kept in the take's own sidecar file. Two Quarrys tagging one
+  take at the same moment (the app and a DAW, two DAWs, two machines on a shared folder) can no
+  longer lose a tag: the second is refused at once and asked to click again.
 - Sample captures get names a person can read. A take is now `18+ Demo 2026-11-21 130038`
   (title, date, time to the second) in one folder per month, `2026-11`, in place of
   `2026-11/2026-11-21/130038-chrome-18-demo-youtube`. The title loses the notification count
@@ -38,23 +56,40 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A take's window title, address, screenshot and picture now come from the window you picked,
-  or Record refuses to start. What you picked is one row key (owner, window, process recorded), so
-  a window handle Windows gives to another application can never be picked by mistake. Before,
-  closing the picked window and pressing Record within a quarter of a second could name the take
-  after, and film, another window of the same application, and save that window's screenshot even
-  with the picture off. Record now asks Windows whether the window is still there: a picked window
-  that was destroyed is dropped with a message. One that is hidden or cloaked (minimised to the
-  tray, on another desktop, suspended) is kept, and cannot be recorded until it is showing again.
-  The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
-  not change under an open menu; picking a window that has just closed leaves the previous pick
-  as it was, and so does picking a window whose recorded process changed while the menu was
-  open (a tab started playing). The arrow keys on the closed dropdown open its menu instead of
-  changing what it shows without choosing it, which left the box naming one source while
-  Record took another. The picture checks the window again when it starts filming, after
-  Record, so a window that closed and whose handle went to another application in between is
-  never filmed: the take goes on as sound only and says why. A pick of an application with no
-  window records its sound only, with no title or screenshot, instead of describing a window
-  that opened since.
+  or the take has none of them. Quarry marks each window when it lists it, and Windows takes the
+  mark away when the window closes, so no other window can be mistaken for it, not even one that
+  opens while the menu is open. Before, closing the
+  picked window and pressing Record within a quarter of a second could name the take after, and
+  film, another window of the same application, and save that window's screenshot even with the
+  picture off.
+- A picked window that has closed is dropped with a message. One that is hidden (minimised to the
+  tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
+  compact dropdown says so instead of going blank. One whose title is blank for a moment, as while
+  a player loads the next song, stays in the list and can be recorded.
+- When another process starts making a picked window's sound, as when a silent browser window
+  starts to play, the page says so and asks you to pick it again. It used to say that the window
+  was not showing, which it was.
+- A window that cannot be marked, usually because its application runs as administrator, is
+  recorded as sound only, without a title, address, screenshot or picture. The status line says so
+  when you pick it and while it records. An application with no window is sound only as well.
+- The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
+  not change under an open menu. Picking a window that has just closed, or one whose recorded
+  process changed while the menu was open, leaves the previous pick as it was. The arrow keys on
+  the closed dropdown open its menu instead of changing what it shows without choosing it. Its
+  items follow the windows' titles as they change.
+- A capture that cannot be saved whole, because the disk filled up or the drive went away, no
+  longer says "Kept". It says how much was saved and in which file, and that part still opens. If
+  even that cannot be arranged, it says so and leaves the unfinished file where it is. This also
+  holds when the recording ended by itself, where the reason for stopping used to cover it.
+- A finished picture is never deleted because its sound could not be saved. It stays in the capture
+  folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
+  names it. No picture is ever saved over another file, not even one that arrives at the same moment.
+- Two takes with the same name, saved in the same second by the app and a plugin or by two
+  plugins, no longer end up in one file. Each gets a name of its own, and one that fails cannot
+  delete the other.
+- The Sample page's status line puts what was not saved, where the picture went and why the
+  recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
+  it, with the folders.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries
@@ -76,22 +111,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   disables Record once the list has refreshed, instead of moving the recording to another
   window of the same application; pick again, or the window comes back. When two processes
   play into one window (a launcher and its game), each row names its process, so the two no
-  longer look the same.
+  longer look the same. Two processes of the same name say their process ids as well, in the
+  list, the dropdown and the status line.
 - The Sample page's volume fix says so when it could not raise everything. An application can
   play through several sounds; the fix raised one and said "back to full volume" while another
   stayed low. It now reads the volume back, and when one is still low it says so and points to
-  the Windows Volume Mixer.
+  the Windows Volume Mixer. When there is nothing left to read, it says it could not check.
 - The Sample page's window list scrolls about one row per mouse wheel notch, as the library
   already does. JUCE's default step jumped more than three rows a notch, which made it hard to
   stop on the row you wanted.
 
 ### Changed
 
-- The Sample page's picture option is an on/off switch, "Record the picture". It was a
-  WITH PICTURE button that lit up when on, like any other button, and did not read as a
-  setting that was on. The switch shows its state by the knob's side and a check mark in the
-  knob, not only by colour, and the whole row is the hit target. Its keyboard focus ring sits
-  around the track, clear of it, so it can be seen when the switch is on.
+- Only one Quarry runs at a time. Starting it again brings the window that is already open to
+  the front, restored if it was minimised, and does not open a second; if that Quarry has
+  stopped responding, a message says to close it from Task Manager. On macOS and Linux the
+  second launch says Quarry is already open and leaves switching to you. Two windows were two
+  views of one captures folder and one settings file with no knowledge of each other, and the
+  second to close wrote its settings over the first's. The plugin inside a DAW is not counted:
+  it can be open alongside the app, and a host can load it more than once.
 - build: the vendored okstudio kit headers are re-pinned from `8cd8616` to `1e8ac29`. Only the
   comment at the top of `MouseOnly.h` moves: it now carries the kit's 2026-12-07 rule that a menu
   opened by right-click may be the only path to what it holds, while a right-click that acts

@@ -96,9 +96,16 @@ bool isCloaked(HWND window)
     return cloaked != 0;
 }
 
+/** It has no title to be listed by, and is not the one that is picked. */
+bool isNameless(HWND window, juce::uint64 picked)
+{
+    return GetWindowTextLengthW(window) == 0 && (juce::uint64) reinterpret_cast<juce::pointer_sized_uint>(window) != picked;
+}
+
 struct WindowSearch
 {
     DWORD processId = 0;
+    juce::uint64 picked = 0;
 
     /** In z-order, topmost first, because that is the order EnumWindows walks in. */
     std::vector<HWND> candidates;
@@ -115,54 +122,11 @@ BOOL CALLBACK collectWindows(HWND window, LPARAM userData)
         return TRUE;
 
     // Owned windows are tooltips, popups and menus. The title is on the frame.
-    if (GetWindow(window, GW_OWNER) != nullptr || GetWindowTextLengthW(window) == 0)
+    if (GetWindow(window, GW_OWNER) != nullptr || isNameless(window, search->picked))
         return TRUE;
 
     search->candidates.push_back(window);
     return TRUE;
-}
-
-struct WindowChoice
-{
-    HWND window = nullptr;
-
-    /** The process owned more than one window that could have been the source. */
-    bool ambiguous = false;
-};
-
-/**
- * The window to speak for a process, and whether that choice was really a choice.
- *
- * This used to take the largest window, which is not a signal: a browser with two windows
- * open decided it on a few percent of area, so the capture got named after whichever one
- * happened to be dragged wider. Z-order is a real signal, weak but real, because activating
- * a window raises it: among one application's windows the topmost is the one most recently
- * used, and that is the likeliest one to have been playing.
- *
- * The foreground window would be a better answer still, and is deliberately not used: this
- * runs when a take starts, moments after the record button was clicked, so the window in
- * front is always Quarry's own.
- *
- * When there is more than one candidate none of this rises above a guess, which is what
- * `ambiguous` is for. Saying "possibly this" is worth much more than confidently saying the
- * wrong thing.
- */
-WindowChoice chooseWindowOwnedBy(DWORD processId)
-{
-    if (processId == 0)
-        return {};
-
-    WindowSearch search;
-    search.processId = processId;
-    EnumWindows(collectWindows, reinterpret_cast<LPARAM>(&search));
-
-    if (search.candidates.empty())
-        return {};
-
-    WindowChoice choice;
-    choice.window = search.candidates.front();
-    choice.ambiguous = search.candidates.size() > 1;
-    return choice;
 }
 
 DWORD parentOf(DWORD processId)
@@ -217,39 +181,6 @@ WindowState stateOf(HWND window)
     return state;
 }
 
-/** The window to describe a capture by: the one chosen, or (only when none was) the best guess. */
-WindowChoice windowFor(juce::uint32 processId, juce::uint64 chosen, juce::uint32 chosenOwner)
-{
-    // A window somebody actually picked is not a guess, and is never replaced by one. It is used
-    // while it is still a window owned by the process it had when picked, and otherwise there is
-    // no window: a sibling of the same application is another window, and so is a handle that
-    // Windows has handed to another application. Checked on every call, so a window that closes
-    // between two lookups yields nothing from the second, not a sibling's title.
-    if (chosen != 0)
-    {
-        auto* window = asWindow(chosen);
-
-        if (window == nullptr)
-            return {};
-
-        return judgePickedWindow(stateOf(window), chosenOwner) == PickedWindow::usable
-                 ? WindowChoice { window, false }
-                 : WindowChoice {};
-    }
-
-    auto current = (DWORD) processId;
-
-    for (int generation = 0; generation < 4 && current != 0; ++generation)
-    {
-        if (const auto choice = chooseWindowOwnedBy(current); choice.window != nullptr)
-            return choice;
-
-        current = parentOf(current);
-    }
-
-    return {};
-}
-
 juce::String titleOf(HWND window)
 {
     if (window == nullptr)
@@ -287,8 +218,18 @@ juce::String addressBarOf(HWND window)
 
     ComPtr<IUIAutomation> automation;
 
-    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(automation.put()))))
+    // The newer object can be told how long to wait for an application that does not answer, a
+    // second here and not its own twenty.
+    if (ComPtr<IUIAutomation2> patient; SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER,
+                                                                   IID_PPV_ARGS(patient.put()))))
+    {
+        patient->put_ConnectionTimeout(1000);
+        patient->put_TransactionTimeout(1000);
+        patient->QueryInterface(IID_PPV_ARGS(automation.put()));
+    }
+
+    if (! automation
+        && FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))))
         return {};
 
     ComPtr<IUIAutomationElement> root;
@@ -370,6 +311,7 @@ struct DesktopSearch
 {
     /** Quarry's own pid, so the picker never offers the thing doing the picking. */
     DWORD self = 0;
+    juce::uint64 picked = 0;
 
     /** In z-order, topmost first, which is the order EnumWindows walks in and the order a
         person expects: what you used last is what you are most likely reaching for. */
@@ -398,7 +340,7 @@ BOOL CALLBACK collectDesktopWindows(HWND window, LPARAM userData)
 
     // The same two exclusions windowsOfSource makes, for the same reasons: owned windows are
     // tooltips, popups and menus, and a window with no title has no way to be named in a list.
-    if (GetWindow(window, GW_OWNER) != nullptr || GetWindowTextLengthW(window) == 0)
+    if (GetWindow(window, GW_OWNER) != nullptr || isNameless(window, search->picked))
         return TRUE;
 
     if (isCloaked(window))
@@ -432,10 +374,11 @@ BOOL CALLBACK collectDesktopWindows(HWND window, LPARAM userData)
 } // namespace
 
 //==============================================================================
-std::vector<DesktopWindow> desktopWindows()
+std::vector<DesktopWindow> desktopWindows(juce::uint64 picked)
 {
     DesktopSearch search;
     search.self = GetCurrentProcessId();
+    search.picked = picked;
     EnumWindows(collectDesktopWindows, reinterpret_cast<LPARAM>(&search));
 
     // One process name lookup per process rather than per window: a browser with eight
@@ -488,7 +431,7 @@ juce::String executablePathOf(juce::uint32 processId)
 }
 
 //==============================================================================
-std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
+std::vector<SourceWindow> windowsOfSource(juce::uint32 processId, juce::uint64 picked)
 {
     auto current = (DWORD) processId;
 
@@ -496,6 +439,7 @@ std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
     {
         WindowSearch search;
         search.processId = current;
+        search.picked = picked;
         EnumWindows(collectWindows, reinterpret_cast<LPARAM>(&search));
 
         if (! search.candidates.empty())
@@ -526,42 +470,14 @@ WindowState windowState(juce::uint64 windowHandle)
     return state;
 }
 
-PickedWindow checkPickedWindow(juce::uint64 windowHandle, juce::uint32 ownerPid)
-{
-    return judgePickedWindow(windowState(windowHandle), ownerPid);
-}
-
 bool isWindowOwnedBy(juce::uint64 windowHandle, juce::uint32 ownerPid)
 {
     const auto state = windowState(windowHandle);
     return isSamePickedWindow(state.exists, state.ownerPid, ownerPid);
 }
 
-bool isPickableWindow(juce::uint64 windowHandle, juce::uint32 ownerPid)
+static juce::Image pictureOf(HWND window)
 {
-    return checkPickedWindow(windowHandle, ownerPid) == PickedWindow::usable;
-}
-
-SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle, juce::uint32 ownerPid)
-{
-    SourceIdentity identity;
-
-    const auto choice = windowFor(processId, windowHandle, ownerPid);
-
-    if (choice.window == nullptr)
-        return identity;
-
-    identity.windowTitle = titleOf(choice.window);
-    identity.windowTitleIsAmbiguous = choice.ambiguous;
-    identity.url = addressBarOf(choice.window);
-
-    return identity;
-}
-
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle, juce::uint32 ownerPid)
-{
-    auto* window = windowFor(processId, windowHandle, ownerPid).window;
-
     if (window == nullptr)
         return {};
 
@@ -649,6 +565,159 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
 
     ReleaseDC(nullptr, screenDc);
     return result;
+}
+
+//==============================================================================
+/** The window itself, if it is still the one that was tagged. Asks Windows and not the window, so
+    one that hangs does not hold it up. */
+static HWND stillThere(const PinnedWindow& pinned)
+{
+    if (! pinned.isSet())
+        return nullptr;
+
+    auto* window = reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle);
+    return reinterpret_cast<juce::pointer_sized_int>(GetPropW(window, pinned.tag.c_str())) == (juce::pointer_sized_int) pinned.tagValue
+             ? window
+             : nullptr;
+}
+
+WindowTag::WindowTag(juce::uint64 windowHandle)
+{
+    auto* window = asWindow(windowHandle);
+
+    if (window == nullptr)
+        return;
+
+    // A name of its own for every tag, so that no two can be taken for each other, whichever copy
+    // of Quarry they came from. Never zero, which is what a window without one answers.
+    const auto value = juce::Random::getSystemRandom().nextInt64() | 1;
+    const auto name = L"Quarry.Window." + std::to_wstring(value);
+
+    if (SetPropW(window, name.c_str(), reinterpret_cast<HANDLE>((juce::pointer_sized_int) value)) == 0)
+        return;
+
+    pinned.handle = windowHandle;
+    pinned.tag = name;
+    pinned.tagValue = value;
+}
+
+WindowTag::~WindowTag()
+{
+    // Another window that has the handle by now has nothing by this name, and loses nothing.
+    if (pinned.isSet())
+        RemovePropW(reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle), pinned.tag.c_str());
+}
+
+bool isStillOpen(const PinnedWindow& pinned)
+{
+    return stillThere(pinned) != nullptr;
+}
+
+void keepThisModuleLoaded()
+{
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&keepThisModuleLoaded), &module);
+}
+
+juce::String titleOfPinned(const PinnedWindow& pinned)
+{
+    const auto title = titleOf(stillThere(pinned));
+
+    // After reading, always: the handle can have gone to another window in between.
+    return isStillOpen(pinned) ? title : juce::String();
+}
+
+//==============================================================================
+ListedWindows::Seen ListedWindows::see(juce::uint64 windowHandle)
+{
+    auto& tag = tags[windowHandle];
+
+    // The first sight of it, or the window that had the handle has closed and this is another.
+    if (tag == nullptr || ! isStillOpen(tag->window()))
+        tag = std::make_shared<const WindowTag>(windowHandle);
+
+    Seen seen;
+    seen.title = titleOf(asWindow(windowHandle));
+    seen.ownerPid = windowState(windowHandle).ownerPid;
+
+    if (! tag->window().isSet())
+        tags.erase(windowHandle);
+    else if (isStillOpen(tag->window())) // the tag last: it answers for what was read before it
+        seen.mark = tag->window().tagValue;
+    else
+        return {};
+
+    return seen;
+}
+
+bool ListedWindows::isOpen(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const
+{
+    if (mark == 0)
+        return isWindowOwnedBy(windowHandle, ownerPid);
+
+    const auto found = tags.find(windowHandle);
+    return found != tags.end() && found->second->window().tagValue == mark && isStillOpen(found->second->window());
+}
+
+std::optional<ChosenWindow> ListedWindows::choose(juce::uint64 windowHandle, juce::uint32 ownerPid, juce::int64 mark) const
+{
+    if (! isOpen(windowHandle, ownerPid, mark))
+        return std::nullopt;
+
+    ChosenWindow chosen;
+    chosen.handle = windowHandle;
+    chosen.ownerPid = ownerPid;
+
+    if (mark != 0)
+        chosen.tag = tags.at(windowHandle);
+    else
+        chosen.soundOnly = "Quarry cannot keep track of this window, usually because it runs as administrator";
+
+    return chosen;
+}
+
+void ListedWindows::forgetClosed()
+{
+    for (auto it = tags.begin(); it != tags.end();)
+        it = isStillOpen(it->second->window()) ? std::next(it) : tags.erase(it);
+}
+
+PickedWindow checkPickedWindow(const ChosenWindow& window)
+{
+    // The tag last: if it is there, what was read before it was of this window.
+    const auto state = windowState(window.handle);
+    return judgePickedWindow(state, window.ownerPid, window.tag != nullptr && ! isStillOpen(window.tag->window()));
+}
+
+bool canBeShown(const ChosenWindow& window)
+{
+    return window.tag != nullptr && checkPickedWindow(window) == PickedWindow::usable;
+}
+
+PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
+{
+    auto* window = stillThere(pinned);
+
+    if (window == nullptr || ! stillShowing(titleOf(window)))
+        return {};
+
+    // Both reads below wait for the window to answer. One that cannot answer this in a quarter
+    // of a second is left alone.
+    DWORD_PTR ignored = 0;
+
+    if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 250, &ignored) == 0)
+        return {};
+
+    PinnedReading reading;
+    reading.url = addressBarOf(window);
+    reading.image = pictureOf(window);
+
+    // The tag last. It answers for everything read above, the titles too.
+    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
+        return {};
+
+    return reading;
 }
 
 } // namespace quarry::sampler

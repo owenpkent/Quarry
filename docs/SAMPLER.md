@@ -161,9 +161,11 @@ every field is nullable in the schema.
    appears. That is paid by the browser, and it is why this is a deliberate call once at the
    start of a take rather than anything polled.
 3. **Media session.** WinRT `GlobalSystemMediaTransportControlsSessionManager` gives title,
-   artist, album and thumbnail for Spotify, browsers and most media apps. Sessions are keyed
-   by AUMID, which does not map cleanly to a PID, so match by AUMID and treat a
-   near-miss as no answer rather than a wrong one. Must be called off the message thread.
+   artist and album for Spotify, browsers and most media apps. Read by `Sampler/NowPlaying`, on a
+   thread of its own, and only for a take that is to be divided. Sessions are keyed by AUMID, which
+   does not map cleanly to a PID, so the executable's name has to be one whole word of it, and a
+   near-miss is no answer rather than a wrong one. Firefox signs with a number and is not
+   recognised.
 4. **Window screenshot.** `PrintWindow` with `PW_RENDERFULLCONTENT` first, falling back to
    Windows.Graphics.Capture for hardware-composited windows that come back black. Written
    as a `.png` beside the audio, downscaled to about 480 px wide.
@@ -350,7 +352,7 @@ analysis ever becomes automatic, worth nothing for Ableton.
   },
   "analysis": null,                   // key / tempo / MIDI, filled only on request
   "classification": null,             // reserved, see below
-  "tags": []                          // user tags from the browser
+  "tags": []                          // Keeper, Loop, Vocal, Drums, Idea; any other name is kept
 }
 ```
 
@@ -378,6 +380,23 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   fixes the *label*, not the audio: two windows of one process share one stream, and no
   per-window capture exists to be had.
 
+  **Only the window that was picked is ever described or filmed.** The page's
+  `ListedWindows` tags every window (`WindowTag`, below) the first time the list shows it, and keeps
+  that tag for as long as the window is open. The tag's number, its mark, is part of the key of the
+  row and of the dropdown's item, so an item in a menu that has been open for a while still means the
+  window it was made from. Picking asks for that mark (`ListedWindows::choose`): a window that has
+  taken over the handle has another one, and the pick is refused and the last one stays. Nothing is
+  tagged at the click. The cost is one small property on every window that is listed, taken off
+  when Quarry closes. The `ChosenWindow` that comes back is what the page, `SampleRecorder` and
+  `ScreenRecorder` all use for the title, the address, the screenshot, both sides of
+  `CreateForWindow`, and the titles a take is divided by. Nothing else is a source of any of them,
+  and there is no code left that looks for a likely window. A window that cannot be tagged is
+  recorded as sound only, and the status line says why. It has no mark, so its handle and its process
+  are all that can be checked of it.
+
+  Windows without a title are not listed, because nothing could be said of them. The picked one is the
+  exception: its title can go blank while something loads, and it stays picked and can be recorded.
+
   The application's name is printed once against the first of its windows rather than down
   every row, where it was a column of identical cells.
 - **Record / stop**, plus a stereo level and elapsed time. Space and `r` are the same click
@@ -396,7 +415,9 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   does not move it, and once it has been quiet for three seconds it moves to whatever is
   playing then. With nothing playing it stays where it is, so a paused video played again is
   recorded from the same window. Picking anything yourself, a window or everything, ends this
-  until that pick is gone (its window closed), and a take in progress never changes source.
+  until the page is opened anew: when a window you picked closes, the page asks for another and
+  nothing takes its place. A take in progress never changes source, and what the status line says
+  of the last take is not replaced.
   The rule is `SourceOrder::followSound`, tested in `Tests/source_order_test.h`.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.
@@ -406,7 +427,7 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   background thread and published back to the message thread. The design and the reasons are
   in [design/library-browser.md](design/library-browser.md); in short:
 
-  - **A navigation panel** on the left with three tabs. DATE lists All takes, Today,
+  - **A navigation panel** on the left with four tabs. DATE lists All takes, Today,
     Yesterday and Last 7 days, then a tree of year, month and day that folds (only places that
     hold takes are listed). NAME lists every distinct title, A to Z. FROM lists every site or
     application, busiest first, then With video and Sound only. Each row has its count.
@@ -424,7 +445,38 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
     waveform of the whole take (peaks read off the message thread), ALL N TAKES OF THIS when
     several share a title, and TRANSCRIBE, SHOW IN FOLDER and DELETE (to the recycle bin).
     TRANSCRIBE hands the file to the other page and is the entire reason for living inside
-    Quarry. Below 700 px the pane goes and the three buttons sit under the list.
+    Quarry. Below 700 px the pane goes and the buttons sit under the list.
+  - **Tags.** Five coloured tags, Keeper, Loop, Vocal, Drums and Idea, ticked with pills under
+    the picked take's waveform (or the TAGS button under the list when the pane is gone), shown
+    as a dot per tag in each row. They are written straight into the sidecar's `tags` array,
+    replacing only that property through a temporary file in the same folder, so everything
+    else in the sidecar survives and a scan never reads half a file. A tick is applied to the
+    tags the file holds at that moment, not to the list on screen, so a view that is out of
+    date cannot write away a tag it has not seen. Saves to one take happen one at a time,
+    across every Quarry that can see it (the app, the plugin in any number of hosts, other
+    machines on a shared folder): each holds a hidden file beside the sidecar,
+    `take.json.lock`, which the file system lets one writer open at a time and deletes when it
+    is closed, also when the process holding it ends. The file is only ever created, never
+    opened, so a file of that name that something else left there is never deleted (that take
+    cannot be tagged until it goes). A second writer is never made to wait: its pill goes back
+    and the status line says another Quarry is saving that take's tags, so the person clicks
+    again; when that click saves, the message is replaced with "Saved the tags for ...", so it
+    cannot be followed a second time. A named lock was tried first and taken out, because a name is
+    made from a path and one folder has several (a short name, a mapped drive), and because
+    waiting for it held the page for two seconds; the file is the same file whatever it is
+    called. Only the Windows build has the Sample page, so only it writes tags. The new file
+    is read back before it replaces the old one,
+    and anything but an exact copy is refused, so a full disk cannot leave an empty sidecar
+    where the record was. A save that fails puts the pill back and says so in the status line,
+    which holds the message for six seconds while a take is being recorded. The write is on
+    the message thread: a read-only sidecar is refused at once and a failed swap gives up
+    within 60 ms, but a captures folder on a stalled network share holds the page up, as it
+    does for delete. A name in a sidecar that is not one of the five is kept and shown in a
+    neutral colour; a take can carry any number of them, and controls are built for the first
+    few only (12 pills, 40 menu items). A take whose tag was just unticked stays in the list
+    it no longer matches while it is selected, so the tick can be put back, and leaves when
+    another take is picked. A fourth tab, TAGS, lists them with counts, and the TAGS chip
+    filters to takes that have every tag ticked.
   - **A new take** lands selected and tagged NEW, with the search, filters and sort reset and
     the list showing Today, so it cannot arrive hidden.
 
@@ -482,10 +534,9 @@ another was the alternative.
 
 ## The picture
 
-The page has a **Record the picture** on/off switch (remembered, changeable between takes
-only). With it on, a take also records the picked window's picture to `<stem>.mp4` beside the
-wav, with the same computer sound as its soundtrack. For "Everything" it records the main
-screen. No
+The page has a **Record the picture** on/off switch (remembered, changeable between takes only). With it
+on, a take also records the picked window's picture to `<stem>.mp4` beside the wav, with the
+same computer sound as its soundtrack. For "Everything" it records the main screen. No
 microphone is involved. A source with no window (the tooltip says so) records sound only, and
 the status line says so too.
 
@@ -504,6 +555,17 @@ How it works (the method was proven in `tools/screen_spike`; the code is
   Bitrate is about 0.05 bit per pixel per frame, held between 4 and 30 Mbps.
 - The mp4 is written to a hidden `.quarry-picture-*.mp4.part` file in the capture folder and
   renamed beside the wav when the take is filed, so the library scan never sees a half file.
+- Once it is finished it is never deleted, whatever happens to the wav: a full disk, a folder that
+  cannot be made, no sound at all. It has one owner at a time. `ScreenRecorder` has it until
+  `finish()`, and `SampleRecorder::stop()` from then on, which files it or renames it to
+  `Recovered picture <date> <time>.mp4` in the capture folder (`keepPicture`), and the status line
+  names it. What was not saved, that name and why the recording stopped come before anything of any
+  length, because the line has room for two rows. Pointing at it shows all of it, with the paths
+  (`filedDetails`, `StatusTip`). Such a file has no sidecar, so it is not in the library. The page
+  deletes nothing after Stop. Both moves go through `moveWithoutReplacing`, which the file system
+  refuses when the name is taken, so two pictures finished at one moment cannot replace each other.
+  It does not copy: if a month's folder is really on another drive, the picture stays in the
+  capture folder under its recovered name.
 
 **The sound is the wav's own samples, and it is never edited.** `SampleRecorder` forwards each
 block to the picture recorder, which counts samples and nothing else:
@@ -550,6 +612,84 @@ Known limits:
 - "Everything" records the main screen. The monitor is not yet choosable.
 - A minimized window cannot be recorded; the take is refused for the picture and records sound
   only.
+
+---
+
+## Dividing a recording by window title
+
+The page has a **Split when title changes** on/off switch under Record the picture (remembered, changeable
+between takes only, off by default). With it on, a take of one picked window becomes one take for
+each song. Everything, a source with no window, a window that will not
+take a tag and a take with the picture on all stay one take, and the status line says why while it
+records. The design is `docs/design/title-split.md`.
+
+**What counts as a change.** A browser's title is the tab in front and not the tab playing, so where
+it can the take goes by what the application tells Windows it is playing (`Sampler/NowPlaying`):
+
+- Until the application says something, the take goes by the window's title. From then on it goes by
+  the song alone, and never falls back, so changing tabs does nothing. Paused, or between two songs,
+  is not a change.
+- What is heard in the first two seconds is what the take started with, not a change. So is the first
+  title or song of a window whose title was blank when Record was pressed, however late it comes.
+- A take that goes by the song is named by artist and song, and has nothing of the window: no title,
+  no address, no screenshot. Windows says which application plays it, and nobody says which of its
+  pages does. A page whose title has the song's in it can still be another page. A song's name is
+  kept whole: only a window's title has the application's or the site's name taken off its end.
+- A take that goes by the window's title is named by it, and has no address or screenshot either, not
+  even the first. Two tabs can have the same title, so nothing shows that the page read is the page
+  that was picked. While a take is being divided neither is read at all. A take that stays whole
+  although the switch is on is described like any other.
+- Songs are told apart by artist and title together, and called by both. The artist is left out only
+  when the title already says who it is (`titleNamesArtist`): a dash in it is not enough. Search
+  also finds a take by the artist as the application gave it.
+- The status line says which it goes by: "(now playing)" or "(window title)". Once the window has
+  closed it says that the rest stays in this take.
+- If the picked window has closed before Record is pressed, nothing is recorded and the page asks for
+  another pick. It does not go on with another window of the same application. Of a window that
+  could not be tagged only its handle and its process can be checked, so if that process has opened
+  another window with the same handle, the recording does start, as sound only.
+- The record is the application's, not the window's. With two tabs playing at once it can be either,
+  and both are in the sound. A long advertisement can be a take of its own.
+
+The window is the `ChosenWindow` the page made when its row was clicked, whether the switch is on or
+not: see the source picker, above.
+
+After `SampleRecorder::setSplitting(true)`, and with a window that could be tagged, the page's timer
+calls `watchTitle()` while that window is recorded, and `stopPieces()` files one take for each thing it showed.
+
+- `Sampler/TitleSplit.h` decides: `TitleWatch` turns titles into marks, `planPieces` turns marks
+  into pieces. No clock and no Windows, tested in `Tests/title_split_test.h`.
+- `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
+  `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
+  The wav's name is claimed by making the file (`claimName`), in one step that fails when the name is
+  taken, and the take's other files go by it. So whatever a take writes, repairs or deletes is its
+  own, also when the app and a plugin save the same title in the same second.
+- One definition of silence (`silenceFloor`, half a 16-bit step) decides both what is not filed and
+  what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
+  one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
+  The cost is that faint noise at the edge of a piece stays in it.
+- `PinnedWindow` in `Sampler/SourceIdentity` is how the title is watched, and how an undivided take is
+  described. It never falls back to another window.
+- Windows gives a closed window's handle to another, even of the same process with the same title.
+  So `WindowTag` puts a property on the window (`SetPropW`), which Windows takes away with the window
+  and gives no new one. Every reading is followed by a look for the tag, and counts only if it is
+  there. The tag is put on once, when the list first shows the window, and never again. A window that refuses
+  it, as one running as administrator does, is recorded as sound only and not divided.
+- `NewestJob` asks what is playing on a thread nobody waits for. One still running when its take ends
+  is left behind to end by itself, after half a second's grace. Each take has its own.
+- Each piece's sidecar has a `split` object: `recording` (shared by the pieces), `index`, `count`,
+  `startSec` and `endSec` in the original recording, before trimming. Additive, so the schema
+  number stays at 1.
+
+`SamplerSmoke split` checks the whole path against a real playback device, by recording itself.
+`SamplerSmoke playing` does the same with Windows told what is playing, while the window's title is
+of something else.
+`SamplerSmoke reuse` closes the window being recorded, makes Windows really give its handle to
+another, and checks that nothing of that one is read, that the video would not take it, that a
+new recording of it is refused, and that a menu item made for the first does not pick the second. It takes about half a minute.
+`SamplerSmoke picture <empty folder>` stops a recording whose sound cannot be written, and checks that its
+finished picture is still there.
+`SamplerSmoke long 10` reports the memory it takes to file ten minutes.
 
 ---
 
@@ -625,11 +765,10 @@ them into RAM at startup, which is how search works without ever adding a databa
    allocation instead of copying everything so far, which at a hundred megabytes would drop
    audio on the floor.
 4. Source identification, one signal at a time, each independently skippable.
-   **Three of four done** in `Sampler/SourceIdentity`: process and window title, browser
+   **Done** in `Sampler/SourceIdentity`: process and window title, browser
    URL, and the window screenshot, all measured working against a live browser. The media
-   session is the one left, and it is blocked rather than merely pending: SMTC needs
-   C++/WinRT, and this project is on C++17 with no `/await`. Raising that is a build change
-   to argue for on its own, not something to slip in beside a metadata field.
+   session is read for takes that are divided (`Sampler/NowPlaying`); an ordinary take does not
+   use it yet. It needed no newer C++ after all: `ScreenRecorder.cpp` already used C++/WinRT.
 5. ~~Endpoint fallback path.~~ **Done.** The loudest session at the start of a take is
    written down as the guess, and the sidecar says `isolation: endpoint` so nothing reads a
    guess as a fact.
