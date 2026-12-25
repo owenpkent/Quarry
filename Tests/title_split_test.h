@@ -127,6 +127,28 @@ private:
     juce::int64 position = 0;
 };
 
+/** A file on a disk with room for so many more bytes. */
+class SmallDiskFile : public juce::OutputStream
+{
+public:
+    SmallDiskFile(const juce::File& file, juce::int64 room) : stream(file), limit(stream.getPosition() + room) {}
+
+    void flush() override { stream.flush(); }
+    juce::int64 getPosition() override { return stream.getPosition(); }
+    bool setPosition(juce::int64 to) override { return stream.setPosition(to); }
+
+    bool write(const void* data, size_t count) override
+    {
+        full = full || stream.getPosition() + (juce::int64) count > limit;
+        return ! full && stream.write(data, count);
+    }
+
+private:
+    juce::FileOutputStream stream;
+    juce::int64 limit;
+    bool full = false;
+};
+
 /** measureLoudness() as it was when it had to have the whole take in one buffer, and made
     another in doubles. LoudnessMeter has to agree with it to the last bit. */
 static Loudness wholeBufferLoudness(const float* const* channels, int numChannels, int numSamples,
@@ -494,6 +516,102 @@ inline bool title_split_test()
 
         const auto again = fileTake(audio, from, audio.frames(), rate, about, {}, root);
         check(again.ok && again.audioFile != filed.audioFile, "the same name twice does not overwrite");
+    }
+
+    // Two takes of one title in one second, as from two Quarrys. Neither may touch the other's files.
+    {
+        const auto level = [&](float value)
+        {
+            TakeAudio audio;
+            audio.setChannels(1);
+            const std::vector<float> run((size_t) rate, value);
+            const float* pointers[1] = { run.data() };
+            audio.append(pointers, 1, (int) run.size());
+            return audio;
+        };
+        const auto by = [&](const char* process)
+        {
+            auto about = describe("Same Song");
+            about.source.processName = process;
+            return about;
+        };
+        // Its own sound and nothing else in the wav, and its own name in the sidecar.
+        const auto whole = [&](const FiledTake& take, float value, const char* process)
+        {
+            const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(take.audioFile));
+
+            if (! take.ok || reader == nullptr || reader->lengthInSamples != (juce::int64) rate)
+                return false;
+
+            juce::AudioBuffer<float> back(1, (int) rate);
+            reader->read(&back, 0, (int) rate, 0, true, false);
+            return back.getSample(0, 0) == value && back.getSample(0, (int) rate - 1) == value
+                && juce::JSON::parse(take.sidecarFile).getProperty("source", {}).getProperty("processName", {}).toString() == process;
+        };
+        const auto a = level(0.25f), b = level(0.5f);
+
+        // A finishes just as B, which has settled on its name, is about to open the file. B then has a
+        // whole disk, room for a header and nothing more, or no room at all.
+        for (const auto room : { (juce::int64) 1 << 40, (juce::int64) 1500, (juce::int64) 0 })
+        {
+            const auto shelf = root.getChildFile("same second " + juce::String(room));
+            FiledTake first;
+            const auto second = fileTake(b, 0, b.frames(), rate, by("b.exe"), {}, shelf, nullptr, Trim::farBelowPeak, [&](const juce::File& file)
+            {
+                first = fileTake(a, 0, a.frames(), rate, by("a.exe"), {}, shelf);
+                return std::make_unique<SmallDiskFile>(file, room);
+            });
+
+            const auto what = " (room for " + std::to_string(room) + ")";
+            check(whole(first, 0.25f, "a.exe"), "the take that finished first is all there" + what);
+            check(first.audioFile != second.audioFile, "and is not the other one" + what);
+            check(room > 1500 ? whole(second, 0.5f, "b.exe") : ! second.ok && ! second.audioFile.exists(), "which is itself, or says it failed" + what);
+            check(shelf.findChildFiles(juce::File::findFiles, true, "*.wav").size() == (room > 1500 ? 2 : 1), "and leaves nothing behind" + what);
+        }
+
+        // And with nobody taking turns.
+        {
+            constexpr int rounds = 25, together = 4;
+            const auto shelf = root.getChildFile("together");
+            const char* names[together] = { "a.exe", "b.exe", "c.exe", "d.exe" };
+            std::vector<TakeAudio> sounds;
+
+            for (int i = 0; i < together; ++i)
+                sounds.push_back(level(0.1f * (float) (i + 1)));
+
+            std::vector<FiledTake> takes((size_t) (rounds * together));
+
+            for (int round = 0; round < rounds; ++round)
+            {
+                std::atomic<int> ready { 0 };
+                std::vector<std::thread> threads;
+
+                for (int i = 0; i < together; ++i)
+                    threads.emplace_back([&, round, i]
+                    {
+                        for (++ready; ready < together;)
+                            std::this_thread::yield();
+
+                        takes[(size_t) (round * together + i)] = fileTake(sounds[(size_t) i], 0, sounds[(size_t) i].frames(), rate, by(names[i]), {}, shelf);
+                    });
+
+                for (auto& thread : threads)
+                    thread.join();
+            }
+
+            int right = 0;
+            juce::StringArray paths;
+
+            for (int i = 0; i < rounds * together; ++i)
+            {
+                right += whole(takes[(size_t) i], 0.1f * (float) (i % together + 1), names[i % together]) ? 1 : 0;
+                paths.addIfNotAlreadyThere(takes[(size_t) i].audioFile.getFullPathName());
+            }
+
+            check(right == rounds * together && paths.size() == right,
+                  "takes saved at the same moment are each whole: " + std::to_string(right) + " of " + std::to_string(rounds * together)
+                      + ", in " + std::to_string(paths.size()) + " files");
+        }
     }
 
     // A finished picture outlives whatever goes wrong with the take it belongs to.

@@ -592,6 +592,9 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   into pieces. No clock and no Windows, tested in `Tests/title_split_test.h`.
 - `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
   `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
+  The wav's name is claimed by making the file (`claimName`), in one step that fails when the name is
+  taken, and the take's other files go by it. So whatever a take writes, repairs or deletes is its
+  own, also when the app and a plugin save the same title in the same second.
 - One definition of silence (`silenceFloor`, half a 16-bit step) decides both what is not filed and
   what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
   one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.
