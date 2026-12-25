@@ -59,7 +59,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture off.
 - A picked window that has closed is dropped with a message. One that is hidden (minimised to the
   tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
-  compact dropdown says so instead of going blank.
+  compact dropdown says so instead of going blank. One whose title is blank for a moment, as while
+  a player loads the next song, stays in the list and can be recorded.
 - When another process starts making a picked window's sound, as when a silent browser window
   starts to play, the page says so and asks you to pick it again. It used to say that the window
   was not showing, which it was.
@@ -78,6 +79,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A finished picture is never deleted because its sound could not be saved. It stays in the capture
   folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
   names it. No picture is ever saved over another file, not even one that arrives at the same moment.
+- Two takes with the same name, saved in the same second by the app and a plugin or by two
+  plugins, no longer end up in one file. Each gets a name of its own, and one that fails cannot
+  delete the other.
 - The Sample page's status line puts what was not saved, where the picture went and why the
   recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
   it, with the folders.

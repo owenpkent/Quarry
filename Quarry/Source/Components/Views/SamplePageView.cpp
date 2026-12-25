@@ -1150,7 +1150,13 @@ void SamplePageView::_refreshSources()
     // Who owns each window, asked once. A window is listed under the process that owns it
     // however it was found: the session pass reports a browser's windows under its audio child
     // while a tab plays, and that child comes and goes, so ranking by it would swap rows.
-    const auto desktop = quarry::sampler::desktopWindows();
+    //
+    // The picked window is found even while it has no title, as long as it is still that window. What
+    // it is and who makes its sound are looked at as for any other row.
+    const auto picked = mPick.isWindow() && mListedWindows.isOpen(mPick.key.windowHandle, mPick.key.ownerPid, mPick.key.mark)
+                          ? mPick.key.windowHandle
+                          : (uint64) 0;
+    const auto desktop = quarry::sampler::desktopWindows(picked);
 
     std::map<uint64, std::pair<uint32, String>> ownerOf;
 
@@ -1193,7 +1199,7 @@ void SamplePageView::_refreshSources()
         // session whose own pid owns no window. The desktop pass below adds one EnumWindows and
         // one OpenProcess per distinct process. If any of it ever shows up in a profile, the
         // fix is one snapshot per refresh shared across every session rather than one per.
-        const auto windows = quarry::sampler::windowsOfSource(session.processId);
+        const auto windows = quarry::sampler::windowsOfSource(session.processId, picked);
 
         if (windows.empty())
         {

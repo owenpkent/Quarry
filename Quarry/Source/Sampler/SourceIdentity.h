@@ -95,8 +95,12 @@ struct SourceWindow
  *
  * Empty when nothing in that line owns a window. A cloaked window is not listed, as in
  * desktopWindows(): it is not on any screen.
+ *
+ * A window without a title is not listed either, since nothing could be said of it. `picked` is the
+ * exception: a player can clear its title for a moment while it loads, and the window somebody has
+ * already picked is still that window.
  */
-std::vector<SourceWindow> windowsOfSource(juce::uint32 processId);
+std::vector<SourceWindow> windowsOfSource(juce::uint32 processId, juce::uint64 picked = 0);
 
 /** One window on the desktop, and the application behind it. */
 struct DesktopWindow
@@ -126,9 +130,10 @@ struct DesktopWindow
  *
  * Skips owned windows, untitled windows, and the cloaked shells Windows keeps around for
  * suspended UWP apps, all of which are things nobody means when they say "that window".
- * Quarry's own windows are skipped too.
+ * Quarry's own windows are skipped too. `picked` is listed without a title as well, as in
+ * windowsOfSource().
  */
-std::vector<DesktopWindow> desktopWindows();
+std::vector<DesktopWindow> desktopWindows(juce::uint64 picked = 0);
 
 /**
  * The full path of a process's executable, or empty.

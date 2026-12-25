@@ -394,6 +394,9 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   recorded as sound only, and the status line says why. It has no mark, so its handle and its process
   are all that can be checked of it.
 
+  Windows without a title are not listed, because nothing could be said of them. The picked one is the
+  exception: its title can go blank while something loads, and it stays picked and can be recorded.
+
   The application's name is printed once against the first of its windows rather than down
   every row, where it was a column of identical cells.
 - **Record / stop**, plus a stereo level and elapsed time. Space and `r` are the same click
@@ -645,6 +648,9 @@ calls `watchTitle()` while that window is recorded, and `stopPieces()` files one
   into pieces. No clock and no Windows, tested in `Tests/title_split_test.h`.
 - `Sampler/TakeAudio.h` holds the sound in blocks and reads any stretch of it in place.
   `Sampler/TakeFiler.cpp` turns a stretch into files. An ordinary take goes the same way.
+  The wav's name is claimed by making the file (`claimName`), in one step that fails when the name is
+  taken, and the take's other files go by it. So whatever a take writes, repairs or deletes is its
+  own, also when the app and a plugin save the same title in the same second.
 - One definition of silence (`silenceFloor`, half a 16-bit step) decides both what is not filed and
   what is trimmed off a recording whose title changed, so every sample that reaches it is in exactly
   one wav. A recording without a title change keeps the ordinary trim, 60 dB below its own peak.

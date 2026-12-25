@@ -13,6 +13,7 @@
  #endif
  #include <windows.h>
 #else
+ #include <fcntl.h>
  #include <unistd.h>
 #endif
 
@@ -28,6 +29,28 @@ bool moveWithoutReplacing(const juce::File& from, const juce::File& to)
     // rename() replaces. A second name for the file does not.
     return link(from.getFullPathName().toRawUTF8(), to.getFullPathName().toRawUTF8()) == 0
         && unlink(from.getFullPathName().toRawUTF8()) == 0;
+   #endif
+}
+
+bool claimName(const juce::File& file)
+{
+   #if JUCE_WINDOWS
+    const auto handle = CreateFileW(file.getFullPathName().toWideCharPointer(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+
+    CloseHandle(handle);
+    return true;
+   #else
+    const auto handle = open(file.getFullPathName().toRawUTF8(), O_WRONLY | O_CREAT | O_EXCL, 0644);
+
+    if (handle < 0)
+        return false;
+
+    close(handle);
+    return true;
    #endif
 }
 
@@ -127,7 +150,7 @@ TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
 
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video, Trim trim)
+                   const CompanionVideo* video, Trim trim, const OpenWav& openWav)
 {
     FiledTake result;
 
@@ -152,7 +175,12 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     // Where it goes.
     const auto folder = libraryRoot.getChildFile(dateFolder(metadata.capturedAt));
 
-    if (! folder.createDirectory())
+    // Another Quarry can be making it too, and then only one of them is told that it did. What
+    // counts is that it is there.
+    libraryRoot.createDirectory();
+    folder.createDirectory();
+
+    if (! folder.isDirectory())
     {
         result.message = "Sound not saved";
         result.details = "Could not create " + folder.getFullPathName();
@@ -163,11 +191,16 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
                                 ? mediaName(metadata.media.artist, metadata.media.title)
                                 : metadata.source.windowTitle;
 
+    // The name is this take's from here on, and its other files go by it. A name that cannot be had
+    // for another reason than being taken ends the search too.
+    auto claimed = false;
     const auto stem = uniqueStem(sampleStem(metadata.capturedAt, metadata.source.processName, titleForName,
                                             metadata.source.url),
-                                 [&folder](const juce::String& candidate)
+                                 [&](const juce::String& candidate)
                                  {
-                                     return folder.getChildFile(candidate + ".wav").existsAsFile();
+                                     const auto file = folder.getChildFile(candidate + ".wav");
+                                     claimed = claimName(file);
+                                     return ! claimed && file.exists();
                                  });
 
     const auto audioFile   = folder.getChildFile(stem + ".wav");
@@ -189,10 +222,16 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     if (metadata.media.known && metadata.media.artist.isNotEmpty())
         tags.set(juce::WavAudioFormat::riffInfoArtist, metadata.media.artist);
 
-    auto stream = std::make_unique<juce::FileOutputStream>(audioFile);
+    std::unique_ptr<juce::OutputStream> stream;
 
-    if (! stream->openedOk())
+    if (claimed)
+        stream = openWav ? openWav(audioFile) : audioFile.createOutputStream();
+
+    if (stream == nullptr)
     {
+        if (claimed)
+            audioFile.deleteFile();
+
         result.message = "Sound not saved";
         result.details = "Could not write " + audioFile.getFullPathName() + ". The disk may be full.";
         return result;

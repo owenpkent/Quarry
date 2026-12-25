@@ -8,6 +8,7 @@
 #include <vector>
 #include <juce_graphics/juce_graphics.h>
 
+#include <functional>
 #include <memory>
 
 //
@@ -52,6 +53,13 @@ struct CompanionVideo
  * the name first.) Every finished picture is moved with this and with nothing else.
  */
 bool moveWithoutReplacing(const juce::File& from, const juce::File& to);
+
+/**
+ * Makes an empty file, or returns false if the name is taken, in one step. Whoever gets true made the
+ * file, and only they may write it, repair it or delete it. Seeing that a name is free is not that:
+ * another Quarry can have it by the time the file is opened.
+ */
+bool claimName(const juce::File& file);
 
 /**
  * Holds on to a finished picture that was not filed with its take, and says where in `looseVideo`.
@@ -124,6 +132,10 @@ enum class Trim
 /** The part of [from, to) that is filed, counted from `from`. */
 TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate, Trim trim);
 
+/** Opens the wav that fileTake() writes, or returns null. For a test, to be somebody else at that
+    moment or a disk that fills up. */
+using OpenWav = std::function<std::unique_ptr<juce::OutputStream>(const juce::File&)>;
+
 /**
  * Files [from, to) of a take under `libraryRoot`: trimmed, measured, named, then the wav, the
  * screenshot, the video and the sidecar, in that order, so the sidecar only ever names files
@@ -137,6 +149,7 @@ TrimBounds trimmed(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
  */
 FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, double sampleRate,
                    SampleMetadata metadata, const juce::Image& screenshot, const juce::File& libraryRoot,
-                   const CompanionVideo* video = nullptr, Trim trim = Trim::farBelowPeak);
+                   const CompanionVideo* video = nullptr, Trim trim = Trim::farBelowPeak,
+                   const OpenWav& openWav = {});
 
 } // namespace quarry::sampler

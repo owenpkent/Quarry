@@ -269,6 +269,40 @@ int splitItself(const juce::File& root)
     auto list = std::make_unique<ListedWindows>();
     auto picked = *list->choose(handle, self.processId, list->see(handle).mark);
 
+    // The title goes blank after it was picked, as while something loads. The next refresh has to find
+    // it all the same, and no other window without a title.
+    const auto pickedKey = [&](juce::uint32 recorded)
+    {
+        return SourceOrder::SourcePick::onRow(SourceOrder::key(self.processId, handle, recorded, picked.tag->window().tagValue));
+    };
+    const auto refreshed = [&](juce::uint64 keep)
+    {
+        std::vector<SourceOrder::Key> keys;
+
+        for (const auto& found : windowsOfSource(self.processId, keep))
+        {
+            const auto seen = list->see(found.handle);
+            keys.push_back(SourceOrder::key(seen.ownerPid, found.handle, self.processId, seen.mark));
+        }
+
+        return keys;
+    };
+    const auto stateIn = [](const std::vector<SourceOrder::Key>& keys, const SourceOrder::SourcePick& pick)
+    {
+        return SourceOrder::pickState(pick, keys, std::vector<bool>(keys.size(), false));
+    };
+    SetWindowTextW(window, L"");
+    auto* nameless = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, -30000, -30000, 320, 200,
+                                     nullptr, nullptr, nullptr, nullptr);
+    ShowWindow(nameless, SW_SHOWNOACTIVATE);
+    const auto blank = refreshed(handle).size() == 1
+                    && stateIn(refreshed(handle), pickedKey(self.processId)) == SourceOrder::PickState::listed
+                    && stateIn(refreshed(handle), pickedKey(self.processId + 1)) == SourceOrder::PickState::soundMoved
+                    && stateIn(refreshed(0), pickedKey(self.processId)) == SourceOrder::PickState::notShowing;
+    DestroyWindow(nameless);
+    SetWindowTextW(window, L"(3) First Song");
+    std::printf("the picked window is found while its title is blank, and no other is: %s\n", blank ? "yes" : "NO");
+
     SampleRecorder recorder;
     recorder.setSplitting(true);
 
@@ -383,7 +417,7 @@ int splitItself(const juce::File& root)
                      && ! again.choose(handle, self.processId, seen.mark) && again.see(handle).ownerPid == 0;
     DestroyWindow(other);
 
-    const auto strict = readable && ! movedOn && heldOn && closed && tidy && soundOnly;
+    const auto strict = blank && readable && ! movedOn && heldOn && closed && tidy && soundOnly;
     std::printf("closed and untagged windows are left alone: %s (sound only: %s, closed: %s)\n",
                 strict ? "yes" : "NO", soundOnly ? "yes" : "NO", closed ? "yes" : "NO");
 
