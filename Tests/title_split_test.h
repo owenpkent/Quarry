@@ -586,13 +586,14 @@ inline bool title_split_test()
                 std::atomic<int> ready { 0 };
                 std::vector<std::thread> threads;
 
+                // A File of its own for each: asking Windows about one rewrites its text, const or not.
                 for (int i = 0; i < together; ++i)
-                    threads.emplace_back([&, round, i]
+                    threads.emplace_back([&, round, i, mine = shelf]
                     {
                         for (++ready; ready < together;)
                             std::this_thread::yield();
 
-                        takes[(size_t) (round * together + i)] = fileTake(sounds[(size_t) i], 0, sounds[(size_t) i].frames(), rate, by(names[i]), {}, shelf);
+                        takes[(size_t) (round * together + i)] = fileTake(sounds[(size_t) i], 0, sounds[(size_t) i].frames(), rate, by(names[i]), {}, mine);
                     });
 
                 for (auto& thread : threads)
