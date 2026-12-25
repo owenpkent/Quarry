@@ -4,6 +4,8 @@
 #include "TakeAudio.h"
 
 #include <juce_core/juce_core.h>
+
+#include <vector>
 #include <juce_graphics/juce_graphics.h>
 
 #include <functional>
@@ -83,9 +85,16 @@ void keepPicture(FiledTake& take, const CompanionVideo* video, juce::Time record
 juce::String filedStatus(const FiledTake& take, const juce::String& pictureProblem = {},
                          const juce::String& stoppedBecause = {});
 
+/** The same of a take that was divided: how many pieces were kept, or what became of one that was
+    not. */
+juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::String& stoppedBecause = {});
+
 /** The rest of it, for whoever points at the status line: what failed, and the whole path of
     everything that was saved. Empty for a take that is all there. */
 juce::String filedDetails(const FiledTake& take);
+
+/** The same for each piece of a divided take that has any. */
+juce::String filedDetails(const std::vector<FiledTake>& pieces);
 
 /** What a stream took of a wav. */
 struct WavWritten

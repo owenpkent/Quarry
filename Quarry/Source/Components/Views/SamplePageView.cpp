@@ -58,6 +58,7 @@ public:
 /** The "with picture" switch, in the rail above the meter and in the narrow window under the
     chooser. The line's minimum hit target, like every other row. */
 constexpr int pictureButtonHeight = 34;
+constexpr int switchGap = 8;
 
 /** The record button, which is the one thing this page is for and is sized to say so. */
 constexpr int primaryButtonHeight = 46;
@@ -198,13 +199,10 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     mFixVolumeButton->onClick = [this]() { _fixSelectedVolume(); };
     addAndMakeVisible(*mFixVolumeButton);
 
-    // A switch, built like the audio / video / both buttons beside the library: toggle state,
-    // token colours, and a title that stays put because the text does. Remembered between
+    // An on/off switch (quarry::lnf::setSwitch). The whole row is the hit target. Remembered between
     // launches, and only changeable between takes (see _updateEnablements).
-    mPictureButton = std::make_unique<TextButton>("WITH PICTURE");
-    mPictureButton->setClickingTogglesState(true);
-    mPictureButton->setColour(TextButton::buttonColourId, CONTROL_BG);
-    mPictureButton->setColour(TextButton::textColourOffId, TEXT_MAIN);
+    mPictureButton = std::make_unique<ToggleButton>("Record the picture");
+    quarry::lnf::setSwitch(*mPictureButton);
     mPictureButton->setTitle("Record the picture too");
     mPictureButton->setTooltip("Also record the window's picture to an mp4 next to the wav");
     mPictureButton->setToggleState(TakeNaming::samplePicture(mProcessor.getValueTree()), dontSendNotification);
@@ -212,6 +210,15 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
         mProcessor.getValueTree().setProperty(NnId::SamplePictureId, mPictureButton->getToggleState(), nullptr);
     };
     addAndMakeVisible(*mPictureButton);
+
+    mSplitButton = std::make_unique<ToggleButton>("Split when title changes");
+    quarry::lnf::setSwitch(*mSplitButton);
+    mSplitButton->setTitle("Split when the title changes");
+    mSplitButton->setToggleState(TakeNaming::sampleSplitTitle(mProcessor.getValueTree()), dontSendNotification);
+    mSplitButton->onClick = [this]() {
+        mProcessor.getValueTree().setProperty(NnId::SampleSplitTitleId, mSplitButton->getToggleState(), nullptr);
+    };
+    addAndMakeVisible(*mSplitButton);
 
     // Text, not a filled button: where captures are kept is a setting, and it was sitting at
     // the same visual weight as the list it describes. The path is on the tooltip, which is
@@ -423,6 +430,15 @@ String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecaus
         companion.durationSec = picture.durationSec;
     }
 
+    // Never with a picture, which cannot be divided yet.
+    if (mSplitting)
+    {
+        jassert(! hadPicture);
+        mSplitting = false;
+        return _finishPieces(outWritten, stoppedBecause);
+    }
+
+    mOneTakeNote = {};
     const auto written = mRecorder->stop(picture.ok ? &companion : nullptr);
 
     // Only now: the capture thread has been joined, so nothing is calling the tap.
@@ -441,6 +457,25 @@ String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecaus
 
     mStatusDetails = quarry::sampler::filedDetails(written);
     mStatusDetailsFor = quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    return mStatusDetailsFor;
+}
+
+String SamplePageView::_finishPieces(bool& outWritten, const String& stoppedBecause)
+{
+    const auto takes = mRecorder->stopPieces();
+    outWritten = false;
+
+    for (const auto& take : takes)
+    {
+        if (take.ok)
+        {
+            outWritten = true;
+            mLastWrittenFile = take.audioFile;
+        }
+    }
+
+    mStatusDetails = quarry::sampler::filedDetails(takes);
+    mStatusDetailsFor = quarry::sampler::filedStatus(takes, stoppedBecause);
     return mStatusDetailsFor;
 }
 
@@ -482,6 +517,8 @@ void SamplePageView::resized()
         column.removeFromTop(8);
 
         mPictureButton->setBounds(column.removeFromTop(pictureButtonHeight));
+        column.removeFromTop(switchGap);
+        mSplitButton->setBounds(column.removeFromTop(pictureButtonHeight));
         column.removeFromTop(12);
 
         mCapturesButton->setBounds(column.removeFromBottom(capturesButtonHeight)
@@ -525,8 +562,10 @@ void SamplePageView::resized()
     mMeterBounds = rail.removeFromBottom(14).reduced(6, 0);
     rail.removeFromBottom(12);
 
-    // The picture switch, between the meter and the volume fix. Always laid out and always on
-    // screen, so it keeps one place however the rows above it change.
+    // The two switches, between the meter and the volume fix. Always laid out and always on
+    // screen, so they keep one place however the rows above them change.
+    mSplitButton->setBounds(rail.removeFromBottom(pictureButtonHeight));
+    rail.removeFromBottom(switchGap);
     mPictureButton->setBounds(rail.removeFromBottom(pictureButtonHeight));
     rail.removeFromBottom(10);
 
@@ -1020,6 +1059,8 @@ void SamplePageView::timerCallback()
             return;
         }
 
+        mRecorder->watchTitle();
+
         // The picture is separate from the take: if it dies the sound goes on, and the line
         // says so rather than ending the take. Asked every tick so the note appears the moment
         // it is raised and then stays.
@@ -1037,7 +1078,10 @@ void SamplePageView::timerCallback()
             mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
                         + (mPictureStoppedNote.isNotEmpty() ? mPictureStoppedNote
                            : mTakeHasPicture                ? String(", with picture")
-                                                            : String());
+                                                            : String())
+                        + (! mSplitting ? mOneTakeNote
+                                        : quarry::sampler::splitProgress(mRecorder->isWatching(), mRecorder->followsNowPlaying(),
+                                                                         mRecorder->titleChanges()));
     }
     else
     {
@@ -1885,6 +1929,14 @@ void SamplePageView::_updateEnablements()
     mPictureButton->setTooltip(noWindow ? "This source has no window to record"
                                         : "Also record the window's picture to an mp4 next to the wav");
 
+    // The same rule: settled when a take starts, and remembered for the next source even when
+    // this one cannot use it.
+    mSplitButton->setEnabled(! recording);
+    mSplitButton->setTooltip(everything ? String("Pick one window to use this. Everything is always one take")
+                             : noWindow ? String("This source has no window, so it is always one take")
+                                        : String("Start a new take for each song. Goes by what the application tells Windows it is "
+                                                 "playing, or by the window's title if it says nothing. Sound only for now"));
+
     mFolderButton->setTooltip("Captures are kept in " + _libraryRoot().getFullPathName());
 
     if (mLibraryView != nullptr)
@@ -1987,8 +2039,33 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
         }
     }
 
-    // Said for as long as the take runs, picture wanted or not: it has no title or address either.
-    mPictureStoppedNote = mChosen.soundOnly.isEmpty() ? String() : " (sound only: " + mChosen.soundOnly + ")";
+    // Said for as long as the take runs, picture wanted or not: it has no title or address either, and
+    // is not divided.
+    const auto splitWanted = mSplitButton->getToggleState();
+    mPictureStoppedNote = mChosen.soundOnly.isEmpty() ? String()
+                        : (splitWanted ? " (one take, sound only: " : " (sound only: ") + mChosen.soundOnly + ")";
+
+    // Whether it is divided, too. When it is not, although the switch is on, the status line says why
+    // for as long as the take runs: finding out after an hour would be too late.
+    mSplitting = false;
+    mOneTakeNote = {};
+
+    if (splitWanted)
+    {
+        quarry::sampler::SplitChances chances;
+        chances.everything = everything;
+        chances.hasWindow = mChosen.isSet();
+        chances.withPicture = wantPicture;
+        chances.tagged = mChosen.tag != nullptr;
+
+        const auto why = quarry::sampler::whyOneTake(chances);
+        mSplitting = why.isEmpty();
+
+        if (! mSplitting && mChosen.soundOnly.isEmpty())
+            mOneTakeNote = " (one take: " + why + ")";
+    }
+
+    mRecorder->setSplitting(mSplitting);
 
     if (wantPicture)
         mRecorder->setTap(mScreen.get());
@@ -2044,6 +2121,8 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
     if (started.failed())
     {
         mRecorder->setTap(nullptr);
+        mSplitting = false;
+        mOneTakeNote = {};
         mPictureStoppedNote = {};
         mStatusText = started.getErrorMessage();
         _updateEnablements();
@@ -2206,7 +2285,7 @@ int SamplePageView::narrowContentHeight() const
 {
     // Everything the narrow page lays out, plus the page's own inset. Spelled out rather than
     // measured so the window is sized before the layout runs rather than after it.
-    return 4 + chooserHeight + 8 + pictureButtonHeight + 12 + meterHeight + 4 + statusHeight + 10 + primaryButtonHeight
+    return 4 + chooserHeight + 8 + pictureButtonHeight + switchGap + pictureButtonHeight + 12 + meterHeight + 4 + statusHeight + 10 + primaryButtonHeight
          + 8 + capturesButtonHeight;
 }
 

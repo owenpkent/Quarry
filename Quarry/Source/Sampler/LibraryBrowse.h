@@ -171,11 +171,11 @@ inline juce::String dayKey(juce::Time when)
     return monthKey(when) + "-" + detail::two(when.getDayOfMonth());
 }
 
-/** What a take is called. The tidied window title when there is one, then the application's
+/** What a take is called. The song if the application said, or the tidied window title, then the application's
     name, then the file's own name, so a row is never blank. */
 inline juce::String takeTitle(const LibraryEntry& entry)
 {
-    auto title = tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
+    auto title = entry.mediaTitle.isNotEmpty() ? entry.mediaTitle.trim() : tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
 
     if (title.isEmpty())
         title = appDisplayName(entry.appName);

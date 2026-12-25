@@ -13,10 +13,9 @@
 //
 // What Windows will tell us about the application behind a pid.
 //
-// Four signals were designed for; two are here. Process and window title always work.
-// Browser tab URL works when the browser cooperates. The media session (track and artist)
-// needs C++/WinRT and a compiler flag this project does not set yet, and the window
-// screenshot is the third of them, below.
+// Four signals were designed for; three are here. Process and window title always work.
+// Browser tab URL works when the browser cooperates. The window screenshot is the third of
+// them, below. The media session (track and artist) is in NowPlaying.
 //
 // Every field is allowed to be empty, and each signal fails on its own. A missing URL never
 // costs you the title, because a capture that half-describes itself is worth much more than

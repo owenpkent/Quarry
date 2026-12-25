@@ -290,6 +290,15 @@ private:
         midway, or that the window could not be held on to. Empty otherwise. */
     String mPictureStoppedNote;
 
+    /** True while the current take is divided at each change of title. */
+    bool mSplitting = false;
+
+    /** Why the current take is not divided although the switch is on. Shown all through it. */
+    String mOneTakeNote;
+
+    /** _finishTake() for a take that is divided: files every piece. */
+    String _finishPieces(bool& outWritten, const String& stoppedBecause);
+
     /** Ends a take's picture without keeping it. Safe when there is none. */
     void _discardPicture();
 
@@ -325,8 +334,12 @@ private:
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
-    /** "With picture": also film the window to an mp4 beside the wav. Persisted. */
-    std::unique_ptr<TextButton> mPictureButton;
+    /** "Record the picture": a switch that also films the window to an mp4 beside the wav.
+        Persisted. */
+    std::unique_ptr<ToggleButton> mPictureButton;
+
+    /** Whether a take of one window is divided where that window's title changes. Persisted. */
+    std::unique_ptr<ToggleButton> mSplitButton;
     std::unique_ptr<TextButton> mFolderButton;
 
     /** The whole of the browser: navigation, search, the list and the picked take. It is given the

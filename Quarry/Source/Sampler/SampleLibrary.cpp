@@ -3,6 +3,7 @@
 //
 
 #include "SampleLibrary.h"
+#include "SampleMath.h"
 
 #include "TakeTags.h"
 
@@ -84,6 +85,12 @@ LibraryEntry SampleLibrary::parse(const juce::File& sidecar)
         entry.imageFile = siblingNamed(sidecar, textOf(source, "screenshot"));
     }
 
+    if (const auto media = parsed.getProperty("media", juce::var()); media.isObject())
+    {
+        entry.mediaArtist = textOf(media, "artist");
+        entry.mediaTitle = mediaName(entry.mediaArtist, textOf(media, "title"));
+    }
+
     // Absent on every take made before the picture existed, and on any take without one. Kept
     // only if the file is there, because the row draws a tag from it and a tag for a video
     // someone deleted in Explorer would be a lie; scan() runs off the message thread, so the
@@ -124,8 +131,8 @@ LibraryEntry SampleLibrary::parse(const juce::File& sidecar)
 
 juce::String SampleLibrary::searchTextFor(const LibraryEntry& entry)
 {
-    return (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " " + entry.url + " "
-            + entry.tags.joinIntoString(" "))
+    return (entry.displayName() + " " + entry.appName + " " + entry.windowTitle + " " + entry.mediaTitle + " "
+            + entry.mediaArtist + " " + entry.url + " " + entry.tags.joinIntoString(" "))
         .toLowerCase();
 }
 

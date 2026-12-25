@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NewestJob.h"
+#include "NowPlaying.h"
 #include "SampleMetadata.h"
 #include "SourceIdentity.h"
 #include "TakeAudio.h"
@@ -22,7 +22,6 @@
 #include <okstudio/WasapiProcessLoopback.h>
 
 #include <atomic>
-#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -107,7 +106,15 @@ public:
         decides for itself how often to really look. */
     void watchTitle();
 
-    /** How many title changes this take has seen settle so far. */
+    /** True once the application has said what it is playing, from when on that is what divides the
+        take, and not the window's title. */
+    bool followsNowPlaying() const noexcept { return following; }
+
+    /** False once the window has gone. The take goes on, and is not divided any further. Pieces
+        found until then are still filed by stopPieces(). */
+    bool isWatching() const noexcept { return titleWatch.has_value(); }
+
+    /** How many changes of song or title this take has seen settle so far. */
     int titleChanges() const noexcept { return (int) marks.size(); }
 
     /**
@@ -227,26 +234,16 @@ private:
     std::optional<TitleWatch> titleWatch;
     juce::uint32 lastLookMs = 0;
     std::vector<TitleMark> marks;
+    TitleMark opening;                        // what the first piece goes by
 
-    /** The address and picture of each piece: 0 the first, n the nth mark's. Shared with the jobs
-        that fill it in, so one that answers after its take is over writes to that take's and not to
-        the next one's. */
-    struct Readings
-    {
-        juce::CriticalSection lock;
-        std::map<int, PinnedReading> found;
-    };
-    std::shared_ptr<Readings> readings;
+    /** Makes `shown` what the take started with. */
+    void _openWith(const TitleMark& shown);
 
-    /** Asks for the address and picture of what the window shows now, under `title`. */
-    void _readWindow(int index, const juce::String& title);
-
-    /** Puts what was read for piece `index` into `about` and `picture`. */
-    void _describe(int index, SampleMetadata& about, juce::Image& picture) const;
-
-    /** One for each take that is watched. A window that never answers then costs its own take the
-        address and picture, and not every take after it. */
-    std::unique_ptr<NewestJob> reader;
+    /** What the application says it is playing. A take goes by the window's title until it says
+        something, and never again after: a browser's title is the tab in front, and falling back to
+        it between two songs would divide the take by whatever that was. */
+    std::unique_ptr<NowPlaying> nowPlaying;
+    bool following = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleRecorder)
 };

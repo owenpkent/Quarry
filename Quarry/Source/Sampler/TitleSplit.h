@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NowPlaying.h"
 #include "SampleMath.h"
 #include "TakeAudio.h"
 
@@ -24,12 +25,24 @@
 namespace quarry::sampler
 {
 
-/** The window started showing something else. */
+/** Something else started: another title on the window, or another song. */
 struct TitleMark
 {
-    double atSeconds = 0.0;   // in the recording, when the new title was first seen
-    juce::String title;       // as the window gave it
+    double atSeconds = 0.0;            // in the recording, when it was first seen
+    juce::String title;                // as the window gave it, and empty for a song
+    std::optional<PlayingTrack> song;  // as the application gave it
 };
+
+/**
+ * What a mark is told from another by.
+ *
+ * A song is its artist and its title, always both. What it is called on screen will not do: that
+ * leaves the artist out of some, and then two artists' songs can be called the same.
+ */
+inline juce::String identityOf(const TitleMark& mark, const juce::String& sourceName)
+{
+    return mark.song ? mark.song->artist + "\n" + mark.song->title : tidyWindowTitle(mark.title, sourceName);
+}
 
 /** The times a split is decided by. Starting points, to be tuned on real recordings. */
 struct SplitTiming
@@ -41,17 +54,23 @@ struct SplitTiming
 
 //==============================================================================
 /**
- * Watches one window's title and reports each change once it has settled.
+ * Watches one window's title, or the songs an application plays, and reports each change once it
+ * has settled.
  *
  * Titles are compared as the library would show them, so "(413)" becoming "(414)" is the same
- * title. A title that comes and goes inside the settling time never happened. An empty title is
- * not a change: it is what a window says while it is busy, or gone.
+ * title. Songs are compared by artist and title. What comes and goes inside the settling time never
+ * happened. An empty title is not a change: it is what a window says while it is busy, or gone.
  */
 class TitleWatch
 {
 public:
+    TitleWatch(juce::String sourceName, const TitleMark& start, SplitTiming timing = {})
+        : source(std::move(sourceName)), times(timing), current(identityOf(start, source))
+    {
+    }
+
     TitleWatch(juce::String sourceName, const juce::String& startingTitle, SplitTiming timing = {})
-        : source(std::move(sourceName)), times(timing), current(tidied(startingTitle))
+        : TitleWatch(std::move(sourceName), TitleMark { 0.0, startingTitle, {} }, timing)
     {
     }
 
@@ -59,7 +78,12 @@ public:
         settleSeconds after the moment the mark names. */
     std::optional<TitleMark> see(const juce::String& title, double atSeconds)
     {
-        const auto shown = tidied(title);
+        return see(TitleMark { atSeconds, title, {} });
+    }
+
+    std::optional<TitleMark> see(const TitleMark& now)
+    {
+        const auto shown = identityOf(now, source);
 
         if (shown.isEmpty())
             return {};
@@ -70,13 +94,13 @@ public:
             return {};
         }
 
-        if (! candidate || tidied(candidate->title) != shown)
+        if (! candidate || identityOf(*candidate, source) != shown)
         {
-            candidate = TitleMark { atSeconds, title };
+            candidate = now;
             return {};
         }
 
-        if (atSeconds - candidate->atSeconds < times.settleSeconds)
+        if (now.atSeconds - candidate->atSeconds < times.settleSeconds)
             return {};
 
         const auto accepted = *candidate;
@@ -86,8 +110,6 @@ public:
     }
 
 private:
-    juce::String tidied(const juce::String& title) const { return tidyWindowTitle(title, source); }
-
     juce::String source;
     SplitTiming times;
     juce::String current;
@@ -188,8 +210,8 @@ inline std::int64_t quietestNear(const TakeAudio& audio, std::int64_t mark, std:
 /**
  * Turns marks into the pieces to file, in order.
  *
- * `titles` holds the starting title and then each mark's, tidied, so titles.size() is
- * marks.size() + 1. There is always at least one piece, unless nothing was recorded.
+ * `titles` holds what the take started with and then each mark's, by identityOf(), so titles.size()
+ * is marks.size() + 1. There is always at least one piece, unless nothing was recorded.
  *
  *  - A piece with no sound is dropped: some players retitle their window when paused.
  *  - The same title either side of a dropped piece is one piece, with the pause left in it.
@@ -287,6 +309,61 @@ inline std::vector<SplitPiece> planPieces(const TakeAudio& audio, const std::vec
         return { { 0, total, kept.front().titleIndex } };
 
     return kept;
+}
+
+/**
+ * Whether `now` says what the take started with, and is not a change.
+ *
+ *  - The window had no title when Record was pressed. The first thing it is seen to show, or to play,
+ *    is what the sound until then goes by, however long that took.
+ *  - The application is heard of for the first time (`firstSong`) in the first two seconds. It takes a
+ *    moment to be told what is playing, and until then the take went by the window.
+ */
+inline bool namesOpening(const TitleMark& opening, bool noMarksYet, bool firstSong, const TitleMark& now,
+                         const juce::String& sourceName)
+{
+    if (! noMarksYet || identityOf(now, sourceName).isEmpty())
+        return false;
+
+    return identityOf(opening, sourceName).isEmpty() || (firstSong && now.atSeconds < 2.0);
+}
+
+/** What is known about a take that is about to start, for whyOneTake(). */
+struct SplitChances
+{
+    bool everything = false;   // the whole machine, whose titles are never read
+    bool hasWindow = false;
+    bool withPicture = false;
+    bool tagged = false;       // the window took a tag when it was picked
+};
+
+/** Why a take that was asked to be divided cannot be, for the status line, or empty if it can. */
+inline juce::String whyOneTake(const SplitChances& chances)
+{
+    if (chances.everything)
+        return "everything is always one take";
+
+    if (! chances.hasWindow)
+        return "this source has no window";
+
+    if (chances.withPicture)
+        return "the picture cannot be split yet";
+
+    if (! chances.tagged)
+        return "this window cannot be followed";
+
+    return {};
+}
+
+/** How a take that is being divided is getting on, for the status line. `watching` is false once
+    its window has gone, from when on nothing more is divided. */
+inline juce::String splitProgress(bool watching, bool goesBySong, int changes)
+{
+    if (! watching)
+        return ", window closed: the rest stays in this take";
+
+    return (goesBySong ? ", song " : ", title ") + juce::String(changes + 1)
+           + (goesBySong ? " (now playing)" : " (window title)");
 }
 
 } // namespace quarry::sampler

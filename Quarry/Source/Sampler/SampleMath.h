@@ -776,6 +776,45 @@ inline juce::String dateFolder(juce::Time when)
     return when.formatted("%Y-%m");
 }
 
+/** True when a song's title says who it is by. Either the artist's name is in it as it stands, or the
+    title starts with it ("Some Band - First Song") and the artist is the name of their channel
+    ("SomeBandVEVO", "Some Band - Topic"). A dash alone says nothing: "Intro - Live" is a title. */
+inline bool titleNamesArtist(const juce::String& title, const juce::String& artist)
+{
+    if (title.containsWholeWordIgnoreCase(artist))
+        return true;
+
+    const auto plain = [](const juce::String& text)
+    {
+        const auto lower = text.toLowerCase();
+        juce::String letters;
+
+        for (auto c = lower.getCharPointer(); ! c.isEmpty(); ++c)
+            if (c.isLetterOrDigit())
+                letters << juce::String::charToString(*c);
+
+        return letters;
+    };
+    const auto first = plain(title.upToFirstOccurrenceOf(" - ", false, false));
+    const auto channel = plain(artist);
+
+    if (! title.contains(" - ") || first.isEmpty() || ! channel.startsWith(first))
+        return false;
+
+    static const juce::StringArray endings { "", "vevo", "topic", "official", "tv", "music", "channel", "officialchannel" };
+    return endings.contains(channel.substring(first.length()));
+}
+
+/** What a song is called when there is an artist too. The artist is left out only when the title
+    already says who it is, as a video's often does. */
+inline juce::String mediaName(const juce::String& artist, const juce::String& title)
+{
+    if (artist.isEmpty() || title.isEmpty() || titleNamesArtist(title, artist))
+        return title;
+
+    return artist + " - " + title;
+}
+
 /**
  * The filename, without extension: "18+ Demo 2026-11-21 130038".
  *
@@ -790,15 +829,18 @@ inline juce::String dateFolder(juce::Time when)
  * A name Windows reserves for a device gets an underscore in front ("_NUL.demo 2026-11-21
  * 130038"), see isWindowsDeviceName.
  *
+ * `isSong` is that the title is what the application says it is playing, and not its window's.
+ *
  * The time is the local wall clock, so "used once" has one known hole: in the hour that is
  * repeated when the clocks go back, the same second comes round twice. Two takes of one title
  * exactly an hour apart in that hour, the first deleted before the second is made, share a
  * name. uniqueStem covers the case where the first is still there.
  */
 inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
-                               const juce::String& url = {})
+                               const juce::String& url = {}, bool isSong = false)
 {
-    auto name = fileSafeTitle(tidyWindowTitle(title, sourceName, url));
+    // A song's name is only a name. A window's has the application's and the site's at the end of it.
+    auto name = fileSafeTitle(isSong ? title.trim() : tidyWindowTitle(title, sourceName, url));
 
     if (name.isEmpty())
         name = appDisplayName(sourceName);

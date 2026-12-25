@@ -15,8 +15,10 @@
 #include <vector>
 
 #include "Sampler/NewestJob.h"
+#include "Sampler/NowPlaying.h"
 #include "Sampler/TakeAudio.h"
 #include "Sampler/TakeFiler.h"
+#include "Sampler/LibraryBrowse.h"
 #include "Sampler/TitleSplit.h"
 #include "UIDefines.h"
 
@@ -345,6 +347,41 @@ inline bool title_split_test()
         check(mark && mark->title == "C" && mark->atSeconds == 7.0, "and the one that stays is dated from itself");
     }
 
+    {
+        // Two artists, and a title that says neither.
+        const auto song = [](double at, const char* artist, const char* title)
+        {
+            return TitleMark { at, {}, PlayingTrack { title, artist, {} } };
+        };
+        const auto north = song(0.0, "North", "Intro - Live");
+        const auto south = song(9.0, "South", "Intro - Live");
+        check(mediaName("North", "Intro - Live") != mediaName("South", "Intro - Live"), "each is called by its artist");
+
+        TitleWatch watch("chrome.exe", north);
+        check(! watch.see(song(5.0, "North", "Intro - Live")), "the same song is not a change");
+        check(! watch.see(south), "another artist's is not accepted at once");
+        const auto mark = watch.see(song(11.0, "South", "Intro - Live"));
+        check(mark && mark->atSeconds == 9.0 && mark->song && mark->song->artist == "South",
+              "but it is a change, and keeps its own artist");
+        check(identityOf(north, "chrome.exe") != identityOf(south, "chrome.exe"), "so the two are never joined as one");
+        check(! watch.see("", 20.0), "nothing said is not a change after a song either");
+    }
+
+    {
+        // What the take started with, when that is only known after it started.
+        const auto title = [](double at, const char* text) { return TitleMark { at, text, {} }; };
+        const TitleMark song { 1.0, {}, PlayingTrack { "First Song", "North", {} } };
+        const TitleMark lateSong { 40.0, {}, PlayingTrack { "First Song", "North", {} } };
+
+        check(namesOpening(title(0.0, ""), true, false, title(0.3, "First"), "a.exe"), "a blank title that is filled in is no change");
+        check(namesOpening(title(0.0, ""), true, true, lateSong, "a.exe"), "nor is the first song under a blank one, however late");
+        check(! namesOpening(title(0.0, ""), true, false, title(0.3, ""), "a.exe"), "still blank says nothing");
+        check(namesOpening(title(0.0, "Page"), true, true, song, "a.exe"), "the first song, told at once, names the start");
+        check(! namesOpening(title(0.0, "Page"), true, true, lateSong, "a.exe"), "told late, it is a change");
+        check(! namesOpening(title(0.0, "Page"), true, false, title(0.3, "Other"), "a.exe"), "and so is another title");
+        check(! namesOpening(title(0.0, ""), false, false, title(9.0, "Other"), "a.exe"), "nothing is renamed once it has changed");
+    }
+
     //==========================================================================
     // What becomes a file.
     checkPlan(planned(makeTake({ { 20, 0.5f } }), {}, "a"), "a 0-20", "no change is one piece");
@@ -454,6 +491,53 @@ inline bool title_split_test()
     }
 
     //==========================================================================
+    // What an application says it is playing.
+    {
+        check(isPlayerOf("Chrome", "chrome.exe") && isPlayerOf("MSEdge", "msedge.exe") && isPlayerOf("Spotify.exe", "Spotify.exe"),
+              "a session is matched to its application");
+        check(isPlayerOf("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify.exe") && isPlayerOf("Chrome.UserData.Profile1", "chrome.exe"),
+              "by a whole word of a longer name");
+        check(! isPlayerOf("Chromium", "chrome.exe") && ! isPlayerOf("Chrome", "msedge.exe") && ! isPlayerOf("308046B0AF4A39CB", "firefox.exe"),
+              "and a near miss is no match");
+        check(! isPlayerOf("Some.Thing_1!App", "app.exe") && ! isPlayerOf("Chrome", "") && ! isPlayerOf("", "chrome.exe"),
+              "nor is a word that many have, or none");
+
+        check(mediaName("Some Band", "First Song") == "Some Band - First Song", "a song is called by artist and title");
+        check(mediaName("SomeBandVEVO", "Some Band - First Song") == "Some Band - First Song", "once, when the title has both");
+        check(mediaName("Some Band - Topic", "Some Band - First Song") == "Some Band - First Song", "and from a channel of theirs");
+        check(mediaName("First Song", "Some Band: first song") == "Some Band: first song", "however it is written");
+        check(mediaName("North", "Intro - Live") == "North - Intro - Live", "a dash in the title is not an artist");
+        check(mediaName("Introverts", "Intro - Live") == "Introverts - Intro - Live" && mediaName("Art", "Artful - Live") == "Art - Artful - Live",
+              "and part of a word is not a name");
+        check(mediaName("", "First Song") == "First Song" && mediaName("Some Band", "") == "", "or by what there is");
+    }
+
+    //==========================================================================
+    // When a take is not divided although it was asked for.
+    {
+        const SplitChances good { false, true, false, true };
+        check(whyOneTake(good).isEmpty(), "a tagged window is divided");
+
+        auto without = good;
+        without.everything = true;
+        check(whyOneTake(without).contains("everything"), "everything is not");
+        without = good;
+        without.hasWindow = without.tagged = false;
+        check(whyOneTake(without).contains("no window"), "nor is a source with no window");
+        without = good;
+        without.withPicture = true;
+        check(whyOneTake(without).contains("picture"), "nor one with a picture");
+        without = good;
+        without.tagged = false;
+        check(whyOneTake(without).contains("followed"), "nor a window that took no tag");
+
+        check(splitProgress(true, true, 1) == ", song 2 (now playing)", "the status line counts songs");
+        check(splitProgress(true, false, 0) == ", title 1 (window title)", "or titles");
+        check(splitProgress(false, true, 1).contains("closed") && ! splitProgress(false, true, 1).contains("now playing"),
+              "and says so when the window has gone");
+    }
+
+    //==========================================================================
     // Filing.
     const auto root = juce::File::createTempFile("quarry-title-split");
     root.deleteFile();
@@ -510,6 +594,59 @@ inline bool title_split_test()
         check(split.getProperty("recording", {}).toString() == "abc" && (int) split.getProperty("index", {}) == 2
                   && (double) split.getProperty("startSec", {}) == 10.5, "the sidecar says which part of what it is");
         check(! describe("x").toJson().contains("\"split\""), "a take that was not divided has no split block");
+
+        auto song = describe("");
+        song.media.known = true;
+        song.media.title = "First Song";
+        song.media.artist = "Some Band";
+        const auto named = fileTake(audio, 0, from, rate, song, {}, root);
+        check(named.ok && named.audioFile.getFileName().startsWith("Some Band - First Song 2026-12-23"), "a song that is known names the file");
+        const auto media = juce::JSON::parse(named.sidecarFile).getProperty("media", {});
+        check(media.getProperty("title", {}).toString() == "First Song" && media.getProperty("artist", {}).toString() == "Some Band", "and is in the sidecar");
+        named.audioFile.deleteFile();
+        named.sidecarFile.deleteFile();
+
+        // The same title by two artists, filed, read back, shown and searched for.
+        {
+            const auto shelf = root.getChildFile("two artists");
+
+            for (const auto* artist : { "North", "South" })
+            {
+                song.media.title = "Intro - Live";
+                song.media.artist = artist;
+                const auto one = fileTake(audio, 0, from, rate, song, {}, shelf);
+                check(one.ok && one.audioFile.getFileName().startsWith(juce::String(artist) + " - Intro - Live 2026-12-23"), "the file says whose it is");
+            }
+
+            const auto all = SampleLibrary::scan(shelf);
+            check(all.size() == 2, "both are in the library");
+
+            for (const auto* artist : { "North", "South" })
+            {
+                const auto found = SampleLibrary::filter(all, artist);
+                check(found.size() == 1 && browse::takeTitle(found.front()) == juce::String(artist) + " - Intro - Live", "the row says it, and search finds that one");
+            }
+
+            // A song that is called what the application is, and one that ends like a site's page.
+            for (const auto* title : { "Chrome", "Goodbye - Google Chrome" })
+            {
+                song.media.title = title;
+                song.media.artist = "East";
+                song.source.processName = "chrome.exe";
+                const auto one = fileTake(audio, 0, from, rate, song, {}, shelf);
+                const auto found = SampleLibrary::filter(SampleLibrary::scan(shelf), title);
+                check(one.audioFile.getFileName().startsWith("East - " + juce::String(title) + " 2026-12-23"), "a song keeps its whole name in the file's");
+                check(! found.empty() && std::any_of(found.begin(), found.end(), [&](const LibraryEntry& entry) { return browse::takeTitle(entry) == "East - " + juce::String(title); }),
+                      "and in the row");
+            }
+
+            // Found by what the application called the artist, when that is not in the name.
+            song.media.title = "Some Band - First Song";
+            song.media.artist = "SomeBandVEVO";
+            check(fileTake(audio, 0, from, rate, song, {}, shelf).ok, "a channel's song is filed");
+            const auto channel = SampleLibrary::filter(SampleLibrary::scan(shelf), "somebandvevo");
+            check(channel.size() == 1 && browse::takeTitle(channel.front()) == "Some Band - First Song", "and found by the channel");
+        }
         check(filed.audioFile.withFileExtension("png").existsAsFile()
                   && sidecar.getProperty("source", {}).getProperty("screenshot", {}).toString() == filed.audioFile.withFileExtension("png").getFileName(),
               "its picture is beside it");
@@ -765,6 +902,16 @@ inline bool title_split_test()
         check(filedStatus(partial) == partial.message + "  ->  a.wav", "a partial save says so when Stop was pressed");
         check(filedStatus(partial, {}, "The time limit was reached.") == partial.message + ". The time limit was reached  ->  a.wav",
               "and when the recording ended by itself, before why");
+
+        check(filedStatus(std::vector<FiledTake> { whole }, "The time limit was reached.") == filedStatus(whole, {}, "The time limit was reached."),
+              "a divided take of one piece reads like any other");
+        check(filedStatus(std::vector<FiledTake> { whole, whole, whole }, "The time limit was reached.") == "The time limit was reached. Kept 3 takes",
+              "one of several is counted");
+        const auto some = filedStatus(std::vector<FiledTake> { whole, partial }, "The time limit was reached.");
+        check(some == partial.message + ". 1 of 2 takes kept. The time limit was reached",
+              "and a piece that was not saved is said first, whatever ended it");
+        check(filedDetails(std::vector<FiledTake> { whole, partial }) == filedDetails(partial), "with its own details");
+
         check(filedDetails(partial).contains("full") && filedDetails(partial).contains(partial.audioFile.getFullPathName()), "with where it is");
 
         // Laid out as the page draws it: two lines, in the narrow window and in the rail. A long title
@@ -790,19 +937,33 @@ inline bool title_split_test()
 
             return everywhere;
         };
-        const juce::String why = "Stopped: time limit reached";
         auto longest = partial;
         longest.audioFile = root.getChildFile("A live performance at the Royal Festival Hall in London 2026-12-23 100000.wav");
-        check(fits(filedStatus(longest, {}, why), partial.message + ". " + why), "what was saved and why it stopped can both be read");
 
         FiledTake lost;
         lost.message = "Sound not saved";
         lost.looseVideo = root.getChildFile("Recovered picture 2026-12-23 100000.mp4");
-        check(fits(filedStatus(lost), lost.looseVideo.getFileName()), "so can the name of a picture that was kept");
-        check(fits(filedStatus(lost, {}, why), lost.looseVideo.getFileName() + ". " + why), "and why it stopped after it");
 
-        longest.looseVideo = lost.looseVideo;
-        check(fits(filedStatus(longest, {}, why), lost.looseVideo.getFileName()), "even when some of the sound was saved too");
+        auto both = longest;
+        both.looseVideo = lost.looseVideo;
+
+        FiledTake refused;
+        refused.message = "Sound not saved";
+        refused.details = "Could not create " + root.getFullPathName();
+        const std::vector<FiledTake> divided { whole, refused, longest };
+
+        // Every reason a recording ends by itself.
+        for (const juce::String why : { "Stopped: time limit reached", "The audio stream stopped: the application may have closed." })
+        {
+            const auto reason = why.trimCharactersAtEnd(".");
+            check(fits(filedStatus(longest, {}, why), partial.message + ". " + reason), "what was saved and why it stopped can both be read");
+            check(fits(filedStatus(lost, {}, why), lost.looseVideo.getFileName() + ". " + reason), "so can the name of a picture that was kept");
+            check(fits(filedStatus(both, {}, why), lost.looseVideo.getFileName()), "even when some of the sound was saved too");
+            check(fits(filedStatus(divided, why), "Sound not saved. 1 of 3 takes kept. " + reason), "and a divided take's failure, count and reason");
+            check(fits(filedStatus(std::vector<FiledTake> { whole, longest }, why), longest.message + ". 1 of 2 takes kept. " + reason), "whichever failure it is");
+        }
+
+        check(filedDetails(divided).contains(refused.details) && filedDetails(divided).contains(longest.audioFile.getFullPathName()), "and the paths are in the details");
     }
 
     // A quiet track between loud ones, one long enough for a file of its own and one that is not, and

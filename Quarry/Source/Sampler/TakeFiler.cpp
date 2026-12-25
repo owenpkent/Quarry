@@ -187,15 +187,16 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
         return result;
     }
 
-    const auto titleForName = metadata.media.known && metadata.media.title.isNotEmpty()
-                                ? metadata.media.title
+    const auto isSong = metadata.media.known && metadata.media.title.isNotEmpty();
+    const auto titleForName = isSong
+                                ? mediaName(metadata.media.artist, metadata.media.title)
                                 : metadata.source.windowTitle;
 
     // The name is this take's from here on, and its other files go by it. A name that cannot be had
     // for another reason than being taken ends the search too.
     auto claimed = false;
     const auto stem = uniqueStem(sampleStem(metadata.capturedAt, metadata.source.processName, titleForName,
-                                            metadata.source.url),
+                                            metadata.source.url, isSong),
                                  [&](const juce::String& candidate)
                                  {
                                      const auto file = folder.getChildFile(candidate + ".wav");
@@ -216,8 +217,8 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     tags.set(juce::WavAudioFormat::riffInfoSoftware, "Quarry");
     tags.set(juce::WavAudioFormat::riffInfoSource, metadata.source.processName);
 
-    if (metadata.source.windowTitle.isNotEmpty())
-        tags.set(juce::WavAudioFormat::riffInfoTitle, metadata.source.windowTitle);
+    if (titleForName.isNotEmpty())
+        tags.set(juce::WavAudioFormat::riffInfoTitle, titleForName);
 
     if (metadata.media.known && metadata.media.artist.isNotEmpty())
         tags.set(juce::WavAudioFormat::riffInfoArtist, metadata.media.artist);
@@ -403,6 +404,49 @@ juce::String filedDetails(const FiledTake& take)
 
     if (take.looseVideo != juce::File())
         lines.add("Picture: " + take.looseVideo.getFullPathName());
+
+    lines.removeEmptyStrings();
+    return lines.joinIntoString("\n");
+}
+
+juce::String filedStatus(const std::vector<FiledTake>& pieces, const juce::String& stoppedBecause)
+{
+    if (pieces.size() == 1)
+        return filedStatus(pieces.front(), {}, stoppedBecause);
+
+    juce::String problem;
+    int kept = 0;
+
+    for (const auto& piece : pieces)
+    {
+        if (piece.ok)
+            ++kept;
+        else if (problem.isEmpty())
+            problem = piece.message;
+    }
+
+    // No file is named: there are several, and the one that failed is in the details.
+    juce::StringArray said;
+
+    if (problem.isEmpty())
+        said = { stoppedBecause, "Kept " + juce::String(kept) + " takes" };
+    else
+        said = { problem, juce::String(kept) + " of " + juce::String((int) pieces.size()) + " takes kept", stoppedBecause };
+
+    said.removeEmptyStrings();
+
+    for (auto& part : said)
+        part = part.trimCharactersAtEnd(".");
+
+    return said.joinIntoString(". ");
+}
+
+juce::String filedDetails(const std::vector<FiledTake>& pieces)
+{
+    juce::StringArray lines;
+
+    for (const auto& piece : pieces)
+        lines.add(filedDetails(piece));
 
     lines.removeEmptyStrings();
     return lines.joinIntoString("\n");

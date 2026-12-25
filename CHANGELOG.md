@@ -7,8 +7,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- One recording can become a take for each thing that played. With the new Split when title
+  changes switch on the Sample page, a recording of one window is divided after Stop wherever the
+  song changed, and each take gets its own sound and name. It goes by what the application tells
+  Windows it is playing, so changing browser tabs does not divide it, and names takes by artist and
+  song, both of which search finds. An application that says nothing is divided by its window's
+  title. A divided take has no page address or screenshot, because nothing shows which tab they
+  would be of. If the window has closed before Record is pressed, the page asks for another pick.
+  Off by default. A recording with the picture on stays one take for now, and the status line says
+  so.
+
 ### Changed
 
+- The Sample page's picture option is an on/off switch, so it reads as a setting that is on or off.
 - Saving a long capture needs far less memory. It used to take about five times the size of the
   recording, near 14 GB for two hours, and now takes little more than the recording itself.
 - Sample takes can be tagged. Keeper, Loop, Vocal, Drums and Idea are ticked with pills under
