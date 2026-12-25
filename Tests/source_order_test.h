@@ -892,6 +892,119 @@ inline bool source_order_test()
               "two windowless sessions of one pid merge");
     }
 
+    // What Quarry picks while the person has not.
+    {
+        using SourceOrder::autoPick;
+        using SourceOrder::SourcePick;
+        using SourceOrder::SoundRow;
+
+        const auto sound = [](Key k, float peak, int stacking, bool session = true) {
+            SoundRow r;
+            r.key = k;
+            r.hasAudioSession = session;
+            r.peak = peak;
+            r.stacking = stacking;
+            return r;
+        };
+        const auto on = [](const Key& k) { return SourcePick::onRow(k); };
+
+        // Chrome (owner 100) plays in one of three windows. A notepad window (200) and a player (300) are open.
+        const auto a = SourceOrder::key(100, 0xA, 101, 6), b = SourceOrder::key(100, 0xB, 101, 7), c = SourceOrder::key(100, 0xC, 101, 8);
+        const auto notepad = SourceOrder::key(200, 0xD, 200, 9), player = SourceOrder::key(300, 0xE, 300, 10);
+        const auto quietNotepad = sound(notepad, 0.0f, 0, false);
+
+        const std::vector<SoundRow> chromePlays { quietNotepad, sound(a, 0.4f, 5), sound(b, 0.4f, 2), sound(c, 0.4f, 9) };
+        check(autoPick({}, true, chromePlays) == on(b), "nothing picked: the playing application, its frontmost window");
+        check(autoPick({}, true, { quietNotepad, sound(a, 0.0f, 5) }) == SourcePick {}, "nothing playing: nothing is picked");
+
+        auto both = chromePlays;
+        both.push_back(sound(player, 0.9f, 1));
+        check(autoPick({}, true, both) == on(player), "the loudest application is chosen");
+        check(autoPick(on(b), true, both) == on(b), "and does not take over from a pick");
+        check(autoPick(on(b), true, { sound(a, 0.0f, 0), sound(b, 0.0f, 2), sound(player, 0.9f, 1) }) == on(b), "also not from a silent one");
+
+        // The window closed, and the view clears the pick.
+        check(autoPick({}, true, { sound(a, 0.0f, 5), sound(player, 0.5f, 1) }) == on(player), "after its window closed, what is playing is picked again");
+        check(autoPick({}, false, both) == SourcePick {}, "but nothing is after a pick by hand");
+        check(autoPick(on(notepad), false, both) == on(notepad) && autoPick(SourcePick::everythingPick(), false, both) == SourcePick::everythingPick(),
+              "and that pick is never changed");
+
+        auto closing = chromePlays;
+        closing[2].gone = true;
+        check(autoPick({}, true, closing) == on(a), "a closed window is not chosen, the next frontmost is");
+
+        // Process 0 is Windows' own sounds, which cannot be recorded.
+        const auto system = SourceOrder::windowlessKey(0);
+        check(autoPick({}, true, { sound(system, 0.9f, 99) }) == SourcePick {}, "Windows' own sounds are not picked");
+        check(autoPick({}, true, { sound(system, 0.9f, 99), sound(player, 0.7f, 1) }) == on(player), "nor before a quieter player");
+
+        // Paused for so long that the process of its sound is gone, and played again from another one
+        // with another window of the browser in front.
+        const auto quiet = SourceOrder::key(100, 0xB, 100, 7), again = SourceOrder::key(100, 0xB, 102, 7);
+        check(autoPick(on(b), true, { sound(quiet, 0.0f, 0, false), sound(player, 0.9f, 1) }) == on(quiet), "a paused window stays when the process of its sound goes");
+        check(autoPick(on(quiet), true, { sound(SourceOrder::key(100, 0xA, 102, 6), 0.4f, 0), sound(again, 0.4f, 2) }) == on(again),
+              "and is recorded from the new one");
+        check(autoPick(on(b), true, { sound(SourceOrder::key(100, 0xB, 101, 77), 0.4f, 0) }) == on(b), "another window that has its handle is not it");
+
+        // Both windows are hidden for a refresh or longer, so the sound is listed without a window,
+        // under the browser's own process or its child's. The other one comes back first, then both.
+        for (const juce::uint32 process : { 100u, 101u, 102u })
+        {
+            const auto windowA = SourceOrder::key(100, 0xA, process, 6), windowB = SourceOrder::key(100, 0xB, process, 7);
+            auto pick = autoPick({}, true, { sound(windowA, 0.4f, 0), sound(windowB, 0.4f, 1) });
+            auto kept = pick == on(windowA);
+
+            for (const auto& rows : std::vector<std::vector<SoundRow>> { { sound(SourceOrder::windowlessKey(process), 0.4f, 99) },
+                                                                         {},
+                                                                         { sound(player, 0.9f, 0) },
+                                                                         { sound(windowB, 0.4f, 0) },
+                                                                         { sound(windowB, 0.4f, 0), sound(windowA, 0.4f, 1) } })
+            {
+                pick = autoPick(pick, true, rows);
+                kept = kept && pick == on(windowA);
+            }
+
+            check(kept, "another window of a browser never stands in for the one that was picked");
+        }
+
+        // A player without a window is not picked. Its window can appear, as one of the player's own
+        // process or of the one that started it, while something louder plays and stops again.
+        for (const juce::uint32 process : { 300u, 301u })
+        {
+            const auto tray = sound(SourceOrder::windowlessKey(process), 0.3f, 99), chat = sound(SourceOrder::key(400, 0x4, 400, 11), 0.9f, 0);
+            const auto shown = SourceOrder::key(300, 0xE, process, 10);
+            check(autoPick({}, true, { tray }) == SourcePick {}, "a player without a window is not picked");
+
+            const auto pick = autoPick({}, true, { tray, sound(shown, 0.3f, 1) });
+            check(pick == on(shown), "it is when its window is there");
+            check(autoPick(autoPick(pick, true, { tray, chat }), true, { sound(shown, 0.3f, 1), chat }) == on(shown),
+                  "and stays when that is hidden and shown again beside something louder");
+        }
+
+        // Two processes of one owner in one window. The one that sounds is recorded, wherever it is listed.
+        const auto helper = SourceOrder::key(500, 0x1, 501, 3), sibling = SourceOrder::key(500, 0x1, 502, 3);
+        const std::vector<SoundRow> onlySibling { sound(helper, 0.0f, 0), sound(sibling, 0.9f, 0) };
+        check(autoPick({}, true, onlySibling) == on(sibling), "of two processes in one window the one that sounds is picked");
+        check(autoPick(on(helper), true, onlySibling) == on(sibling), "also when the silent one was the pick");
+        check(autoPick(on(sibling), true, { sound(helper, 0.5f, 0), sound(sibling, 0.0f, 0) }) == on(helper), "and back");
+        check(autoPick(on(helper), true, { sound(helper, 0.2f, 0), sound(sibling, 0.9f, 0) }) == on(helper), "but not while its own still sounds");
+        check(autoPick(on(sibling), true, { sound(helper, 0.0f, 0), sound(sibling, 0.0f, 0) }) == on(sibling), "and not in a gap");
+
+        // What the status line says of it.
+        {
+            const juce::String prompt("Pick an application, then record."), failed("Sound not saved");
+            const auto a = SourceOrder::autoPickNotice("Video A", true, {}), c = SourceOrder::autoPickNotice("Video C", true, {});
+            check(a == "Ready to record Video A, because it is playing. Pick another to change it.", "it says why");
+            check(SourceOrder::autoPickNotice("Video A", false, " Sound only: x.") == "Ready to record Video A. Pick another to change it. Sound only: x.",
+                  "and not that a paused one plays");
+            check(SourceOrder::autoPickLine(prompt, prompt, {}, a, false) == a && SourceOrder::autoPickLine({}, prompt, {}, a, false) == a, "in place of the prompt");
+            check(SourceOrder::autoPickLine(a, prompt, a, c, false) == c, "another title is a new line");
+            check(SourceOrder::autoPickLine(a, prompt, a, SourceOrder::autoPickNotice({}, false, {}), true) == prompt, "a window that closed is not ready to record");
+            check(SourceOrder::autoPickLine(failed, prompt, a, c, false) == failed && SourceOrder::autoPickLine(failed, prompt, a, {}, true) == failed,
+                  "and what became of a take stays");
+        }
+    }
+
     // A launcher (100) and its game (150) both report window A of owner 100: the title alone
     // cannot tell the two rows apart, so both must name their process. A second window of the
     // same owner, and a windowless session, need not.

@@ -359,28 +359,21 @@ int splitItself(const juce::File& root)
     // and goes with the pick. Two at once do not disturb each other.
     const auto once = list->see(handle).mark != 0 && list->see(handle).mark == picked.tag->window().tagValue;
     list.reset();
+    const auto pickedName = picked.tag->window().tag;
     const auto outlives = once && isStillOpen(picked.tag->window());
     picked = {};
-    const auto properties = [](HWND w)
-    {
-        int count = 0;
-        EnumPropsExW(w, [](HWND, LPWSTR name, HANDLE, ULONG_PTR to) -> BOOL
-        {
-            // The name can be a number and not text at all.
-            if (((ULONG_PTR) name >> 16) != 0 && juce::String(name).startsWith("Quarry."))
-                ++*(int*) to;
-            return TRUE;
-        }, (LPARAM) &count);
-        return count;
-    };
-    auto tidy = outlives && properties(window) == 1;
+    // Asked for by name: a Quarry that is open lists this window too, and has a tag of its own on it.
+    const auto isOn = [window](const std::wstring& name) { return GetPropW(window, name.c_str()) != nullptr; };
+    auto tidy = outlives && ! isOn(pickedName) && isOn(pinned.tag);
+    auto secondName = std::wstring();
     {
         const WindowTag second(handle);
-        tidy = tidy && properties(window) == 2 && isStillOpen(second.window()) && isStillOpen(pinned);
+        secondName = second.window().tag;
+        tidy = tidy && isOn(secondName) && isStillOpen(second.window()) && isStillOpen(pinned);
     }
-    tidy = tidy && properties(window) == 1 && isStillOpen(pinned);
+    tidy = tidy && ! isOn(secondName) && isStillOpen(pinned);
     tag.reset();
-    tidy = tidy && properties(window) == 0 && nothingFrom(pinned);
+    tidy = tidy && ! isOn(pinned.tag) && nothingFrom(pinned);
 
     // Names are a thing Windows has sixteen thousand of, for everybody. None may be left behind.
     for (int i = 0; i < 40000 && tidy; ++i)

@@ -407,6 +407,20 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   second reads as a run of jumps; it rises at once and falls on a 320 ms time constant, in
   real elapsed time so a late frame does not make it lurch. Two lanes, because one bar cannot
   tell a centred signal from one that has quietly lost a channel.
+- **What is picked when you have not picked anything.** Quarry picks what is playing, once: the
+  loudest process that makes a sound at that moment, and of its windows the one in front, because a
+  browser playing in one of several windows does not say which. The status line says so ("Ready to
+  record ... because it is playing"). The pick then stays, whatever else plays, until that window
+  closes. A window that is hidden is still the pick, and Record waits for it. A paused video played
+  again is recorded from the same window, also when the browser plays it from another process and has
+  another window in front by then. When the window closes, Quarry picks what is playing again.
+  Only a window is picked. A player that has none, as in the system tray, is picked by a click in the
+  list, and Windows' own sounds cannot be recorded on their own at all. Picking anything yourself, a
+  window or everything, ends this until Quarry's window (or the plugin's) is opened again, and not
+  when you come back from Transcribe: when a window you picked closes, the page asks for another and
+  nothing takes its place. A take in progress never changes source, and what the status line says of
+  the last take is not replaced. The rule is `SourceOrder::autoPick`, tested in
+  `Tests/source_order_test.h`.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.
   Shown, the window is wider than Transcribe's (about 1300, or the old width on a display

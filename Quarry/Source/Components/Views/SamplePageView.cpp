@@ -99,6 +99,8 @@ constexpr int meterColumnWidth = 44;
 /** Two lines of it, because the one about an unsupported Windows is a sentence. */
 constexpr int statusHeight = 34;
 
+const String firstNotice = "Pick an application, then record.";
+
 /** What the status line says when the picked window is no longer in the list. */
 const String closedNotice = "The window you picked closed. Pick another.";
 const String menuChangedNotice = "That item closed or changed while the menu was open. Pick again.";
@@ -342,7 +344,7 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     if (! WasapiProcessLoopback::isSupported())
         mStatusText = "This version of Windows cannot record a single application.";
     else
-        mStatusText = "Pick an application, then record.";
+        mStatusText = firstNotice;
 
     _refreshSources();
     _rescanLibrary();
@@ -1159,9 +1161,13 @@ void SamplePageView::_refreshSources()
     const auto desktop = quarry::sampler::desktopWindows(picked);
 
     std::map<uint64, std::pair<uint32, String>> ownerOf;
+    std::map<uint64, int> stackingOf;
 
     for (const auto& window : desktop)
+    {
         ownerOf[window.handle] = { window.processId, window.processName };
+        stackingOf.emplace(window.handle, (int) stackingOf.size());
+    }
 
     // What the merge needs besides SourceOrder::SessionReport, kept beside it.
     struct Reported
@@ -1338,7 +1344,7 @@ void SamplePageView::_refreshSources()
         loudness.reserve(found.size());
 
         for (const auto& row : found)
-            loudness.emplace_back(row.ownerPid, row.peak > 0.0001f);
+            loudness.emplace_back(row.ownerPid, row.peak > SourceOrder::soundingAbove);
 
         SourceOrder::hearApplications(mApplicationHearing, loudness, now);
     }
@@ -1382,6 +1388,10 @@ void SamplePageView::_refreshSources()
         ordered[i].oneOfSeveral = siblings > 1;
     }
 
+    for (auto& row : ordered)
+        if (const auto at = stackingOf.find(row.windowHandle); row.windowHandle != 0 && at != stackingOf.end())
+            row.stacking = at->second;
+
     std::vector<SourceOrder::Key> orderedKeys;
     orderedKeys.reserve(ordered.size());
 
@@ -1402,7 +1412,42 @@ void SamplePageView::_refreshSources()
 
     mSources = std::move(ordered);
     _dropPickIfWindowGone();
+    _autoPick(now);
     _applySourceFilter(hold);
+}
+
+void SamplePageView::_autoPick(uint32 inNowMs)
+{
+    // The source of a take never changes while it is being recorded.
+    if (! mAutoPicking || (mRecorder != nullptr && mRecorder->isRecording()))
+        return;
+
+    std::vector<SourceOrder::SoundRow> rows;
+    rows.reserve(mSources.size());
+
+    for (const auto& source : mSources)
+    {
+        SourceOrder::SoundRow row;
+        row.key = _keyOf(source);
+        row.hasAudioSession = source.hasAudioSession;
+        row.peak = source.peak;
+        row.stacking = source.stacking;
+        row.gone = source.gone;
+        rows.push_back(row);
+    }
+
+    // A window that closed since it was listed is refused. The next refresh looks again.
+    if (const auto next = SourceOrder::autoPick(mPick, mAutoPicking, rows); next != mPick)
+        _pick(next, PickedBy::quarry);
+
+    // Said, so that a pick nobody made is not a surprise. Worked out at every refresh, because the
+    // window can close, get another title or go quiet with the pick as it was.
+    const auto* source = _selectedSource();
+    const auto audible = source != nullptr && SourceOrder::audible(mApplicationHearing[source->ownerPid], inNowMs, audibleHoldMs);
+    const auto notice = SourceOrder::autoPickNotice(source != nullptr ? _titleOf(*source) : String(), audible, _soundOnlyNote());
+
+    mStatusText = SourceOrder::autoPickLine(mStatusText, firstNotice, mAutoPickNotice, notice, ! mPick.isRow());
+    mAutoPickNotice = notice;
 }
 
 void SamplePageView::_applySourceFilter(bool hold)
@@ -1787,7 +1832,7 @@ SourceOrder::SourcePick SamplePageView::_pickOf(const SourceRow& inRow)
     return SourceOrder::SourcePick::onRow(_keyOf(inRow));
 }
 
-bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick)
+bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick, PickedBy inBy)
 {
     // The window the row or the item was made from, by the mark it got then. Never one that has its
     // handle now.
@@ -1801,6 +1846,10 @@ bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick)
     mPick = inPick;
     mChosen = std::move(*chosen);
 
+    if (inBy == PickedBy::hand)
+        mAutoPicking = false;
+
+    _clearNotice(mAutoPickNotice);
     _clearNotice(closedNotice);
     _clearNotice(menuChangedNotice);
     _clearLostNotice();
@@ -1870,8 +1919,9 @@ void SamplePageView::_dropPickIfWindowGone()
     _unpick();
 
     // Said once (the pick is gone, so it cannot be said again), and never over a take's own
-    // status: a running take is not affected and its message is the one that matters.
-    if (! (mRecorder != nullptr && mRecorder->isRecording()))
+    // status: a running take is not affected and its message is the one that matters. Not said
+    // for a pick Quarry made itself, which is made again from what is playing.
+    if (! mAutoPicking && ! (mRecorder != nullptr && mRecorder->isRecording()))
         mStatusText = closedNotice;
 }
 
