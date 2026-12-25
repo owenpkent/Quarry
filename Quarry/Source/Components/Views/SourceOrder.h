@@ -531,6 +531,9 @@ inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowEx
     return ! windowExists || currentOwner != pick.key.ownerPid;
 }
 
+/** A level above this is a sound, and anything else is silence. */
+constexpr float soundingAbove = 0.0001f;
+
 /** A row as followSound sees it. */
 struct SoundRow
 {
@@ -549,7 +552,39 @@ struct SoundRow
     int stacking = 0;
 
     bool gone = false;
+
+    /** It makes a sound now, and Record can be given its process. Windows' own sounds are listed
+        under process 0, which cannot be recorded. */
+    bool canBeChosen() const { return ! gone && hasAudioSession && key.processId != 0 && peak > soundingAbove; }
 };
+
+/** Of the rows that make a sound now and are `wanted`: the process that is loudest, the earlier one on
+    a tie, and of its windows the frontmost. A window comes before no window. Null when there is none. */
+inline const SoundRow* loudestRow(const std::vector<SoundRow>& rows, const std::function<bool(const SoundRow&)>& wanted)
+{
+    const SoundRow* loudest = nullptr;
+
+    for (const auto& row : rows)
+        if (row.canBeChosen() && wanted(row) && (loudest == nullptr || row.peak > loudest->peak))
+            loudest = &row;
+
+    const auto* chosen = loudest;
+
+    for (const auto& row : rows)
+    {
+        if (loudest == nullptr || ! row.canBeChosen() || ! wanted(row) || row.key.processId != loudest->key.processId
+            || row.key.ownerPid != loudest->key.ownerPid)
+            continue;
+
+        const auto hasWindow = row.key.windowHandle != 0;
+        const auto chosenHasWindow = chosen->key.windowHandle != 0;
+
+        if (hasWindow != chosenHasWindow ? hasWindow : row.stacking < chosen->stacking)
+            chosen = &row;
+    }
+
+    return chosen;
+}
 
 /**
  * The pick after one more refresh, while Quarry is choosing for the person.
@@ -559,94 +594,94 @@ struct SoundRow
  * does not find something else in its place. The caller does not ask during a take: the source of a
  * take does not change.
  *
- * The choice is the application that is playing: of the applications heard within the hold, the
- * loudest this refresh, the earlier row on a tie. Its row is the one with an audio session whose
- * window is frontmost, because an application playing in one of several windows (a browser) does
- * not say which, and the window last used is the likeliest. A row with no window is taken only
- * when the application shows none.
+ * Two questions, kept apart:
  *
- * An automatic pick stays while its application is still heard, so a gap in the music, or a
- * second application making a sound for a moment, does not move it. Once it has been quiet for
- * the hold it moves to whatever is playing then, and when nothing is playing it stays where it
- * is, so pausing a video and playing it again records the same window. That is also so when the
- * process that made the sound goes away meanwhile, as a browser's does: the pick is then the same
- * window with the process it is listed with now.
+ *  - Whether to stay. A pick stays for as long as its application was heard within the hold, so a gap
+ *    in the music, or a second application making a sound for a moment, does not move it. After that
+ *    it still stays until something else makes a sound, so a paused video played again is recorded
+ *    from the same window. What stays is the window. The process recorded from it is whichever makes
+ *    its sound: a browser's goes away in a long pause and another one comes, and of two that share
+ *    a window one can be silent.
+ *  - What to go to. Only what makes a sound at this refresh, and not what was heard a moment ago: a
+ *    notification that is over is nothing to record. See loudestRow. An application that plays in
+ *    one of several windows (a browser) does not say which, and the frontmost is the likeliest. That
+ *    is a guess for a first pick, and never a reason to leave a window that is still open.
  */
 inline SourcePick followSound(const SourcePick& current, bool following, const std::vector<SoundRow>& rows)
 {
     if (! following)
         return current;
 
-    // Its row, or failing that the same window recorded from another process.
-    const SoundRow* own = nullptr;
-
     if (current.isRow())
+    {
+        const auto isOwn = [&](const SoundRow& row)
+        {
+            return ! row.gone && (current.isWindow() ? row.key.sameWindow(current.key) : row.key == current.key);
+        };
+
+        const SoundRow* own = nullptr;
+        auto held = false;
+
         for (const auto& row : rows)
-            if (! row.gone && (row.key == current.key || (own == nullptr && current.isWindow() && row.key.sameWindow(current.key))))
+        {
+            held = held || (! row.gone && row.audible && row.key.ownerPid == current.key.ownerPid);
+
+            if (isOwn(row) && (own == nullptr || row.key == current.key))
                 own = &row;
-
-    if (own != nullptr && own->key == current.key && own->audible)
-        return current;
-
-    // The application that is playing, by its loudest row.
-    std::map<juce::uint32, float> loudness;
-    std::vector<juce::uint32> heardInOrder;
-
-    for (const auto& row : rows)
-    {
-        if (row.gone || ! row.audible || ! row.hasAudioSession)
-            continue;
-
-        const auto owner = row.key.ownerPid;
-
-        if (loudness.count(owner) == 0)
-        {
-            loudness[owner] = row.peak;
-            heardInOrder.push_back(owner);
-        }
-        else
-        {
-            loudness[owner] = juce::jmax(loudness[owner], row.peak);
-        }
-    }
-
-    if (heardInOrder.empty())
-    {
-        if (own != nullptr)
-            return SourcePick::onRow(own->key);
-
-        // A window that is only hidden is still the pick. An application without one is gone.
-        return current.isWindow() ? current : SourcePick {};
-    }
-
-    auto chosenOwner = heardInOrder.front();
-
-    for (const auto owner : heardInOrder)
-        if (loudness[owner] > loudness[chosenOwner])
-            chosenOwner = owner;
-
-    // Its row: a window before a windowless session, then the frontmost window.
-    const SoundRow* chosen = nullptr;
-
-    for (const auto& row : rows)
-    {
-        if (row.gone || ! row.hasAudioSession || row.key.ownerPid != chosenOwner)
-            continue;
-
-        if (chosen == nullptr)
-        {
-            chosen = &row;
-            continue;
         }
 
-        const auto hasWindow = row.key.windowHandle != 0;
-        const auto chosenHasWindow = chosen->key.windowHandle != 0;
+        if (own != nullptr && own->key == current.key && own->canBeChosen())
+            return current;
 
-        if (hasWindow != chosenHasWindow ? hasWindow : row.stacking < chosen->stacking)
-            chosen = &row;
+        if (const auto* sounding = loudestRow(rows, isOwn))
+            return SourcePick::onRow(sounding->key);
+
+        // Not listed, and its application plays on. Without a window it is still that application, and
+        // it is again when its window is back. Another window of it is not the one that is hidden.
+        if (own == nullptr)
+            if (const auto* sounding = loudestRow(rows, [&](const SoundRow& row)
+                {
+                    return row.key.ownerPid == current.key.ownerPid && ! (current.isWindow() && row.key.windowHandle != 0);
+                }))
+                return SourcePick::onRow(sounding->key);
+
+        const auto* other = held ? nullptr : loudestRow(rows, [](const SoundRow&) { return true; });
+
+        if (other == nullptr)
+        {
+            if (own != nullptr)
+                return SourcePick::onRow(own->key);
+
+            // A window that is only hidden is still the pick. An application without one is gone.
+            return current.isWindow() ? current : SourcePick {};
+        }
+
+        return SourcePick::onRow(other->key);
     }
 
-    return chosen == nullptr ? current : SourcePick::onRow(chosen->key);
+    const auto* first = loudestRow(rows, [](const SoundRow&) { return true; });
+    return first != nullptr ? SourcePick::onRow(first->key) : current;
+}
+
+/** What is said of a pick that Quarry made: `name` is what the row is called, or empty when no row has
+    the pick, and then nothing is said. */
+inline juce::String followedNotice(const juce::String& name, bool audible, const juce::String& soundOnlyNote)
+{
+    if (name.isEmpty())
+        return {};
+
+    return "Ready to record " + name + (audible ? ", because it is playing." : ".") + " Pick another to change it." + soundOnlyNote;
+}
+
+/** The status line after a refresh. Only the first prompt, an empty line and the last such notice are
+    replaced. What became of a take, or anything else that was said, stays. */
+inline juce::String followedLine(const juce::String& line, const juce::String& firstPrompt, const juce::String& lastNotice,
+                                 const juce::String& notice, bool nothingPicked)
+{
+    if (line.isNotEmpty() && line != firstPrompt && line != lastNotice)
+        return line;
+
+    return notice.isNotEmpty() ? notice : nothingPicked ? firstPrompt : juce::String();
 }
 
 /**

@@ -473,7 +473,7 @@ private:
     /** Every window the list has shown and that is still open, each with its tag. */
     quarry::sampler::ListedWindows mListedWindows;
 
-    /** Nobody has picked anything on this page yet, so the pick is Quarry's and moves with the sound.
+    /** Nobody has picked anything since this page was made, so the pick is Quarry's and moves with the sound.
         Over for good at the first pick by hand: when that window closes, Record asks for another and
         does not go on with something else. See SourceOrder::followSound. */
     bool mFollowingSound = true;

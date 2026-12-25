@@ -1344,7 +1344,7 @@ void SamplePageView::_refreshSources()
         loudness.reserve(found.size());
 
         for (const auto& row : found)
-            loudness.emplace_back(row.ownerPid, row.peak > 0.0001f);
+            loudness.emplace_back(row.ownerPid, row.peak > SourceOrder::soundingAbove);
 
         SourceOrder::hearApplications(mApplicationHearing, loudness, now);
     }
@@ -1437,34 +1437,23 @@ void SamplePageView::_followSound(uint32 inNowMs)
         rows.push_back(row);
     }
 
-    const auto next = SourceOrder::followSound(mPick, mFollowingSound, rows);
-
-    if (next == mPick)
-        return;
-
-    if (! next.isRow())
+    // A window that closed since it was listed is refused. The next refresh looks again.
+    if (const auto next = SourceOrder::followSound(mPick, mFollowingSound, rows); next != mPick)
     {
-        _unpick();
-        _clearNotice(mFollowedNotice);
-        return;
+        if (next.isRow())
+            _pick(next, PickedBy::sound);
+        else
+            _unpick();
     }
 
-    // Refused when the window closed since it was listed. The next refresh looks again.
-    if (! _pick(next, PickedBy::sound))
-        return;
+    // Said, so that a pick nobody made is not a surprise. Worked out at every refresh, because the
+    // window can close, get another title or go quiet with the pick as it was.
+    const auto* source = _selectedSource();
+    const auto audible = source != nullptr && SourceOrder::audible(mApplicationHearing[source->ownerPid], inNowMs, audibleHoldMs);
+    const auto notice = SourceOrder::followedNotice(source != nullptr ? _titleOf(*source) : String(), audible, _soundOnlyNote());
 
-    // Said, so that a pick nobody made is not a surprise, but never over what became of a take.
-    const auto heard = std::any_of(rows.begin(), rows.end(), [&](const SourceOrder::SoundRow& row) {
-        return row.key == next.key && row.audible;
-    });
-
-    if (const auto* source = _selectedSource();
-        source != nullptr && heard && (mStatusText.isEmpty() || mStatusText == firstNotice))
-    {
-        mFollowedNotice = "Ready to record " + _titleOf(*source) + ", because it is playing. Pick another to change it."
-                        + _soundOnlyNote();
-        mStatusText = mFollowedNotice;
-    }
+    mStatusText = SourceOrder::followedLine(mStatusText, firstNotice, mFollowedNotice, notice, ! mPick.isRow());
+    mFollowedNotice = notice;
 }
 
 void SamplePageView::_applySourceFilter(bool hold)

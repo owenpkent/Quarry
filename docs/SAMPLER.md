@@ -407,18 +407,19 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   second reads as a run of jumps; it rises at once and falls on a 320 ms time constant, in
   real elapsed time so a late frame does not make it lurch. Two lanes, because one bar cannot
   tell a centred signal from one that has quietly lost a channel.
-- **What is picked when you have not picked anything.** Quarry picks what is playing: the
-  loudest application heard in the last three seconds, and of its windows the one in front,
-  because a browser playing in one of several windows does not say which. The status line says
-  so ("Ready to record ... because it is playing"). The pick then follows the sound: it stays
-  while its application is heard, so a gap in the music or a notification from something else
-  does not move it, and once it has been quiet for three seconds it moves to whatever is
-  playing then. With nothing playing it stays where it is, so a paused video played again is
-  recorded from the same window. Picking anything yourself, a window or everything, ends this
-  until the page is opened anew: when a window you picked closes, the page asks for another and
-  nothing takes its place. A take in progress never changes source, and what the status line says
-  of the last take is not replaced.
-  The rule is `SourceOrder::followSound`, tested in `Tests/source_order_test.h`.
+- **What is picked when you have not picked anything.** Quarry picks what is playing: the loudest
+  process that makes a sound at that moment, and of its windows the one in front, because a browser
+  playing in one of several windows does not say which. The status line says so ("Ready to record
+  ... because it is playing"). The pick then stays while its application is heard, so a gap in the
+  music or a notification from something else does not move it. Once it has been quiet for three
+  seconds it moves to whatever makes a sound then, and with nothing playing it stays, so a paused
+  video played again is recorded from the same window, also when the browser plays it from another
+  process and has another window in front by then. Windows' own sounds are never picked, because they
+  cannot be recorded on their own. Picking anything yourself, a window or everything, ends this
+  until Quarry's window (or the plugin's) is opened again, and not when you come back from
+  Transcribe: when a window you picked closes, the page asks for another and nothing takes its place.
+  A take in progress never changes source, and what the status line says of the last take is not
+  replaced. The rule is `SourceOrder::followSound`, tested in `Tests/source_order_test.h`.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.
   Shown, the window is wider than Transcribe's (about 1300, or the old width on a display
