@@ -534,13 +534,10 @@ inline bool shouldClearPick(const SourcePick& pick, bool rowFound, bool windowEx
 /** A level above this is a sound, and anything else is silence. */
 constexpr float soundingAbove = 0.0001f;
 
-/** A row as followSound sees it. */
+/** A row as autoPick sees it. */
 struct SoundRow
 {
     Key key;
-
-    /** The application's, held as for the order: heard within the last few seconds. */
-    bool audible = false;
 
     bool hasAudioSession = false;
 
@@ -587,85 +584,50 @@ inline const SoundRow* loudestRow(const std::vector<SoundRow>& rows, const std::
 }
 
 /**
- * The pick after one more refresh, while Quarry is choosing for the person.
+ * The pick after one more refresh, while nobody has picked by hand (`picking`).
  *
- * Quarry chooses until somebody has picked by hand (`following`). From then on nothing is changed
- * here, also when that pick's window has closed: whoever chose one window is asked for another, and
- * does not find something else in its place. The caller does not ask during a take: the source of a
- * take does not change.
+ * With nothing picked it is what makes a sound at this refresh: see loudestRow. An application that
+ * plays in one of several windows (a browser) does not say which, and the frontmost is the likeliest.
+ * What was heard a moment ago does not count: a notification that is over is nothing to record.
  *
- * Two questions, kept apart:
+ * Picked once, it stays, whatever plays elsewhere. A window stays the pick until it closes (the caller
+ * clears it then), also while it is hidden or its session is listed without a window. Only the process
+ * recorded from it follows its sound: a browser's goes away in a long pause and another one comes, and
+ * of two that share a window one can be silent. A session without a window stays until it ends.
  *
- *  - Whether to stay. A pick stays for as long as its application was heard within the hold, so a gap
- *    in the music, or a second application making a sound for a moment, does not move it. After that
- *    it still stays until something else makes a sound, so a paused video played again is recorded
- *    from the same window. What stays is the window. The process recorded from it is whichever makes
- *    its sound: a browser's goes away in a long pause and another one comes, and of two that share
- *    a window one can be silent.
- *  - What to go to. Only what makes a sound at this refresh, and not what was heard a moment ago: a
- *    notification that is over is nothing to record. See loudestRow. An application that plays in
- *    one of several windows (a browser) does not say which, and the frontmost is the likeliest. That
- *    is a guess for a first pick, and never a reason to leave a window that is still open.
+ * After a pick by hand nothing is picked here any more, also when that window has closed: whoever chose
+ * one window is asked for another. The caller does not ask during a take.
  */
-inline SourcePick followSound(const SourcePick& current, bool following, const std::vector<SoundRow>& rows)
+inline SourcePick autoPick(const SourcePick& current, bool picking, const std::vector<SoundRow>& rows)
 {
-    if (! following)
+    if (! picking)
         return current;
 
+    const SoundRow* own = nullptr;
+
     if (current.isRow())
-    {
-        const auto isOwn = [&](const SoundRow& row)
-        {
-            return ! row.gone && (current.isWindow() ? row.key.sameWindow(current.key) : row.key == current.key);
-        };
-
-        const SoundRow* own = nullptr;
-        auto held = false;
-
         for (const auto& row : rows)
-        {
-            held = held || (! row.gone && row.audible && row.key.ownerPid == current.key.ownerPid);
-
-            if (isOwn(row) && (own == nullptr || row.key == current.key))
+            if (! row.gone && (row.key == current.key || (own == nullptr && current.isWindow() && row.key.sameWindow(current.key))))
                 own = &row;
-        }
 
-        if (own != nullptr && own->key == current.key && own->canBeChosen())
-            return current;
+    if (own != nullptr && own->key == current.key && (own->canBeChosen() || ! current.isWindow()))
+        return current;
 
-        if (const auto* sounding = loudestRow(rows, isOwn))
+    if (current.isWindow())
+    {
+        if (const auto* sounding = loudestRow(rows, [&](const SoundRow& row) { return row.key.sameWindow(current.key); }))
             return SourcePick::onRow(sounding->key);
 
-        // Not listed, and its application plays on. Without a window it is still that application, and
-        // it is again when its window is back. Another window of it is not the one that is hidden.
-        if (own == nullptr)
-            if (const auto* sounding = loudestRow(rows, [&](const SoundRow& row)
-                {
-                    return row.key.ownerPid == current.key.ownerPid && ! (current.isWindow() && row.key.windowHandle != 0);
-                }))
-                return SourcePick::onRow(sounding->key);
-
-        const auto* other = held ? nullptr : loudestRow(rows, [](const SoundRow&) { return true; });
-
-        if (other == nullptr)
-        {
-            if (own != nullptr)
-                return SourcePick::onRow(own->key);
-
-            // A window that is only hidden is still the pick. An application without one is gone.
-            return current.isWindow() ? current : SourcePick {};
-        }
-
-        return SourcePick::onRow(other->key);
+        return own != nullptr ? SourcePick::onRow(own->key) : current;
     }
 
-    const auto* first = loudestRow(rows, [](const SoundRow&) { return true; });
-    return first != nullptr ? SourcePick::onRow(first->key) : current;
+    const auto* playing = loudestRow(rows, [](const SoundRow&) { return true; });
+    return playing != nullptr ? SourcePick::onRow(playing->key) : SourcePick {};
 }
 
 /** What is said of a pick that Quarry made: `name` is what the row is called, or empty when no row has
     the pick, and then nothing is said. */
-inline juce::String followedNotice(const juce::String& name, bool audible, const juce::String& soundOnlyNote)
+inline juce::String autoPickNotice(const juce::String& name, bool audible, const juce::String& soundOnlyNote)
 {
     if (name.isEmpty())
         return {};
@@ -675,7 +637,7 @@ inline juce::String followedNotice(const juce::String& name, bool audible, const
 
 /** The status line after a refresh. Only the first prompt, an empty line and the last such notice are
     replaced. What became of a take, or anything else that was said, stays. */
-inline juce::String followedLine(const juce::String& line, const juce::String& firstPrompt, const juce::String& lastNotice,
+inline juce::String autoPickLine(const juce::String& line, const juce::String& firstPrompt, const juce::String& lastNotice,
                                  const juce::String& notice, bool nothingPicked)
 {
     if (line.isNotEmpty() && line != firstPrompt && line != lastNotice)

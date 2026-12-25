@@ -1412,14 +1412,14 @@ void SamplePageView::_refreshSources()
 
     mSources = std::move(ordered);
     _dropPickIfWindowGone();
-    _followSound(now);
+    _autoPick(now);
     _applySourceFilter(hold);
 }
 
-void SamplePageView::_followSound(uint32 inNowMs)
+void SamplePageView::_autoPick(uint32 inNowMs)
 {
     // The source of a take never changes while it is being recorded.
-    if (! mFollowingSound || (mRecorder != nullptr && mRecorder->isRecording()))
+    if (! mAutoPicking || (mRecorder != nullptr && mRecorder->isRecording()))
         return;
 
     std::vector<SourceOrder::SoundRow> rows;
@@ -1429,7 +1429,6 @@ void SamplePageView::_followSound(uint32 inNowMs)
     {
         SourceOrder::SoundRow row;
         row.key = _keyOf(source);
-        row.audible = SourceOrder::audible(mApplicationHearing[source.ownerPid], inNowMs, audibleHoldMs);
         row.hasAudioSession = source.hasAudioSession;
         row.peak = source.peak;
         row.stacking = source.stacking;
@@ -1438,10 +1437,10 @@ void SamplePageView::_followSound(uint32 inNowMs)
     }
 
     // A window that closed since it was listed is refused. The next refresh looks again.
-    if (const auto next = SourceOrder::followSound(mPick, mFollowingSound, rows); next != mPick)
+    if (const auto next = SourceOrder::autoPick(mPick, mAutoPicking, rows); next != mPick)
     {
         if (next.isRow())
-            _pick(next, PickedBy::sound);
+            _pick(next, PickedBy::quarry);
         else
             _unpick();
     }
@@ -1450,10 +1449,10 @@ void SamplePageView::_followSound(uint32 inNowMs)
     // window can close, get another title or go quiet with the pick as it was.
     const auto* source = _selectedSource();
     const auto audible = source != nullptr && SourceOrder::audible(mApplicationHearing[source->ownerPid], inNowMs, audibleHoldMs);
-    const auto notice = SourceOrder::followedNotice(source != nullptr ? _titleOf(*source) : String(), audible, _soundOnlyNote());
+    const auto notice = SourceOrder::autoPickNotice(source != nullptr ? _titleOf(*source) : String(), audible, _soundOnlyNote());
 
-    mStatusText = SourceOrder::followedLine(mStatusText, firstNotice, mFollowedNotice, notice, ! mPick.isRow());
-    mFollowedNotice = notice;
+    mStatusText = SourceOrder::autoPickLine(mStatusText, firstNotice, mAutoPickNotice, notice, ! mPick.isRow());
+    mAutoPickNotice = notice;
 }
 
 void SamplePageView::_applySourceFilter(bool hold)
@@ -1853,9 +1852,9 @@ bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick, PickedBy inBy)
     mChosen = std::move(*chosen);
 
     if (inBy == PickedBy::hand)
-        mFollowingSound = false;
+        mAutoPicking = false;
 
-    _clearNotice(mFollowedNotice);
+    _clearNotice(mAutoPickNotice);
     _clearNotice(closedNotice);
     _clearNotice(menuChangedNotice);
     _clearLostNotice();
@@ -1927,7 +1926,7 @@ void SamplePageView::_dropPickIfWindowGone()
     // Said once (the pick is gone, so it cannot be said again), and never over a take's own
     // status: a running take is not affected and its message is the one that matters. Not said
     // for a pick Quarry made itself, which is made again from what is playing.
-    if (! mFollowingSound && ! (mRecorder != nullptr && mRecorder->isRecording()))
+    if (! mAutoPicking && ! (mRecorder != nullptr && mRecorder->isRecording()))
         mStatusText = closedNotice;
 }
 

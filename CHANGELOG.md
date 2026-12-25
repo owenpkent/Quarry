@@ -11,9 +11,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The Sample page picks what is playing. Open it while a video plays in Chrome and Chrome's
   window is already picked (the one in front, if Chrome has several), and the status line says
-  why. The pick follows the sound: it moves to another application once its own has been quiet
-  for three seconds, stays put when nothing plays, and never changes during a take. Picking a
-  window or "everything" yourself turns it off until Quarry is opened again.
+  why. The pick then stays until that window closes or you pick something else, whatever plays
+  meanwhile. Picking a window or "everything" yourself turns it off until Quarry is opened again.
 - One recording can become a take for each thing that played. With the new Split when title
   changes switch on the Sample page, a recording of one window is divided after Stop wherever the
   song changed, and each take gets its own sound and name. It goes by what the application tells

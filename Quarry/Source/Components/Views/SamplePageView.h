@@ -151,7 +151,7 @@ private:
         String windowTitle;
 
         /** The window's place on the desktop, front to back (0 is the frontmost). Larger for a
-            row with no window. Only for following the sound; the list's order is its own. */
+            row with no window. Only for picking what plays; the list's order is its own. */
         int stacking = std::numeric_limits<int>::max();
 
         /** What tells the window from a later one with its handle (SourceOrder::Key::mark). */
@@ -222,8 +222,8 @@ private:
 
     /** Makes this the choice, takes hold of its window (mChosen) and takes down the notice that the
         last one closed. False, with the choice left as it was, if its window has closed. One made
-        by hand ends following the sound. */
-    enum class PickedBy { hand, sound };
+        by hand ends Quarry's own picking. */
+    enum class PickedBy { hand, quarry };
     bool _pick(const SourceOrder::SourcePick& inPick, PickedBy inBy = PickedBy::hand);
 
     /** Lets go of the choice and of its window. */
@@ -473,13 +473,13 @@ private:
     /** Every window the list has shown and that is still open, each with its tag. */
     quarry::sampler::ListedWindows mListedWindows;
 
-    /** Nobody has picked anything since this page was made, so the pick is Quarry's and moves with the sound.
-        Over for good at the first pick by hand: when that window closes, Record asks for another and
-        does not go on with something else. See SourceOrder::followSound. */
-    bool mFollowingSound = true;
+    /** Nobody has picked anything since this page was made, so Quarry picks what is playing. Over for
+        good at the first pick by hand: when that window closes, Record asks for another and does not
+        go on with something else. See SourceOrder::autoPick. */
+    bool mAutoPicking = true;
 
     /** What the status line last said about a pick of Quarry's own. */
-    String mFollowedNotice;
+    String mAutoPickNotice;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
@@ -533,8 +533,8 @@ private:
     // stopped gives up the top of the list soon after.
     static constexpr uint32 audibleHoldMs = 3000;
 
-    /** One refresh of following the sound: picks what is playing, until somebody picks by hand. */
-    void _followSound(uint32 inNowMs);
+    /** With nothing picked, picks what is playing, and says so. */
+    void _autoPick(uint32 inNowMs);
 
     // Meter ballistics, as time constants rather than per-tick factors, so a late frame moves
     // the bar exactly as far as the two early frames it replaced. Rise almost at once, because
