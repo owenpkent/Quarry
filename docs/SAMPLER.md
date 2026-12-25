@@ -414,11 +414,12 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   closes. A window that is hidden is still the pick, and Record waits for it. A paused video played
   again is recorded from the same window, also when the browser plays it from another process and has
   another window in front by then. When the window closes, Quarry picks what is playing again.
-  Windows' own sounds are never picked, because they cannot be recorded on their own. Picking
-  anything yourself, a window or everything, ends this until Quarry's window (or the plugin's) is
-  opened again, and not when you come back from Transcribe: when a window you picked closes, the page
-  asks for another and nothing takes its place. A take in progress never changes source, and what the
-  status line says of the last take is not replaced. The rule is `SourceOrder::autoPick`, tested in
+  Only a window is picked. A player that has none, as in the system tray, is picked by a click in the
+  list, and Windows' own sounds cannot be recorded on their own at all. Picking anything yourself, a
+  window or everything, ends this until Quarry's window (or the plugin's) is opened again, and not
+  when you come back from Transcribe: when a window you picked closes, the page asks for another and
+  nothing takes its place. A take in progress never changes source, and what the status line says of
+  the last take is not replaced. The rule is `SourceOrder::autoPick`, tested in
   `Tests/source_order_test.h`.
 - **The captures**, which can be turned off. Hidden, the window shrinks to the source picker,
   the picker becomes a dropdown, and Quarry is a small capture tool; the choice is remembered.

@@ -550,13 +550,18 @@ struct SoundRow
 
     bool gone = false;
 
-    /** It makes a sound now, and Record can be given its process. Windows' own sounds are listed
-        under process 0, which cannot be recorded. */
-    bool canBeChosen() const { return ! gone && hasAudioSession && key.processId != 0 && peak > soundingAbove; }
+    /** A window that makes a sound now, from a process that Record can be given. Not process 0, which is
+        Windows' own sounds and cannot be recorded. Not a session without a window either: there is
+        nothing to know it by. When its window appears it is listed as that window, or as several, and
+        its old row is gone. */
+    bool canBeChosen() const
+    {
+        return ! gone && hasAudioSession && key.windowHandle != 0 && key.processId != 0 && peak > soundingAbove;
+    }
 };
 
-/** Of the rows that make a sound now and are `wanted`: the process that is loudest, the earlier one on
-    a tie, and of its windows the frontmost. A window comes before no window. Null when there is none. */
+/** Of the windows that make a sound now and are `wanted`: the process that is loudest, the earlier one
+    on a tie, and of its windows the frontmost. Null when there is none. */
 inline const SoundRow* loudestRow(const std::vector<SoundRow>& rows, const std::function<bool(const SoundRow&)>& wanted)
 {
     const SoundRow* loudest = nullptr;
@@ -568,17 +573,9 @@ inline const SoundRow* loudestRow(const std::vector<SoundRow>& rows, const std::
     const auto* chosen = loudest;
 
     for (const auto& row : rows)
-    {
-        if (loudest == nullptr || ! row.canBeChosen() || ! wanted(row) || row.key.processId != loudest->key.processId
-            || row.key.ownerPid != loudest->key.ownerPid)
-            continue;
-
-        const auto hasWindow = row.key.windowHandle != 0;
-        const auto chosenHasWindow = chosen->key.windowHandle != 0;
-
-        if (hasWindow != chosenHasWindow ? hasWindow : row.stacking < chosen->stacking)
+        if (loudest != nullptr && row.canBeChosen() && wanted(row) && row.key.processId == loudest->key.processId
+            && row.key.ownerPid == loudest->key.ownerPid && row.stacking < chosen->stacking)
             chosen = &row;
-    }
 
     return chosen;
 }
@@ -586,14 +583,18 @@ inline const SoundRow* loudestRow(const std::vector<SoundRow>& rows, const std::
 /**
  * The pick after one more refresh, while nobody has picked by hand (`picking`).
  *
- * With nothing picked it is what makes a sound at this refresh: see loudestRow. An application that
- * plays in one of several windows (a browser) does not say which, and the frontmost is the likeliest.
- * What was heard a moment ago does not count: a notification that is over is nothing to record.
+ * With nothing picked it is the window that makes a sound at this refresh: see loudestRow. An
+ * application that plays in one of several windows (a browser) does not say which, and the frontmost is
+ * the likeliest. What was heard a moment ago does not count: a notification that is over is nothing to
+ * record.
  *
- * Picked once, it stays, whatever plays elsewhere. A window stays the pick until it closes (the caller
- * clears it then), also while it is hidden or its session is listed without a window. Only the process
- * recorded from it follows its sound: a browser's goes away in a long pause and another one comes, and
- * of two that share a window one can be silent. A session without a window stays until it ends.
+ * Picked once, a window stays the pick until it closes (the caller clears it then), whatever plays
+ * elsewhere, and also while it is hidden or its session is listed without it. Only the process recorded
+ * from it follows its sound: a browser's goes away in a long pause and another one comes, and of two
+ * that share a window one can be silent.
+ *
+ * So there are two ways out of here only: the window that was the pick already, or a first pick. What
+ * has no window is never picked here, because nothing says what it is once its row changes.
  *
  * After a pick by hand nothing is picked here any more, also when that window has closed: whoever chose
  * one window is asked for another. The caller does not ask during a take.
@@ -603,26 +604,24 @@ inline SourcePick autoPick(const SourcePick& current, bool picking, const std::v
     if (! picking)
         return current;
 
-    const SoundRow* own = nullptr;
-
-    if (current.isRow())
-        for (const auto& row : rows)
-            if (! row.gone && (row.key == current.key || (own == nullptr && current.isWindow() && row.key.sameWindow(current.key))))
-                own = &row;
-
-    if (own != nullptr && own->key == current.key && (own->canBeChosen() || ! current.isWindow()))
-        return current;
-
-    if (current.isWindow())
+    if (! current.isWindow())
     {
-        if (const auto* sounding = loudestRow(rows, [&](const SoundRow& row) { return row.key.sameWindow(current.key); }))
-            return SourcePick::onRow(sounding->key);
-
-        return own != nullptr ? SourcePick::onRow(own->key) : current;
+        const auto* playing = loudestRow(rows, [](const SoundRow&) { return true; });
+        return playing != nullptr ? SourcePick::onRow(playing->key) : current;
     }
 
-    const auto* playing = loudestRow(rows, [](const SoundRow&) { return true; });
-    return playing != nullptr ? SourcePick::onRow(playing->key) : SourcePick {};
+    // Its row, or failing that the same window recorded from another process.
+    const SoundRow* own = nullptr;
+
+    for (const auto& row : rows)
+        if (! row.gone && row.key.sameWindow(current.key) && (own == nullptr || row.key == current.key))
+            own = &row;
+
+    if (own == nullptr || (own->key == current.key && own->canBeChosen()))
+        return current;
+
+    const auto* sounding = loudestRow(rows, [&](const SoundRow& row) { return row.key.sameWindow(current.key); });
+    return SourcePick::onRow(sounding != nullptr ? sounding->key : own->key);
 }
 
 /** What is said of a pick that Quarry made: `name` is what the row is called, or empty when no row has

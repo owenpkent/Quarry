@@ -1438,12 +1438,7 @@ void SamplePageView::_autoPick(uint32 inNowMs)
 
     // A window that closed since it was listed is refused. The next refresh looks again.
     if (const auto next = SourceOrder::autoPick(mPick, mAutoPicking, rows); next != mPick)
-    {
-        if (next.isRow())
-            _pick(next, PickedBy::quarry);
-        else
-            _unpick();
-    }
+        _pick(next, PickedBy::quarry);
 
     // Said, so that a pick nobody made is not a surprise. Worked out at every refresh, because the
     // window can close, get another title or go quiet with the pick as it was.

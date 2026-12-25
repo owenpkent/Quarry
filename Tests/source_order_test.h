@@ -932,8 +932,6 @@ inline bool source_order_test()
         auto closing = chromePlays;
         closing[2].gone = true;
         check(autoPick({}, true, closing) == on(a), "a closed window is not chosen, the next frontmost is");
-        check(autoPick({}, true, { sound(SourceOrder::windowlessKey(400), 0.3f, 99), sound(SourceOrder::key(400, 0xF, 400), 0.3f, 7) }) == on(SourceOrder::key(400, 0xF, 400)),
-              "a window is chosen before no window");
 
         // Process 0 is Windows' own sounds, which cannot be recorded.
         const auto system = SourceOrder::windowlessKey(0);
@@ -969,11 +967,19 @@ inline bool source_order_test()
             check(kept, "another window of a browser never stands in for the one that was picked");
         }
 
-        // Without a window, until the session ends.
-        const auto tray = SourceOrder::windowlessKey(300);
-        check(autoPick(on(tray), true, { sound(tray, 0.0f, 99), sound(b, 0.9f, 0) }) == on(tray), "a session without a window stays, also when it is silent");
-        check(autoPick(on(tray), true, { sound(b, 0.0f, 0) }) == SourcePick {}, "until it ends");
-        check(autoPick(on(tray), true, { sound(b, 0.9f, 0) }) == on(b), "and then what is playing is picked");
+        // A player without a window is not picked. Its window can appear, as one of the player's own
+        // process or of the one that started it, while something louder plays and stops again.
+        for (const juce::uint32 process : { 300u, 301u })
+        {
+            const auto tray = sound(SourceOrder::windowlessKey(process), 0.3f, 99), chat = sound(SourceOrder::key(400, 0x4, 400, 11), 0.9f, 0);
+            const auto shown = SourceOrder::key(300, 0xE, process, 10);
+            check(autoPick({}, true, { tray }) == SourcePick {}, "a player without a window is not picked");
+
+            const auto pick = autoPick({}, true, { tray, sound(shown, 0.3f, 1) });
+            check(pick == on(shown), "it is when its window is there");
+            check(autoPick(autoPick(pick, true, { tray, chat }), true, { sound(shown, 0.3f, 1), chat }) == on(shown),
+                  "and stays when that is hidden and shown again beside something louder");
+        }
 
         // Two processes of one owner in one window. The one that sounds is recorded, wherever it is listed.
         const auto helper = SourceOrder::key(500, 0x1, 501, 3), sibling = SourceOrder::key(500, 0x1, 502, 3);
