@@ -37,6 +37,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A take's window title, address, screenshot and picture now come from the window you picked,
+  or the take has none of them. Quarry marks each window when it lists it, and Windows takes the
+  mark away when the window closes, so no other window can be mistaken for it, not even one that
+  opens while the menu is open. Before, closing the
+  picked window and pressing Record within a quarter of a second could name the take after, and
+  film, another window of the same application, and save that window's screenshot even with the
+  picture off.
+- A picked window that has closed is dropped with a message. One that is hidden (minimised to the
+  tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
+  compact dropdown says so instead of going blank. One whose title is blank for a moment, as while
+  a player loads the next song, stays in the list and can be recorded.
+- When another process starts making a picked window's sound, as when a silent browser window
+  starts to play, the page says so and asks you to pick it again. It used to say that the window
+  was not showing, which it was.
+- A window that cannot be marked, usually because its application runs as administrator, is
+  recorded as sound only, without a title, address, screenshot or picture. The status line says so
+  when you pick it and while it records. An application with no window is sound only as well.
+- The compact dropdown keeps your click even when the list refreshes as the menu closes, and does
+  not change under an open menu. Picking a window that has just closed, or one whose recorded
+  process changed while the menu was open, leaves the previous pick as it was. The arrow keys on
+  the closed dropdown open its menu instead of changing what it shows without choosing it. Its
+  items follow the windows' titles as they change.
 - A capture that cannot be saved whole, because the disk filled up or the drive went away, no
   longer says "Kept". It says how much was saved and in which file, and that part still opens. If
   even that cannot be arranged, it says so and leaves the unfinished file where it is. This also

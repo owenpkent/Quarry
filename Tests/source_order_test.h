@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "Components/Views/SourceOrder.h"
+#include "Components/Views/PickChooser.h"
+#include "Sampler/SourceIdentity.h"
 
 namespace source_order_test_utils
 {
@@ -479,37 +481,354 @@ inline bool source_order_test()
         check(! SourceOrder::audible({}, 5000, hold), "never heard is never audible");
     }
 
-    // The chosen row is what Record uses: a selection resolves by key (owner, window, process).
+    // The chosen row is what Record uses: a pick resolves by key (owner, window, process).
     {
+        using SourceOrder::SourcePick;
+
         const std::vector<Key> keysNow { SourceOrder::key(100, 0xA, 100), SourceOrder::key(100, 0xB, 100),
                                          SourceOrder::windowlessKey(77) };
         const std::vector<bool> none3(3, false);
 
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(100, 0xB, 100)) == 1, "windowed selection resolves");
+        const auto windowA = SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const auto windowB = SourcePick::onRow(SourceOrder::key(100, 0xB, 100));
+        const auto session = SourcePick::onRow(SourceOrder::windowlessKey(77));
+
+        check(SourceOrder::resolvePick(windowB, keysNow, none3) == 1, "a window pick resolves to its window");
+        check(SourceOrder::resolvePick(windowA, keysNow, none3) == 0, "and A to A, not to the first of its application");
 
         // Window A closed; B of the same application is still there.
         const std::vector<Key> closed { SourceOrder::key(100, 0xB, 100), SourceOrder::windowlessKey(77) };
-        check(SourceOrder::resolve(closed, {false, false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+        check(SourceOrder::resolvePick(windowA, closed, {false, false}) == SourceOrder::none,
               "a closed window does not resolve to its sibling");
 
-        check(SourceOrder::resolve(keysNow, {true, false, false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+        check(SourceOrder::resolvePick(windowA, keysNow, {true, false, false}) == SourceOrder::none,
               "a gone placeholder never resolves");
 
         // The handle comes back owned by another application: Windows reuses handles.
         const std::vector<Key> reused { SourceOrder::key(400, 0xA, 400), SourceOrder::key(100, 0xB, 100) };
-        check(SourceOrder::resolve(reused, {false, false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+        check(SourceOrder::resolvePick(windowA, reused, {false, false}) == SourceOrder::none,
               "a reused window handle under another owner is not selected");
 
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::key(100, 0xA, 100)) == 0,
-              "the same window back under its owner resolves");
+        check(SourceOrder::resolvePick(windowA, keysNow, none3) == 0, "the same window back under its owner resolves");
 
-        check(SourceOrder::resolve(keysNow, none3, SourceOrder::windowlessKey(77)) == 2, "windowless selection resolves");
+        // A tab starts to play under audio child 150: the key is unchanged (the recorded process is unchanged), so
+        // the pick follows.
+        check(SourceOrder::resolvePick(windowA, keysNow, none3) == 0, "a window pick survives a new audio pid");
+
+        // A session pick is the windowless row with its pid, and not a window row of that pid.
+        check(SourceOrder::resolvePick(session, keysNow, none3) == 2, "a windowless pick resolves");
         check(SourceOrder::windowlessKey(77) == SourceOrder::key(77, 0, 77), "a windowless session's key is (pid, 0, pid)");
+        check(SourceOrder::resolvePick(SourcePick::onRow(SourceOrder::windowlessKey(100)), keysNow, none3)
+                  == SourceOrder::none,
+              "a session pick does not match a window row of the same pid");
 
-        // A different process on the window is not the row that was picked.
+        // The session row gains a window: it is a window row now and the session pick lets go.
+        check(SourceOrder::resolvePick(session, {SourceOrder::key(77, 0x77, 77)}, {false}) == SourceOrder::none,
+              "a session pick does not follow the session to a window");
+
+        // A different program on the window is not the row that was picked.
         const std::vector<Key> otherProcess { SourceOrder::key(100, 0xA, 150) };
-        check(SourceOrder::resolve(otherProcess, {false}, SourceOrder::key(100, 0xA, 100)) == SourceOrder::none,
+        check(SourceOrder::resolvePick(windowA, otherProcess, {false}) == SourceOrder::none,
               "another process on the same window is another row");
+
+        check(SourceOrder::resolvePick(SourcePick{}, keysNow, none3) == SourceOrder::none,
+              "nothing picked resolves to nothing");
+        check(SourceOrder::resolvePick(SourcePick::everythingPick(), keysNow, none3) == SourceOrder::none,
+              "everything is not a row");
+
+        check(windowA.isWindow() && ! windowA.isSession(), "a row with a window is a window pick");
+        check(session.isSession() && ! session.isWindow(), "a row without one is a session pick");
+        check(windowA != windowB && windowA != SourcePick::onRow(SourceOrder::key(400, 0xA, 400)),
+              "picks differ by window and by owner");
+        check(windowA != SourcePick::onRow(SourceOrder::key(100, 0xA, 150)), "picks differ by recorded process");
+
+        // What to do when a window pick resolves to no row, given what Windows says.
+        check(SourceOrder::shouldClearPick(windowA, false, false, 0, false), "destroyed window: clear");
+        check(SourceOrder::shouldClearPick(windowA, false, true, 400, false), "handle now owned by another process: clear");
+        check(! SourceOrder::shouldClearPick(windowA, false, true, 100, false), "hidden but alive under its owner: keep");
+        check(! SourceOrder::shouldClearPick(windowA, true, false, 0, false), "a row is present: keep");
+        check(! SourceOrder::shouldClearPick(session, false, false, 0, false), "a session pick is not decided by a window");
+        check(! SourceOrder::shouldClearPick(SourcePick::everythingPick(), false, false, 0, false), "everything is never cleared");
+
+        // The identity lookup's rule, which is the one the recorder and the screenshot use.
+        check(quarry::sampler::isSamePickedWindow(true, 100, 100), "owned by the expected process: the window");
+        check(! quarry::sampler::isSamePickedWindow(false, 0, 100), "destroyed: not the window");
+        check(! quarry::sampler::isSamePickedWindow(true, 400, 100), "another owner: not the window");
+        check(! quarry::sampler::isSamePickedWindow(true, 0, 0), "no owner expected is never a match");
+    }
+
+    // The dropdown reads its id through the items it was built with, not the list as it is now.
+    {
+        using SourceOrder::SourcePick;
+
+        // Built from this list: everything, browser A, browser B, editor.
+        const std::vector<SourcePick> items {
+            SourcePick::everythingPick(), SourcePick::onRow(SourceOrder::key(100, 0xA, 100)),
+            SourcePick::onRow(SourceOrder::key(100, 0xB, 100)), SourcePick::onRow(SourceOrder::key(200, 0xE, 200)),
+        };
+
+        // While the menu is open the list re-ranks (the editor now first) and browser A closes. Id 4
+        // is still the editor, and id 2 is still A, which the caller then finds has no row.
+        const auto editor = SourceOrder::pickForItem(items, 4);
+        check(editor.has_value() && *editor == SourcePick::onRow(SourceOrder::key(200, 0xE, 200)),
+              "an id stays on its window after the list re-ranks");
+
+        const std::vector<Key> afterRerank { SourceOrder::key(200, 0xE, 200), SourceOrder::key(100, 0xB, 100) };
+
+        const auto a = SourceOrder::pickForItem(items, 2);
+        check(a.has_value() && SourceOrder::resolvePick(*a, afterRerank, {false, false}) == SourceOrder::none,
+              "an id for a row that was removed finds no row, not the one now in its place");
+
+        const auto first = SourceOrder::pickForItem(items, 1);
+        check(first.has_value() && first->kind == SourcePick::Kind::everything, "id 1 is everything");
+        check(! SourceOrder::pickForItem(items, 0).has_value() && ! SourceOrder::pickForItem(items, 5).has_value(),
+              "an id outside the items is nothing");
+    }
+
+    // The dropdown's result is resolved from the menu's own copy, after the live list has changed
+    // in the gap between the menu closing and the result being read.
+    {
+        using SourceOrder::MenuChoice;
+        using SourceOrder::SourcePick;
+
+        const SourcePick browser = SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const SourcePick player = SourcePick::onRow(SourceOrder::key(300, 0xC, 300));
+        const SourcePick editor = SourcePick::onRow(SourceOrder::key(200, 0xE, 200));
+
+        // Built from: everything, browser, player, editor. The current pick is the browser.
+        const std::vector<SourcePick> snapshot { SourcePick::everythingPick(), browser, player, editor };
+
+        // The live list is now re-ranked (player first, editor second) and the browser dropped out.
+        const std::vector<Key> live { SourceOrder::key(300, 0xC, 300), SourceOrder::key(200, 0xE, 200) };
+        const auto isLive = [&](const SourcePick& p) {
+            return SourceOrder::resolvePick(p, live, {false, false}) != SourceOrder::none;
+        };
+
+        const auto chose = SourceOrder::resolveMenuChoice(snapshot, 4, isLive);
+        check(chose.kind == MenuChoice::Kind::picked && chose.pick == editor,
+              "item 4 is the editor it was when the menu was built, not the row now in its place");
+
+        const auto closed = SourceOrder::resolveMenuChoice(snapshot, 2, isLive);
+        check(closed.kind == MenuChoice::Kind::closed, "an item whose row is gone is closed, not another row");
+
+        const auto everything = SourceOrder::resolveMenuChoice(snapshot, 1, isLive);
+        check(everything.kind == MenuChoice::Kind::picked && everything.pick.kind == SourcePick::Kind::everything,
+              "everything needs no row");
+
+        check(SourceOrder::resolveMenuChoice(snapshot, 0, isLive).kind == MenuChoice::Kind::dismissed,
+              "id 0 is a dismissed menu");
+        check(SourceOrder::resolveMenuChoice(snapshot, 9, isLive).kind == MenuChoice::Kind::dismissed,
+              "an id outside the snapshot is dismissed");
+        check(SourceOrder::resolveMenuChoice({}, 1, isLive).kind == MenuChoice::Kind::dismissed,
+              "the placeholder item of an empty menu chooses nothing");
+
+        // The live check can also be Windows' answer about a window the list no longer shows.
+        const auto hiddenButThere = SourceOrder::resolveMenuChoice(snapshot, 2, [](const SourcePick&) { return true; });
+        check(hiddenButThere.kind == MenuChoice::Kind::picked && hiddenButThere.pick == browser,
+              "a window that exists but is not listed is still picked");
+    }
+
+    // The page's own live check (pickStillThere). The browser item was offered as window A of
+    // owner 100 recorded from 100; a tab then starts playing and the row becomes (100, A, 150).
+    {
+        using SourceOrder::MenuChoice;
+        using SourceOrder::SourcePick;
+
+        const SourcePick offered = SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const auto windowsSaysThere = [](const Key&) { return true; };
+
+        const std::vector<Key> handedOff { SourceOrder::key(100, 0xA, 150), SourceOrder::key(200, 0xE, 200) };
+        check(! SourceOrder::pickStillThere(offered, handedOff, {false, false}, windowsSaysThere),
+              "a listed window now recorded from another process is not the item that was offered");
+
+        const auto choice = SourceOrder::resolveMenuChoice({SourcePick::everythingPick(), offered}, 2,
+                                                           [&](const SourcePick& p) {
+                                                               return SourceOrder::pickStillThere(p, handedOff, {false, false},
+                                                                                                  windowsSaysThere);
+                                                           });
+        check(choice.kind == MenuChoice::Kind::closed, "so choosing it is refused and the pick is kept");
+
+        const std::vector<Key> same { SourceOrder::key(100, 0xA, 100) };
+        check(SourceOrder::pickStillThere(offered, same, {false}, windowsSaysThere), "the same row is still there");
+
+        const std::vector<Key> unlisted { SourceOrder::key(200, 0xE, 200) };
+        check(SourceOrder::pickStillThere(offered, unlisted, {false}, windowsSaysThere),
+              "a window the list does not show is Windows' answer: hidden is still there");
+        check(! SourceOrder::pickStillThere(offered, unlisted, {false}, [](const Key&) { return false; }),
+              "and a window Windows does not have is not");
+
+        check(! SourceOrder::pickStillThere(offered, handedOff, {true, false}, [](const Key&) { return false; }),
+              "a gone row is not a listed one");
+
+        const SourcePick session = SourcePick::onRow(SourceOrder::windowlessKey(77));
+        check(! SourceOrder::pickStillThere(session, same, {false}, windowsSaysThere),
+              "a windowless session must still be a row");
+
+        // The list is a little behind: a row it still has can be of a window that just closed.
+        const auto windowsSaysGone = [](const Key&) { return false; };
+        check(! SourceOrder::pickStillThere(offered, same, {false}, windowsSaysGone),
+              "a window still listed with the same key, and closed, is not still there");
+        check(SourceOrder::resolveMenuChoice({SourcePick::everythingPick(), offered}, 2,
+                                             [&](const SourcePick& p) {
+                                                 return SourceOrder::pickStillThere(p, same, {false}, windowsSaysGone);
+                                             })
+                      .kind == MenuChoice::Kind::closed,
+              "and choosing it is refused, which leaves the pick as it was");
+        check(SourceOrder::pickStillThere(SourcePick::everythingPick(), {}, {}, nullptr), "everything is always there");
+    }
+
+    // The dropdown's arrow keys open the menu and never move the selection on their own.
+    {
+        struct Probe : PickChooser
+        {
+            using PickChooser::PickChooser;
+            int opened = 0;
+            void showPopup() override { ++opened; }
+        };
+
+        Probe box("probe");
+        box.addItem("Everything", 1);
+        box.addItem("Helper", 2);
+        box.addItem("Editor", 3);
+        box.setSelectedId(1, juce::dontSendNotification);
+
+        int changes = 0;
+        box.onChange = [&changes] { ++changes; };
+
+        for (const int code : {juce::KeyPress::downKey, juce::KeyPress::upKey, juce::KeyPress::rightKey,
+                               juce::KeyPress::leftKey, juce::KeyPress::downKey})
+            check(box.keyPressed(juce::KeyPress(code)), "an arrow key is taken by the dropdown");
+
+        check(box.getSelectedId() == 1 && changes == 0, "arrow keys leave the shown item as it was");
+        check(box.opened == 5, "each arrow opens the menu, where the choice is checked");
+    }
+
+    // Hidden, cloaked, destroyed, taken over: what is kept, what clears, what may be captured.
+    {
+        using quarry::sampler::PickedWindow;
+        using quarry::sampler::WindowState;
+        using quarry::sampler::judgePickedWindow;
+
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+
+        const auto judge = [](bool exists, juce::uint32 owner, bool visible, bool cloaked) {
+            WindowState state;
+            state.exists = exists;
+            state.ownerPid = owner;
+            state.visible = visible;
+            state.cloaked = cloaked;
+            return judgePickedWindow(state, 100, false);
+        };
+
+        check(judge(true, 100, true, false) == PickedWindow::usable, "showing under its owner: capturable");
+        check(judge(true, 100, false, false) == PickedWindow::notShowing, "hidden: kept, not capturable");
+        check(judge(true, 100, true, true) == PickedWindow::notShowing, "cloaked though visible: kept, not capturable");
+        check(judge(true, 100, false, true) == PickedWindow::notShowing, "hidden and cloaked: kept, not capturable");
+        check(judge(false, 0, false, false) == PickedWindow::gone, "destroyed: over");
+        check(judge(true, 400, true, false) == PickedWindow::gone, "a new owner: over, however visible");
+        check(judge(true, 0, true, false) == PickedWindow::gone, "no owner: over");
+
+        // The pick clears exactly when the window is gone, and a hidden or cloaked one never clears.
+        for (const auto exists : {false, true})
+            for (const auto owner : {0u, 100u, 400u})
+                for (const auto visible : {false, true})
+                    for (const auto cloaked : {false, true})
+                    {
+                        const auto gone = judge(exists, owner, visible, cloaked) == PickedWindow::gone;
+                        check(SourceOrder::shouldClearPick(pick, false, exists, owner, false) == gone,
+                              "the pick clears when, and only when, the window is gone");
+                    }
+
+        check(! SourceOrder::shouldClearPick(pick, false, true, 100, false), "hidden or cloaked under its owner: kept");
+    }
+
+    // The handle went to another window of the same process, title and all. Only the tag can tell.
+    {
+        using namespace quarry::sampler;
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+
+        WindowState state;
+        state.exists = true;
+        state.ownerPid = 100;
+        state.visible = true;
+
+        check(judgePickedWindow(state, 100, true) == PickedWindow::gone, "same handle and owner, no tag: not the window");
+        check(SourceOrder::shouldClearPick(pick, true, true, 100, true), "and the pick clears, though a row matches it");
+        check(! SourceOrder::shouldClearPick(pick, true, true, 100, false), "a pick whose tag is there is kept");
+        check(! SourceOrder::shouldClearPick(SourceOrder::SourcePick::everythingPick(), false, false, 0, true),
+              "everything has no window to lose");
+    }
+
+    // The window closes while the menu is open, and another of the same process gets its handle. Only
+    // the mark is different, and it was given when the item was made.
+    {
+        using SourceOrder::MenuChoice;
+        using SourceOrder::PickState;
+        using SourceOrder::SourcePick;
+
+        const auto was = SourceOrder::key(100, 0xA, 100, 7), is = SourceOrder::key(100, 0xA, 100, 8);
+        const auto offered = SourcePick::onRow(was);
+        const auto openNow = [&](const Key& asked) { return asked == is; };
+
+        // Before the list has noticed, after it, and with the new one's sound coming from elsewhere.
+        for (const auto& listed : { was, is, SourceOrder::key(100, 0xA, 150, 8) })
+        {
+            const auto choice = SourceOrder::resolveMenuChoice({ offered }, 1, [&](const SourcePick& p) {
+                return SourceOrder::pickStillThere(p, { listed }, {false}, openNow);
+            });
+            check(choice.kind == MenuChoice::Kind::closed, "the item is not taken for the window that has the handle now");
+        }
+
+        check(was != is && ! was.sameWindow(is) && offered != SourcePick::onRow(is), "they are two windows");
+        check(SourceOrder::pickState(offered, { is }, {false}) != PickState::listed
+                  && SourceOrder::pickState(offered, { SourceOrder::key(100, 0xA, 150, 8) }, {false}) != PickState::soundMoved,
+              "and the pick is not found in the other's row");
+        check(SourceOrder::shown({ is }, {true}, { was }, true) == std::vector<size_t> { SourceOrder::gone },
+              "a held slot shows the one that closed as closed");
+        check(! SourceOrder::sharesWindow({ was, SourceOrder::key(100, 0xA, 150, 8) }, 0), "nor do they share a window");
+    }
+
+    // The closed dropdown, with a window that is hidden and comes back.
+    {
+        using SourceOrder::PickState;
+        using SourceOrder::chooserPrompt;
+        using SourceOrder::lostPickText;
+        using SourceOrder::pickState;
+
+        // Picked while silent, so the row is the window's own process. A tab that plays moves it to a child.
+        const auto pick = SourceOrder::SourcePick::onRow(SourceOrder::key(100, 0xA, 100));
+        const std::vector<Key> silent { SourceOrder::key(100, 0xB, 100), SourceOrder::key(100, 0xA, 100) };
+        const std::vector<Key> playing { SourceOrder::key(100, 0xB, 100), SourceOrder::key(100, 0xA, 150) };
+        const std::vector<Key> away { SourceOrder::key(100, 0xB, 100) };
+        const std::vector<bool> here { false, false };
+
+        check(pickState({}, silent, here) == PickState::none, "nothing picked");
+        check(pickState(pick, silent, here) == PickState::listed, "picked and there");
+        check(pickState(pick, playing, here) == PickState::soundMoved, "silent to playing: it is the sound that moved");
+        check(pickState(pick, away, {false}) == PickState::notShowing, "hidden");
+        check(pickState(pick, playing, here) == PickState::soundMoved, "and back while it plays");
+        check(pickState(pick, silent, here) == PickState::listed, "and back when it is silent again");
+        check(pickState(pick, playing, {false, true}) == PickState::notShowing, "a row held for a closed window is no window");
+        check(pickState(pick, { SourceOrder::key(400, 0xA, 400) }, {false}) == PickState::notShowing,
+              "nor is another owner's window with the handle");
+
+        const auto session = SourceOrder::SourcePick::onRow(SourceOrder::windowlessKey(77));
+        check(pickState(session, silent, here) == PickState::stopped, "a session has no window to hide");
+
+        check(chooserPrompt(PickState::listed, "Player") == "Player", "a pick that is there is named");
+        check(lostPickText(PickState::listed).isEmpty() && lostPickText(PickState::none).isEmpty(), "and has nothing to explain");
+
+        juce::StringArray prompts { chooserPrompt(PickState::none) }, texts;
+
+        for (const auto state : { PickState::soundMoved, PickState::notShowing, PickState::stopped })
+        {
+            prompts.addIfNotAlreadyThere(chooserPrompt(state));
+            texts.addIfNotAlreadyThere(lostPickText(state));
+        }
+
+        check(prompts.size() == 4 && texts.size() == 3, "each way of losing a pick has its own words, in both places");
+        check(chooserPrompt(PickState::soundMoved).contains("pick again") && lostPickText(PickState::soundMoved).contains("Pick it again"),
+              "and the moved one says what to do");
     }
 
     // A held slot whose handle comes back under a new owner shows as gone.

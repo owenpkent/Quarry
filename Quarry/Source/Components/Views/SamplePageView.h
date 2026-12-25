@@ -14,10 +14,14 @@
 #include "UIDefines.h"
 #include "QuarryLookAndFeel.h"
 #include "SourceOrder.h"
+#include "PickChooser.h"
 #include "StatusTip.h"
 
 #if JUCE_WINDOWS
 
+#include "Sampler/SourceIdentity.h"
+
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -28,6 +32,7 @@ namespace quarry::sampler
 class SampleRecorder;
 class ScreenRecorder;
 }
+
 
 /**
  * Quarry's second page.
@@ -144,6 +149,9 @@ private:
         uint64 windowHandle = 0;
         String windowTitle;
 
+        /** What tells the window from a later one with its handle (SourceOrder::Key::mark). */
+        int64 windowMark = 0;
+
         /** True when the application had more than one window, so the title is what tells
             this row apart from its siblings and the name no longer does. */
         bool oneOfSeveral = false;
@@ -204,14 +212,35 @@ private:
         recorded from the same process. */
     bool _isSelected(const SourceRow& inRow) const;
 
-    /** Makes this row the choice, and takes down the notice that the last pick closed. */
-    void _pick(const SourceRow& inRow);
+    /** What clicking this row, or its item in the dropdown, picks. */
+    static SourceOrder::SourcePick _pickOf(const SourceRow& inRow);
 
-    /** Clears "The window you picked closed" if it is still what the status says. */
-    void _clearClosedNotice();
+    /** Makes this the choice, takes hold of its window (mChosen) and takes down the notice that the
+        last one closed. False, with the choice left as it was, if its window has closed. */
+    bool _pick(const SourceOrder::SourcePick& inPick);
+
+    /** Lets go of the choice and of its window. */
+    void _unpick();
+
+    /** " Sound only: why." for a chosen window that could not be tagged, else empty. */
+    String _soundOnlyNote() const;
+
+    /** Clears a status line about the pick that is no longer so. Any other message is left alone. */
+    void _clearNotice(const String& inNotice);
 
     /** A window or session was picked and no row has it any more. */
     bool _selectionLost() const;
+
+    /** Where the pick stands against the rows, which is also what is said of it. */
+    SourceOrder::PickState _pickState() const;
+
+    /** Clears what was said of a lost pick, once it is no longer so. */
+    void _clearLostNotice();
+
+    /** Drops a window pick whose window has closed, whoever has its handle now (asked of
+        Windows), and says so once. A window that still exists but has no row (hidden, minimised
+        to the tray, another virtual desktop) keeps its pick. */
+    void _dropPickIfWindowGone();
 
     void _syncChooserSelection();
 
@@ -257,7 +286,8 @@ private:
     bool mTakeHasPicture = false;
     File mPictureTempFile;
 
-    /** What to add to the status line once the picture has stopped mid-take. Empty until then. */
+    /** What to add to the status line of a take that has no picture, or no longer: that it stopped
+        midway, or that the window could not be held on to. Empty otherwise. */
     String mPictureStoppedNote;
 
     /** Ends a take's picture without keeping it. Safe when there is none. */
@@ -272,6 +302,13 @@ private:
         refresh would shut a menu under the pointer four times a second. */
     void _rebuildChooser();
 
+    /** A dropdown menu's result, already resolved from the items it was built with. */
+    void _chooserChoice(const SourceOrder::MenuChoice& inChoice);
+
+    /** A pick of a row still names something that can be picked: a window that exists under its
+        owner (asked of Windows, not of the list), or a session some row still has. */
+    bool _pickIsLive(const SourceOrder::SourcePick& inPick) const;
+
     std::unique_ptr<ListBox> mSourceList;
 
     /** Everything open is a long list, and the one you want has a name you can type. Matches
@@ -280,7 +317,11 @@ private:
 
     /** The same choice as the list, for the narrow window, where a list of one visible row
         and a great deal of nothing was most of what the window was. */
-    std::unique_ptr<ComboBox> mSourceChooser;
+    std::unique_ptr<PickChooser> mSourceChooser;
+
+    /** The list changed while the menu was open, so its items were left alone. Rebuilt when the
+        menu's result has been consumed, or at the first refresh after. */
+    bool mChooserStale = false;
     std::unique_ptr<TextButton> mRecordButton;
     std::unique_ptr<TextButton> mFixVolumeButton;
 
@@ -399,23 +440,23 @@ private:
         One per slot, replaced each refresh, so it cannot grow. */
     std::vector<SourceRow> mShownRows;
 
-    /** What is chosen: one row (mSelectedKey), the whole endpoint, or nothing yet. */
-    enum class Pick { nothing, everything, row };
+    /** What the person picked: one value (a row's key, everything, or nothing), made only by a
+        click, matched against the live rows every time it is read. The owner is in the key: a
+        window handle can be reused by another application, so the handle alone does not name the
+        window that was picked. See SourceOrder::SourcePick. */
+    SourceOrder::SourcePick mPick;
 
-    Pick mPick = Pick::nothing;
+    /** The window of mPick, with the tag it got when it was listed. Everything that describes or
+        films a window is given this and nothing else. Changed only together with mPick. */
+    quarry::sampler::ChosenWindow mChosen;
 
-    /** The chosen row's key (SourceOrder::key), meaningful when mPick is `row`. The owner is in it:
-        a window handle can be reused by another application, so the handle alone does not name the
-        window that was picked. */
-    SourceOrder::Key mSelectedKey;
+    /** Every window the list has shown and that is still open, each with its tag. */
+    quarry::sampler::ListedWindows mListedWindows;
 
     /** Each application's sound history, by owner pid, carried across refreshes and dropped when
         the owner has no row left. The list ranks by it (SourceOrder.h), so a helper row that
         disappears for a refresh does not make its application silent. */
     std::map<uint32, SourceOrder::Hearing> mApplicationHearing;
-
-    /** The "window closed" status has been given for the current choice. */
-    bool mLostSelectionNoted = false;
 
     // Laid out in resized() and drawn in paint(), so the two cannot drift apart.
     Rectangle<int> mHeaderBounds;

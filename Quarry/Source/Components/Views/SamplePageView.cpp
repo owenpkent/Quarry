@@ -100,6 +100,7 @@ constexpr int statusHeight = 34;
 
 /** What the status line says when the picked window is no longer in the list. */
 const String closedNotice = "The window you picked closed. Pick another.";
+const String menuChangedNotice = "That item closed or changed while the menu was open. Pick again.";
 
 /** The application's name as it is read, rather than as the process table spells it. The
     extension is not something anyone picking a source is choosing between. */
@@ -172,28 +173,11 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
 
     // The same choice the list offers, for the window that has no room for a list. Added as a
     // child component rather than made visible: only one of the two is ever on screen.
-    mSourceChooser = std::make_unique<ComboBox>("Source");
-    mSourceChooser->setTextWhenNothingSelected("Pick what to record");
+    mSourceChooser = std::make_unique<PickChooser>("Source");
+    mSourceChooser->setTextWhenNothingSelected(SourceOrder::chooserPrompt(SourceOrder::PickState::none));
     mSourceChooser->setTextWhenNoChoicesAvailable("No windows open");
-    mSourceChooser->onChange = [this]() {
-        const auto id = mSourceChooser->getSelectedId();
-
-        if (id == 1)
-        {
-            mPick = Pick::everything;
-            _clearClosedNotice();
-        }
-        else if (id >= 2 && (size_t) (id - 2) < mShownSources.size())
-        {
-            const auto& picked = _shownSource(id - 2);
-
-            if (! picked.gone)
-                _pick(picked);
-        }
-
-        _updateEnablements();
-        repaint();
-    };
+    mSourceChooser->stillThere = [this](const SourceOrder::SourcePick& inPick) { return _pickIsLive(inPick); };
+    mSourceChooser->onChoice = [this](const SourceOrder::MenuChoice& inChoice) { _chooserChoice(inChoice); };
     addChildComponent(*mSourceChooser);
 
     mStatusTip.text = [this]() {
@@ -689,13 +673,13 @@ void SamplePageView::_paintSelection(Graphics& g)
         return;
     }
 
-    const auto everything = mPick == Pick::everything;
+    const auto everything = mPick.kind == SourceOrder::SourcePick::Kind::everything;
     const auto* source = _selectedSource();
 
     if (! everything && source == nullptr)
     {
         g.setColour(TEXT_DIM);
-        g.drawFittedText(_selectionLost() ? closedNotice : "Nothing picked yet.",
+        g.drawFittedText(_selectionLost() ? SourceOrder::lostPickText(_pickState()) : String("Nothing picked yet."),
                          area, Justification::topLeft, 2);
         return;
     }
@@ -1051,9 +1035,9 @@ void SamplePageView::timerCallback()
         // on every tick, and the message would otherwise be gone before it could be read.
         if (Time::getCurrentTime() >= mStatusHeldUntil)
             mStatusText = "Recording " + String(mRecorder->recordedSeconds(), 1) + " s"
-                        + (! mTakeHasPicture              ? String()
-                           : mPictureStoppedNote.isEmpty() ? String(", with picture")
-                                                           : mPictureStoppedNote);
+                        + (mPictureStoppedNote.isNotEmpty() ? mPictureStoppedNote
+                           : mTakeHasPicture                ? String(", with picture")
+                                                            : String());
     }
     else
     {
@@ -1122,7 +1106,13 @@ void SamplePageView::_refreshSources()
     // Who owns each window, asked once. A window is listed under the process that owns it
     // however it was found: the session pass reports a browser's windows under its audio child
     // while a tab plays, and that child comes and goes, so ranking by it would swap rows.
-    const auto desktop = quarry::sampler::desktopWindows();
+    //
+    // The picked window is found even while it has no title, as long as it is still that window. What
+    // it is and who makes its sound are looked at as for any other row.
+    const auto picked = mPick.isWindow() && mListedWindows.isOpen(mPick.key.windowHandle, mPick.key.ownerPid, mPick.key.mark)
+                          ? mPick.key.windowHandle
+                          : (uint64) 0;
+    const auto desktop = quarry::sampler::desktopWindows(picked);
 
     std::map<uint64, std::pair<uint32, String>> ownerOf;
 
@@ -1165,7 +1155,7 @@ void SamplePageView::_refreshSources()
         // session whose own pid owns no window. The desktop pass below adds one EnumWindows and
         // one OpenProcess per distinct process. If any of it ever shows up in a profile, the
         // fix is one snapshot per refresh shared across every session rather than one per.
-        const auto windows = quarry::sampler::windowsOfSource(session.processId);
+        const auto windows = quarry::sampler::windowsOfSource(session.processId, picked);
 
         if (windows.empty())
         {
@@ -1256,6 +1246,29 @@ void SamplePageView::_refreshSources()
         found.push_back(std::move(row));
     }
 
+    // Each window is tagged the first time it is listed, and the row is what was read through the
+    // tag. One that closed since it was enumerated, or whose handle is another application's by now,
+    // is left out: the next refresh has whatever is there.
+    mListedWindows.forgetClosed();
+    std::map<uint64, quarry::sampler::ListedWindows::Seen> seen;
+
+    for (auto& row : found)
+    {
+        if (row.windowHandle == 0)
+            continue;
+
+        auto known = seen.find(row.windowHandle);
+
+        if (known == seen.end())
+            known = seen.emplace(row.windowHandle, mListedWindows.see(row.windowHandle)).first;
+
+        row.gone = known->second.ownerPid != row.ownerPid;
+        row.windowMark = known->second.mark;
+        row.windowTitle = known->second.title;
+    }
+
+    found.erase(std::remove_if(found.begin(), found.end(), [](const SourceRow& row) { return row.gone; }), found.end());
+
     // Carry each row's meter position over from the last enumeration. Without this every refresh
     // would restart the level from zero and the bar would tick rather than move. Matched by
     // SourceOrder::key, so a row whose recorded process changed starts its meter afresh.
@@ -1295,7 +1308,7 @@ void SamplePageView::_refreshSources()
     for (const auto& row : found)
         entries.push_back({row.processId, row.windowHandle,
                            SourceOrder::audible(mApplicationHearing[row.ownerPid], now, audibleHoldMs),
-                           row.hasAudioSession, row.ownerPid, row.ownerName});
+                           row.hasAudioSession, row.ownerPid, row.ownerName, row.windowMark});
 
     std::vector<SourceOrder::Key> previousOrder;
     previousOrder.reserve(mSources.size());
@@ -1344,6 +1357,7 @@ void SamplePageView::_refreshSources()
         ordered[i].saysProcessId = SourceOrder::needsProcessId(names, i);
 
     mSources = std::move(ordered);
+    _dropPickIfWindowGone();
     _applySourceFilter(hold);
 }
 
@@ -1394,6 +1408,7 @@ void SamplePageView::_applySourceFilter(bool hold)
         {
             placeholder.ownerPid = slot.ownerPid;
             placeholder.windowHandle = slot.windowHandle;
+            placeholder.windowMark = slot.mark;
             placeholder.processId = slot.processId;
         }
 
@@ -1420,6 +1435,12 @@ void SamplePageView::_applySourceFilter(bool hold)
 
     const auto changedShape = identities != mShownIdentities;
 
+    // The dropdown's items carry the titles they were made with, so a new title is a new item.
+    auto changedTitles = false;
+
+    for (size_t i = 0; i < shown.size() && i < mShownRows.size(); ++i)
+        changedTitles = changedTitles || mSources[shown[i]].windowTitle != mShownRows[i].windowTitle;
+
     // One copy per slot, replaced every refresh: bounded by the list, and what a slot's
     // placeholder is drawn from if its row closes.
     std::vector<SourceRow> shownRows;
@@ -1432,9 +1453,13 @@ void SamplePageView::_applySourceFilter(bool hold)
     mShownSources = std::move(shown);
     mShownIdentities = std::move(identities);
 
+    // A menu that was open when the list last changed was left alone; its items catch up here
+    // once it has closed.
+    if (mChooserStale || changedShape || changedTitles)
+        _rebuildChooser();
+
     if (changedShape)
     {
-        _rebuildChooser();
         mSourceList->updateContent();
 
         // The list is as tall as its contents, so a row arriving or leaving moves everything
@@ -1451,26 +1476,7 @@ void SamplePageView::_applySourceFilter(bool hold)
     // that entry again is then a change.
     _syncChooserSelection();
 
-    const auto lost = _selectionLost();
-
-    if (! lost)
-    {
-        // The pick resolves again (the same window came back). Take the notice down only if it is
-        // still what the status says; a newer message is never overwritten.
-        if (mLostSelectionNoted)
-            _clearClosedNotice();
-
-        mLostSelectionNoted = false;
-    }
-    else if (! mLostSelectionNoted)
-    {
-        // Said once, and never over a take's own status: a running take is not affected and
-        // its message is the one that matters. The detail block says it in either case.
-        mLostSelectionNoted = true;
-
-        if (! (mRecorder != nullptr && mRecorder->isRecording()))
-            mStatusText = closedNotice;
-    }
+    _clearLostNotice();
 
     _updateEnablements();
 }
@@ -1521,7 +1527,7 @@ void SamplePageView::paintListBoxItem(int row, Graphics& g, int width, int heigh
 
     const auto isEverything = row == 0;
     const auto chosen = isEverything
-                          ? mPick == Pick::everything
+                          ? mPick.kind == SourceOrder::SourcePick::Kind::everything
                           : _isSelected(_shownSource(row - 1));
 
     const auto fullRow = juce::Rectangle<int>(0, 0, width, height);
@@ -1644,7 +1650,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
 
     if (row == 0)
     {
-        mPick = Pick::everything;
+        _pick(SourceOrder::SourcePick::everythingPick());
         mStatusText = _inHost() ? "Ready to record everything except " + mHostName + ". The source will be a guess."
                                 : String("Ready to record everything. The source will be a guess.");
     }
@@ -1659,7 +1665,15 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
             return;
         }
 
-        _pick(picked);
+        // Asked of Windows, not of the list, which is up to a quarter of a second old: a window
+        // that closed since keeps the previous pick rather than replacing it with one that cannot
+        // be recorded.
+        if (const auto pick = _pickOf(picked); ! _pickIsLive(pick) || ! _pick(pick))
+        {
+            mStatusText = "That window closed.";
+            repaint();
+            return;
+        }
 
         // Say the window back, because on a row that is one of several it is the only part
         // that identifies what was picked.
@@ -1668,6 +1682,7 @@ void SamplePageView::listBoxItemClicked(int row, const MouseEvent&)
         mStatusText = picked.hasAudioSession
                         ? "Ready to record " + what
                         : "Ready to record " + what + ". Nothing playing yet.";
+        mStatusText += _soundOnlyNote();
     }
 
     _updateEnablements();
@@ -1683,12 +1698,9 @@ const SamplePageView::SourceRow& SamplePageView::_shownSource(int inListRow) con
 
 const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
 {
-    // By key, not by pid: the row that was chosen is the one recorded. A closed window resolves to
-    // nothing, never to another window of the same application, and a window handle that comes
-    // back under another owner is another key.
-    if (mPick != Pick::row)
-        return nullptr;
-
+    // By the pick, against the live rows: the row that was chosen is the one recorded. A closed
+    // window resolves to nothing, never to another window of the same application, and a window
+    // handle that comes back under another owner is another key.
     std::vector<SourceOrder::Key> keys;
     std::vector<bool> isGone;
 
@@ -1698,7 +1710,7 @@ const SamplePageView::SourceRow* SamplePageView::_selectedSource() const
         isGone.push_back(source.gone);
     }
 
-    const auto index = SourceOrder::resolve(keys, isGone, mSelectedKey);
+    const auto index = SourceOrder::resolvePick(mPick, keys, isGone);
     return index == SourceOrder::none ? nullptr : &mSources[index];
 }
 
@@ -1718,30 +1730,105 @@ SourceOrder::Name SamplePageView::_nameOf(const SourceRow& inRow)
 
 SourceOrder::Key SamplePageView::_keyOf(const SourceRow& inRow)
 {
-    return SourceOrder::key(inRow.ownerPid, inRow.windowHandle, inRow.processId);
+    return SourceOrder::key(inRow.ownerPid, inRow.windowHandle, inRow.processId, inRow.windowMark);
 }
 
 bool SamplePageView::_isSelected(const SourceRow& inRow) const
 {
-    return mPick == Pick::row && _keyOf(inRow) == mSelectedKey;
+    return mPick.isRow() && ! inRow.gone && _keyOf(inRow) == mPick.key;
 }
 
-void SamplePageView::_pick(const SourceRow& inRow)
+SourceOrder::SourcePick SamplePageView::_pickOf(const SourceRow& inRow)
 {
-    mPick = Pick::row;
-    mSelectedKey = _keyOf(inRow);
-    _clearClosedNotice();
+    return SourceOrder::SourcePick::onRow(_keyOf(inRow));
 }
 
-void SamplePageView::_clearClosedNotice()
+bool SamplePageView::_pick(const SourceOrder::SourcePick& inPick)
 {
-    if (mStatusText == closedNotice)
+    // The window the row or the item was made from, by the mark it got then. Never one that has its
+    // handle now.
+    auto chosen = inPick.isWindow()
+                    ? mListedWindows.choose(inPick.key.windowHandle, inPick.key.ownerPid, inPick.key.mark)
+                    : std::make_optional(quarry::sampler::ChosenWindow());
+
+    if (! chosen.has_value())
+        return false;
+
+    mPick = inPick;
+    mChosen = std::move(*chosen);
+
+    _clearNotice(closedNotice);
+    _clearNotice(menuChangedNotice);
+    _clearLostNotice();
+    return true;
+}
+
+void SamplePageView::_unpick()
+{
+    mPick = {};
+    mChosen = {};
+}
+
+String SamplePageView::_soundOnlyNote() const
+{
+    return mChosen.soundOnly.isEmpty() ? String() : " Sound only: " + mChosen.soundOnly + ".";
+}
+
+void SamplePageView::_clearNotice(const String& inNotice)
+{
+    if (mStatusText == inNotice)
         mStatusText = {};
+}
+
+void SamplePageView::_clearLostNotice()
+{
+    using State = SourceOrder::PickState;
+    const auto now = _pickState();
+
+    for (const auto state : { State::soundMoved, State::notShowing, State::stopped })
+        if (state != now)
+            _clearNotice(SourceOrder::lostPickText(state));
+}
+
+SourceOrder::PickState SamplePageView::_pickState() const
+{
+    std::vector<SourceOrder::Key> keys;
+    std::vector<bool> isGone;
+
+    for (const auto& source : mSources)
+    {
+        keys.push_back(_keyOf(source));
+        isGone.push_back(source.gone);
+    }
+
+    return SourceOrder::pickState(mPick, keys, isGone);
 }
 
 bool SamplePageView::_selectionLost() const
 {
-    return mPick == Pick::row && _selectedSource() == nullptr;
+    return mPick.isRow() && _selectedSource() == nullptr;
+}
+
+void SamplePageView::_dropPickIfWindowGone()
+{
+    if (! mPick.isWindow())
+        return;
+
+    const auto state = quarry::sampler::windowState(mPick.key.windowHandle);
+    const auto tagLost = mChosen.tag != nullptr && ! quarry::sampler::isStillOpen(mChosen.tag->window());
+
+    // Only the pure rule decides, so it is the one the tests exercise.
+    if (! SourceOrder::shouldClearPick(mPick, _selectedSource() != nullptr, state.exists, state.ownerPid, tagLost))
+        return;
+
+    // Cleared, not kept: the handle is free for Windows to give to another window, and a pick that
+    // outlived its window could come back as that one.
+    _unpick();
+
+    // Said once (the pick is gone, so it cannot be said again), and never over a take's own
+    // status: a running take is not affected and its message is the one that matters.
+    if (! (mRecorder != nullptr && mRecorder->isRecording()))
+        mStatusText = closedNotice;
 }
 
 File SamplePageView::_libraryRoot() const
@@ -1753,7 +1840,7 @@ void SamplePageView::_updateEnablements()
 {
     const auto recording = mRecorder != nullptr && mRecorder->isRecording();
     const auto* source = _selectedSource();
-    const auto everything = mPick == Pick::everything;
+    const auto everything = mPick.kind == SourceOrder::SourcePick::Kind::everything;
 
     // Title alongside text, not instead of it. JUCE's button handler returns the component
     // title when there is one and only falls back to the button text when there is not, so
@@ -1838,13 +1925,40 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
         return;
     }
 
-    const auto everything = mPick == Pick::everything;
+    const auto everything = mPick.kind == SourceOrder::SourcePick::Kind::everything;
+
+    // A window pick is checked with Windows now, not against the list, which is up to a quarter of
+    // a second old: the window may have closed since, and its application's other windows are not
+    // it. Closed ends the pick; hidden or cloaked keeps it and refuses to start, so it works
+    // again when the window is showing. Nothing is opened until this passes, so a refusal leaves
+    // no audio and no picture behind.
+    if (mChosen.isSet())
+    {
+        switch (quarry::sampler::checkPickedWindow(mChosen))
+        {
+            case quarry::sampler::PickedWindow::usable:
+                break;
+
+            case quarry::sampler::PickedWindow::notShowing:
+                mStatusText = SourceOrder::lostPickText(SourceOrder::PickState::notShowing);
+                repaint();
+                return;
+
+            case quarry::sampler::PickedWindow::gone:
+                _unpick();
+                mStatusText = closedNotice;
+                _syncChooserSelection();
+                _updateEnablements();
+                repaint();
+                return;
+        }
+    }
+
     const auto* source = _selectedSource();
 
     if (! everything && source == nullptr)
     {
-        mStatusText = _selectionLost() ? closedNotice
-                                       : "Pick an application first.";
+        mStatusText = _selectionLost() ? SourceOrder::lostPickText(_pickState()) : String("Pick an application first.");
         repaint();
         return;
     }
@@ -1862,18 +1976,19 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
             pictureTarget.primaryMonitor = true;
             wantPicture = true;
         }
-        else if (source->windowHandle != 0)
+        else if (mChosen.tag != nullptr)
         {
-            pictureTarget.windowHandle = source->windowHandle;
+            pictureTarget.window = mChosen;
             wantPicture = true;
         }
-        else
+        else if (! mChosen.isSet())
         {
             pictureSkippedNote = " (sound only: this source has no window)";
         }
     }
 
-    mPictureStoppedNote = {};
+    // Said for as long as the take runs, picture wanted or not: it has no title or address either.
+    mPictureStoppedNote = mChosen.soundOnly.isEmpty() ? String() : " (sound only: " + mChosen.soundOnly + ")";
 
     if (wantPicture)
         mRecorder->setTap(mScreen.get());
@@ -1919,9 +2034,9 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
         if (session.executablePath.isEmpty())
             session.executablePath = quarry::sampler::executablePathOf(source->processId);
 
-        // The window that was picked, so the sidecar records the one chosen rather than
-        // whichever of the application's windows a guess would have landed on.
-        started = mRecorder->start(session, _libraryRoot(), source->windowHandle);
+        // The window that was picked, so the take is described by that window, or by none, or the
+        // start fails.
+        started = mRecorder->start(session, _libraryRoot(), mChosen);
 
         what = _titleOf(*source);
     }
@@ -1929,13 +2044,14 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
     if (started.failed())
     {
         mRecorder->setTap(nullptr);
+        mPictureStoppedNote = {};
         mStatusText = started.getErrorMessage();
         _updateEnablements();
         repaint();
         return;
     }
 
-    mStatusText = "Recording " + what + " ..." + pictureSkippedNote;
+    mStatusText = "Recording " + what + " ..." + pictureSkippedNote + mPictureStoppedNote;
 
     if (wantPicture)
     {
@@ -1967,7 +2083,9 @@ void SamplePageView::_toggleRecording(const String& stoppedBecause)
         {
             // The sound is already running and stays running; only the picture is given up.
             mPictureTempFile = File();
-            mStatusText = "Recording " + what + " (sound only: " + pictureStarted.getErrorMessage() + ")";
+            // Said for as long as the take runs: finding out afterwards would be too late.
+            mPictureStoppedNote = " (sound only: " + pictureStarted.getErrorMessage() + ")";
+            mStatusText = "Recording " + what + mPictureStoppedNote;
         }
     }
 
@@ -2097,14 +2215,28 @@ void SamplePageView::_rebuildChooser()
     if (mSourceChooser == nullptr)
         return;
 
+    // Never under an open menu, nor between its closing and its result being consumed (isMenuOpen
+    // covers both). The menu works on a copy of the items and what each stands for (PickChooser),
+    // and the items are replaced only when no menu can still be about to report. New rows appear
+    // the next time it opens.
+    if (mSourceChooser->isMenuOpen())
+    {
+        mChooserStale = true;
+        return;
+    }
+
+    mChooserStale = false;
     mSourceChooser->clear(dontSendNotification);
+    mSourceChooser->picks.clear();
+
+    // Ids are positions in the chooser's picks, one-based: the item is its pick, not a place in a list.
     mSourceChooser->addItem(_everythingLabel(), 1);
+    mSourceChooser->picks.push_back(SourceOrder::SourcePick::everythingPick());
 
     for (size_t i = 0; i < mShownSources.size(); ++i)
     {
         const auto& source = mSources[mShownSources[i]];
 
-        // Ids stay tied to the list position, so leaving a closed window out shifts nothing.
         if (source.gone)
             continue;
 
@@ -2120,33 +2252,91 @@ void SamplePageView::_rebuildChooser()
         if (label.trim().isEmpty())
             label = "pid " + String((int) source.processId);
 
-        mSourceChooser->addItem(label, (int) i + 2);
+        mSourceChooser->picks.push_back(_pickOf(source));
+        mSourceChooser->addItem(label, (int) mSourceChooser->picks.size());
     }
 
     _syncChooserSelection();
 }
 
+bool SamplePageView::_pickIsLive(const SourceOrder::SourcePick& inPick) const
+{
+    if (! inPick.isRow())
+        return true;
+
+    std::vector<SourceOrder::Key> keys;
+    std::vector<bool> isGone;
+
+    for (const auto& source : mSources)
+    {
+        keys.push_back(_keyOf(source));
+        isGone.push_back(source.gone);
+    }
+
+    // A window the list does not show is asked of Windows: a window that is only hidden is still
+    // the one that was meant (Record says when it is not showing).
+    return SourceOrder::pickStillThere(inPick, keys, isGone, [this](const SourceOrder::Key& inKey) {
+        return mListedWindows.isOpen(inKey.windowHandle, inKey.ownerPid, inKey.mark);
+    });
+}
+
+void SamplePageView::_chooserChoice(const SourceOrder::MenuChoice& inChoice)
+{
+    using Kind = SourceOrder::MenuChoice::Kind;
+
+    // Changing source mid-take is locked, as in the list.
+    const auto locked = mRecorder != nullptr && mRecorder->isRecording();
+
+    if (! locked && inChoice.kind != Kind::dismissed)
+    {
+        // The pick is what the item meant when the menu was built, checked live by the chooser and
+        // once more as the window is taken hold of.
+        if (inChoice.kind == Kind::closed || ! _pick(inChoice.pick))
+            mStatusText = menuChangedNotice;
+        else if (mChosen.soundOnly.isNotEmpty())
+            mStatusText = "Ready to record." + _soundOnlyNote();
+        else if (mStatusText.contains(" Sound only: "))
+            mStatusText = {}; // Said of the last pick, or of this one before it was picked again.
+    }
+
+    // The menu is gone and its result consumed: items held back while it was open are rebuilt now
+    // (which also syncs the shown selection to the pick), else just the selection.
+    if (mChooserStale)
+        _rebuildChooser();
+    else
+        _syncChooserSelection();
+
+    _updateEnablements();
+    repaint();
+}
+
 void SamplePageView::_syncChooserSelection()
 {
-    if (mSourceChooser == nullptr)
+    // Not while the menu is open: its ticked item and result belong to the menu.
+    if (mSourceChooser == nullptr || mSourceChooser->isMenuOpen())
         return;
 
-    // Follows the selection rather than carrying its own: the list and the dropdown are two
-    // ways of saying the same thing and must not be able to disagree. Both name a window by its
-    // identity, so a pid changing under it moves nothing, and a closed one selects nothing.
+    // Follows the pick rather than carrying its own: the list and the dropdown are two ways of
+    // saying the same thing and must not be able to disagree. An item is selected when its pick is
+    // the current one and a live row has it, so a pid changing under a window moves nothing and a
+    // closed one selects nothing.
     int wanted = 0;
 
-    if (mPick == Pick::everything)
-        wanted = 1;
-    else
-        for (size_t i = 0; i < mShownSources.size(); ++i)
-        {
-            const auto& shown = _shownSource((int) i);
+    for (size_t i = 0; i < mSourceChooser->picks.size(); ++i)
+    {
+        if (mSourceChooser->picks[i] != mPick)
+            continue;
 
-            if (! shown.gone && _isSelected(shown))
-                wanted = (int) i + 2;
-        }
+        if (mPick.kind == SourceOrder::SourcePick::Kind::everything || _selectedSource() != nullptr)
+            wanted = (int) i + 1;
 
+        break;
+    }
+
+    // A pick that is hidden for now has no item. The box says so, and it goes when the window is back.
+    const auto* source = _selectedSource();
+    mSourceChooser->setTextWhenNothingSelected(
+        SourceOrder::chooserPrompt(_pickState(), source != nullptr ? _titleOf(*source) : String()));
     mSourceChooser->setSelectedId(wanted, dontSendNotification);
 }
 
