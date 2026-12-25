@@ -252,9 +252,9 @@ int splitItself(const juce::File& root)
 {
     // Where nobody will see it, and never active. It is a shown window all the same, so that there
     // is a picture to take of it, and it can be seen that none was. The recorder is handed it as the
-    // page hands over the one picked. Its title is blank as the recording starts, as it can be while
-    // something loads.
-    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+    // page hands over the one picked. It is picked while it has a title, which is
+    // blank by the time the recording starts, as it can be while something loads.
+    auto* window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Loading", WS_POPUP,
                                    -30000, -30000, 320, 200, nullptr, nullptr, nullptr, nullptr);
     ShowWindow(window, SW_SHOWNOACTIVATE);
     const auto song = quietSong();
@@ -300,7 +300,6 @@ int splitItself(const juce::File& root)
                     && stateIn(refreshed(handle), pickedKey(self.processId + 1)) == SourceOrder::PickState::soundMoved
                     && stateIn(refreshed(0), pickedKey(self.processId)) == SourceOrder::PickState::notShowing;
     DestroyWindow(nameless);
-    SetWindowTextW(window, L"(3) First Song");
     std::printf("the picked window is found while its title is blank, and no other is: %s\n", blank ? "yes" : "NO");
 
     SampleRecorder recorder;

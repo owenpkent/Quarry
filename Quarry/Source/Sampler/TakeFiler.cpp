@@ -187,7 +187,8 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
         return result;
     }
 
-    const auto titleForName = metadata.media.known && metadata.media.title.isNotEmpty()
+    const auto isSong = metadata.media.known && metadata.media.title.isNotEmpty();
+    const auto titleForName = isSong
                                 ? mediaName(metadata.media.artist, metadata.media.title)
                                 : metadata.source.windowTitle;
 
@@ -195,7 +196,7 @@ FiledTake fileTake(const TakeAudio& audio, std::int64_t from, std::int64_t to, d
     // for another reason than being taken ends the search too.
     auto claimed = false;
     const auto stem = uniqueStem(sampleStem(metadata.capturedAt, metadata.source.processName, titleForName,
-                                            metadata.source.url),
+                                            metadata.source.url, isSong),
                                  [&](const juce::String& candidate)
                                  {
                                      const auto file = folder.getChildFile(candidate + ".wav");

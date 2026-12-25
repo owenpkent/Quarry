@@ -621,7 +621,8 @@ it can the take goes by what the application tells Windows it is playing (`Sampl
   title or song of a window whose title was blank when Record was pressed, however late it comes.
 - A take that goes by the song is named by artist and song, and has nothing of the window: no title,
   no address, no screenshot. Windows says which application plays it, and nobody says which of its
-  pages does. A page whose title has the song's in it can still be another page.
+  pages does. A page whose title has the song's in it can still be another page. A song's name is
+  kept whole: only a window's title has the application's or the site's name taken off its end.
 - A take that goes by the window's title is named by it, and has no address or screenshot either, not
   even the first. Two tabs can have the same title, so nothing shows that the page read is the page
   that was picked. While a take is being divided neither is read at all. A take that stays whole

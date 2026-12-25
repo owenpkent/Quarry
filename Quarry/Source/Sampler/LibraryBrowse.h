@@ -175,7 +175,7 @@ inline juce::String dayKey(juce::Time when)
     name, then the file's own name, so a row is never blank. */
 inline juce::String takeTitle(const LibraryEntry& entry)
 {
-    auto title = tidyWindowTitle(entry.mediaTitle.isNotEmpty() ? entry.mediaTitle : entry.windowTitle, entry.appName, entry.url);
+    auto title = entry.mediaTitle.isNotEmpty() ? entry.mediaTitle.trim() : tidyWindowTitle(entry.windowTitle, entry.appName, entry.url);
 
     if (title.isEmpty())
         title = appDisplayName(entry.appName);

@@ -627,6 +627,19 @@ inline bool title_split_test()
                 check(found.size() == 1 && browse::takeTitle(found.front()) == juce::String(artist) + " - Intro - Live", "the row says it, and search finds that one");
             }
 
+            // A song that is called what the application is, and one that ends like a site's page.
+            for (const auto* title : { "Chrome", "Goodbye - Google Chrome" })
+            {
+                song.media.title = title;
+                song.media.artist = "East";
+                song.source.processName = "chrome.exe";
+                const auto one = fileTake(audio, 0, from, rate, song, {}, shelf);
+                const auto found = SampleLibrary::filter(SampleLibrary::scan(shelf), title);
+                check(one.audioFile.getFileName().startsWith("East - " + juce::String(title) + " 2026-12-23"), "a song keeps its whole name in the file's");
+                check(! found.empty() && std::any_of(found.begin(), found.end(), [&](const LibraryEntry& entry) { return browse::takeTitle(entry) == "East - " + juce::String(title); }),
+                      "and in the row");
+            }
+
             // Found by what the application called the artist, when that is not in the name.
             song.media.title = "Some Band - First Song";
             song.media.artist = "SomeBandVEVO";

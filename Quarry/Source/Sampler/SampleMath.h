@@ -829,15 +829,18 @@ inline juce::String mediaName(const juce::String& artist, const juce::String& ti
  * A name Windows reserves for a device gets an underscore in front ("_NUL.demo 2026-11-21
  * 130038"), see isWindowsDeviceName.
  *
+ * `isSong` is that the title is what the application says it is playing, and not its window's.
+ *
  * The time is the local wall clock, so "used once" has one known hole: in the hour that is
  * repeated when the clocks go back, the same second comes round twice. Two takes of one title
  * exactly an hour apart in that hour, the first deleted before the second is made, share a
  * name. uniqueStem covers the case where the first is still there.
  */
 inline juce::String sampleStem(juce::Time when, const juce::String& sourceName, const juce::String& title,
-                               const juce::String& url = {})
+                               const juce::String& url = {}, bool isSong = false)
 {
-    auto name = fileSafeTitle(tidyWindowTitle(title, sourceName, url));
+    // A song's name is only a name. A window's has the application's and the site's at the end of it.
+    auto name = fileSafeTitle(isSong ? title.trim() : tidyWindowTitle(title, sourceName, url));
 
     if (name.isEmpty())
         name = appDisplayName(sourceName);
