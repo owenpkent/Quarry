@@ -14,6 +14,7 @@
 #include "key_estimate_test.h"
 #include "sampler_test.h"
 #include "library_browse_test.h"
+#include "title_split_test.h"
 #include "take_tags_test.h"
 #include "screen_test.h"
 #include "take_drag_test.h"
@@ -85,6 +86,9 @@ int main()
 
     std::cout << std::endl << "LIBRARY BROWSE TEST" << std::endl;
     result |= !library_browse_test();
+
+    std::cout << std::endl << "TITLE SPLIT TEST" << std::endl;
+    result |= !title_split_test();
 
     std::cout << std::endl << "TAKE TAGS TEST" << std::endl;
     result |= !take_tags_test();

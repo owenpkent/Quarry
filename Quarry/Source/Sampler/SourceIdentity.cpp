@@ -243,8 +243,18 @@ juce::String addressBarOf(HWND window)
 
     ComPtr<IUIAutomation> automation;
 
-    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(automation.put()))))
+    // The newer object can be told how long to wait for an application that does not answer, a
+    // second here and not its own twenty.
+    if (ComPtr<IUIAutomation2> patient; SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER,
+                                                                   IID_PPV_ARGS(patient.put()))))
+    {
+        patient->put_ConnectionTimeout(1000);
+        patient->put_TransactionTimeout(1000);
+        patient->QueryInterface(IID_PPV_ARGS(automation.put()));
+    }
+
+    if (! automation
+        && FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(automation.put()))))
         return {};
 
     ComPtr<IUIAutomationElement> root;
@@ -506,10 +516,8 @@ SourceIdentity identifySource(juce::uint32 processId, juce::uint64 windowHandle)
     return identity;
 }
 
-juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
+static juce::Image pictureOf(HWND window)
 {
-    auto* window = windowFor(processId, windowHandle).window;
-
     if (window == nullptr)
         return {};
 
@@ -597,6 +605,97 @@ juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle
 
     ReleaseDC(nullptr, screenDc);
     return result;
+}
+
+juce::Image captureWindowImage(juce::uint32 processId, juce::uint64 windowHandle)
+{
+    return pictureOf(windowFor(processId, windowHandle).window);
+}
+
+//==============================================================================
+/** The window itself, if it is still the one that was tagged. Asks Windows and not the window, so
+    one that hangs does not hold it up. */
+static HWND stillThere(const PinnedWindow& pinned)
+{
+    if (! pinned.isSet())
+        return nullptr;
+
+    auto* window = reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle);
+    return reinterpret_cast<juce::pointer_sized_int>(GetPropW(window, pinned.tag.c_str())) == (juce::pointer_sized_int) pinned.tagValue
+             ? window
+             : nullptr;
+}
+
+WindowTag::WindowTag(juce::uint64 windowHandle)
+{
+    auto* window = asWindow(windowHandle);
+
+    if (window == nullptr)
+        return;
+
+    // A name of its own for every tag, so that no two can be taken for each other, whichever copy
+    // of Quarry they came from. Never zero, which is what a window without one answers.
+    const auto value = juce::Random::getSystemRandom().nextInt64() | 1;
+    const auto name = L"Quarry.Picked." + std::to_wstring(value);
+
+    if (SetPropW(window, name.c_str(), reinterpret_cast<HANDLE>((juce::pointer_sized_int) value)) == 0)
+        return;
+
+    pinned.handle = windowHandle;
+    pinned.tag = name;
+    pinned.tagValue = value;
+}
+
+WindowTag::~WindowTag()
+{
+    // Another window that has the handle by now has nothing by this name, and loses nothing.
+    if (pinned.isSet())
+        RemovePropW(reinterpret_cast<HWND>((juce::pointer_sized_uint) pinned.handle), pinned.tag.c_str());
+}
+
+bool isStillOpen(const PinnedWindow& pinned)
+{
+    return stillThere(pinned) != nullptr;
+}
+
+void keepThisModuleLoaded()
+{
+    HMODULE module = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(&keepThisModuleLoaded), &module);
+}
+
+juce::String titleOfPinned(const PinnedWindow& pinned)
+{
+    const auto title = titleOf(stillThere(pinned));
+
+    // After reading, always: the handle can have gone to another window in between.
+    return isStillOpen(pinned) ? title : juce::String();
+}
+
+PinnedReading readPinned(const PinnedWindow& pinned, const std::function<bool(const juce::String&)>& stillShowing)
+{
+    auto* window = stillThere(pinned);
+
+    if (window == nullptr || ! stillShowing(titleOf(window)))
+        return {};
+
+    // Both reads below wait for the window to answer. One that cannot answer this in a quarter
+    // of a second is left alone.
+    DWORD_PTR ignored = 0;
+
+    if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 250, &ignored) == 0)
+        return {};
+
+    PinnedReading reading;
+    reading.url = addressBarOf(window);
+    reading.image = pictureOf(window);
+
+    // The tag last. It answers for everything read above, the titles too.
+    if (! stillShowing(titleOf(window)) || ! isStillOpen(pinned))
+        return {};
+
+    return reading;
 }
 
 } // namespace quarry::sampler

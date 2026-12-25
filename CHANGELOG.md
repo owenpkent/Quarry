@@ -9,6 +9,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Saving a long capture needs far less memory. It used to take about five times the size of the
+  recording, near 14 GB for two hours, and now takes little more than the recording itself.
 - Sample takes can be tagged. Keeper, Loop, Vocal, Drums and Idea are ticked with pills under
   the picked take (or a TAGS button when the window is narrow) and show as coloured dots on each
   row. A TAGS tab lists them with counts, and a TAGS chip narrows the list to takes that have
@@ -35,6 +37,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A capture that cannot be saved whole, because the disk filled up or the drive went away, no
+  longer says "Kept". It says how much was saved and in which file, and that part still opens. If
+  even that cannot be arranged, it says so and leaves the unfinished file where it is. This also
+  holds when the recording ended by itself, where the reason for stopping used to cover it.
+- A finished picture is never deleted because its sound could not be saved. It stays in the capture
+  folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
+  names it. No picture is ever saved over another file, not even one that arrives at the same moment.
+- Two takes with the same name, saved in the same second by the app and a plugin or by two
+  plugins, no longer end up in one file. Each gets a name of its own, and one that fails cannot
+  delete the other.
+- The Sample page's status line puts what was not saved, where the picture went and why the
+  recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
+  it, with the folders.
 - `NOTICE` credits the libraries inside the prebuilt ONNX Runtime. That library is linked
   statically, so ONNX, Abseil, FlatBuffers, Protocol Buffers and RE2 are part of Quarry's binary,
   and `NOTICE` named only ONNX Runtime itself. It now lists them and the header-only libraries

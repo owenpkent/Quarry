@@ -185,6 +185,12 @@ SamplePageView::SamplePageView(QuarryAudioProcessor& inProcessor)
     };
     addChildComponent(*mSourceChooser);
 
+    mStatusTip.text = [this]() {
+        const auto said = mDownloadNote.resolve(mStatusText);
+        return mStatusDetails.isNotEmpty() && said == mStatusDetailsFor ? said + "\n" + mStatusDetails : said;
+    };
+    addAndMakeVisible(mStatusTip);
+
     mRecordButton = std::make_unique<TextButton>("RECORD");
     quarry::lnf::setRole(*mRecordButton, quarry::lnf::Role::primary);
     mRecordButton->onClick = [this]() { _toggleRecording(); };
@@ -392,7 +398,7 @@ String SamplePageView::_everythingLabel() const
     return _inHost() ? "Everything except " + mHostName : String("Everything this computer plays");
 }
 
-String SamplePageView::_finishTake(bool& outWritten)
+String SamplePageView::_finishTake(bool& outWritten, const String& stoppedBecause)
 {
     // The sound stops first, at once: the picture is told to stop and the audio take ends,
     // and only then is the picture finished. Finishing can take a while (the encoder drains,
@@ -427,26 +433,20 @@ String SamplePageView::_finishTake(bool& outWritten)
     // Only now: the capture thread has been joined, so nothing is calling the tap.
     mRecorder->setTap(nullptr);
 
-    // A picture that was not filed is not left behind in the capture folder.
-    if (hadPicture && (! picture.ok || ! written.ok))
-        mPictureTempFile.deleteFile();
-
+    // The file is not this page's any more. finish() deleted one that came to nothing, and stop()
+    // took charge of one that is a recording.
     mTakeHasPicture = false;
     mPictureTempFile = File();
     mPictureStoppedNote = {};
-
-    auto status = written.ok ? written.message + "  ->  " + written.audioFile.getFileName()
-                             : written.message;
-
-    if (hadPicture && written.ok && ! picture.ok)
-        status += " (no picture: " + picture.message + ")";
 
     outWritten = written.ok;
 
     if (written.ok)
         mLastWrittenFile = written.audioFile;
 
-    return status;
+    mStatusDetails = quarry::sampler::filedDetails(written);
+    mStatusDetailsFor = quarry::sampler::filedStatus(written, hadPicture && ! picture.ok ? picture.message : String(), stoppedBecause);
+    return mStatusDetailsFor;
 }
 
 void SamplePageView::_discardPicture()
@@ -497,6 +497,7 @@ void SamplePageView::resized()
         column.removeFromBottom(10);
 
         mStatusBounds = column.removeFromBottom(statusHeight);
+        mStatusTip.setBounds(mStatusBounds);
         column.removeFromBottom(4);
 
         mMeterBounds = column.removeFromBottom(meterHeight);
@@ -520,6 +521,7 @@ void SamplePageView::resized()
     rail.removeFromBottom(14);
 
     mStatusBounds = rail.removeFromBottom(statusHeight);
+    mStatusTip.setBounds(mStatusBounds);
     rail.removeFromBottom(4);
 
     // The record meter sits directly above the status line, so what is arriving and what is
@@ -1013,8 +1015,7 @@ void SamplePageView::timerCallback()
         {
             // The source went away mid-take. Keep what was captured rather than throwing it
             // out: a sample that ends early is still a sample.
-            _toggleRecording();
-            mStatusText = failure;
+            _toggleRecording(failure);
             repaint();
             return;
         }
@@ -1579,7 +1580,7 @@ bool SamplePageView::isCapturing() const
     return mRecorder != nullptr && mRecorder->isRecording();
 }
 
-void SamplePageView::_toggleRecording()
+void SamplePageView::_toggleRecording(const String& stoppedBecause)
 {
     if (mRecorder == nullptr)
         return;
@@ -1587,7 +1588,7 @@ void SamplePageView::_toggleRecording()
     if (mRecorder->isRecording())
     {
         auto written = false;
-        mStatusText = _finishTake(written);
+        mStatusText = _finishTake(written, stoppedBecause);
 
         mRecordLevel[0] = 0.0f;
         mRecordLevel[1] = 0.0f;
