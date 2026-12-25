@@ -65,6 +65,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A finished picture is never deleted because its sound could not be saved. It stays in the capture
   folder as `Recovered picture 2026-11-21 130038.mp4`, with its own soundtrack, and the status line
   names it. No picture is ever saved over another file, not even one that arrives at the same moment.
+- Two takes with the same name, saved in the same second by the app and a plugin or by two
+  plugins, no longer end up in one file. Each gets a name of its own, and one that fails cannot
+  delete the other.
 - The Sample page's status line puts what was not saved, where the picture went and why the
   recording stopped first, so a long title cannot push them off. Pointing at the line shows all of
   it, with the folders.
