@@ -392,6 +392,9 @@ follows it there, and `< SAMPLES` in the toolbar is the way back. Sample is:
   recorded as sound only, and the status line says why. It has no mark, so its handle and its process
   are all that can be checked of it.
 
+  Windows without a title are not listed, because nothing could be said of them. The picked one is the
+  exception: its title can go blank while something loads, and it stays picked and can be recorded.
+
   The application's name is printed once against the first of its windows rather than down
   every row, where it was a column of identical cells.
 - **Record / stop**, plus a stereo level and elapsed time. Space and `r` are the same click

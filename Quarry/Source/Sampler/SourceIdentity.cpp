@@ -96,9 +96,16 @@ bool isCloaked(HWND window)
     return cloaked != 0;
 }
 
+/** It has no title to be listed by, and is not the one that is picked. */
+bool isNameless(HWND window, juce::uint64 picked)
+{
+    return GetWindowTextLengthW(window) == 0 && (juce::uint64) reinterpret_cast<juce::pointer_sized_uint>(window) != picked;
+}
+
 struct WindowSearch
 {
     DWORD processId = 0;
+    juce::uint64 picked = 0;
 
     /** In z-order, topmost first, because that is the order EnumWindows walks in. */
     std::vector<HWND> candidates;
@@ -115,7 +122,7 @@ BOOL CALLBACK collectWindows(HWND window, LPARAM userData)
         return TRUE;
 
     // Owned windows are tooltips, popups and menus. The title is on the frame.
-    if (GetWindow(window, GW_OWNER) != nullptr || GetWindowTextLengthW(window) == 0)
+    if (GetWindow(window, GW_OWNER) != nullptr || isNameless(window, search->picked))
         return TRUE;
 
     search->candidates.push_back(window);
@@ -304,6 +311,7 @@ struct DesktopSearch
 {
     /** Quarry's own pid, so the picker never offers the thing doing the picking. */
     DWORD self = 0;
+    juce::uint64 picked = 0;
 
     /** In z-order, topmost first, which is the order EnumWindows walks in and the order a
         person expects: what you used last is what you are most likely reaching for. */
@@ -332,7 +340,7 @@ BOOL CALLBACK collectDesktopWindows(HWND window, LPARAM userData)
 
     // The same two exclusions windowsOfSource makes, for the same reasons: owned windows are
     // tooltips, popups and menus, and a window with no title has no way to be named in a list.
-    if (GetWindow(window, GW_OWNER) != nullptr || GetWindowTextLengthW(window) == 0)
+    if (GetWindow(window, GW_OWNER) != nullptr || isNameless(window, search->picked))
         return TRUE;
 
     if (isCloaked(window))
@@ -366,10 +374,11 @@ BOOL CALLBACK collectDesktopWindows(HWND window, LPARAM userData)
 } // namespace
 
 //==============================================================================
-std::vector<DesktopWindow> desktopWindows()
+std::vector<DesktopWindow> desktopWindows(juce::uint64 picked)
 {
     DesktopSearch search;
     search.self = GetCurrentProcessId();
+    search.picked = picked;
     EnumWindows(collectDesktopWindows, reinterpret_cast<LPARAM>(&search));
 
     // One process name lookup per process rather than per window: a browser with eight
@@ -422,7 +431,7 @@ juce::String executablePathOf(juce::uint32 processId)
 }
 
 //==============================================================================
-std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
+std::vector<SourceWindow> windowsOfSource(juce::uint32 processId, juce::uint64 picked)
 {
     auto current = (DWORD) processId;
 
@@ -430,6 +439,7 @@ std::vector<SourceWindow> windowsOfSource(juce::uint32 processId)
     {
         WindowSearch search;
         search.processId = current;
+        search.picked = picked;
         EnumWindows(collectWindows, reinterpret_cast<LPARAM>(&search));
 
         if (! search.candidates.empty())

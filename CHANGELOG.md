@@ -46,7 +46,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   picture off.
 - A picked window that has closed is dropped with a message. One that is hidden (minimised to the
   tray, on another desktop) stays picked, cannot be recorded until it is showing again, and the
-  compact dropdown says so instead of going blank.
+  compact dropdown says so instead of going blank. One whose title is blank for a moment, as while
+  a player loads the next song, stays in the list and can be recorded.
 - When another process starts making a picked window's sound, as when a silent browser window
   starts to play, the page says so and asks you to pick it again. It used to say that the window
   was not showing, which it was.
